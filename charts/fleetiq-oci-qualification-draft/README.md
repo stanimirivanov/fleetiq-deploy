@@ -1,8 +1,9 @@
 # Native Job draft
 
-The chart renders one resource at a time and is used with `helm template`.
-Use the approved context and dedicated qualification namespace. Confirm the
-live cluster and namespace identities before any writes.
+Use the [opt-in package qualification command](../../docs/operations/release-packages.md#opt-in-local-oci-qualification)
+on the prepared local target. The existing verification caller renders one
+resource at a time with `helm template` and checks the live cluster and
+namespace identities before writes.
 
 1. Render with `runName`, `verifierImage`, and `inputDigest`. A unique run
    name renders the Job. Create it and capture the server-assigned UID.
@@ -20,7 +21,6 @@ filesystem and the cover over the image's declared `/var/lib/registry` volume
 are read-only. The verifier checks that the catalog is empty before publishing.
 The fixture binds the registry to Pod loopback.
 
-The local capability probe covered the empty catalog, mounts, and effective
-memory and Pod PID limits. The full OCI run still measures registry memory
-and verifies lifecycle and cleanup on each target. The Docker-free target is
-tracked in [infrastructure #99](https://github.com/stanimirivanov/k8s-infrastructure/issues/99).
+The local capability probe and round trip verified the empty catalog, mounts,
+registry memory and effective Pod PID limit. Docker-free qualification is
+tracked in [#161](https://github.com/stanimirivanov/fleetiq-deploy/issues/161).

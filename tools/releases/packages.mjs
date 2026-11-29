@@ -120,7 +120,15 @@ export async function publishChart(
 export async function publishReleasePackage(
   tools,
   directory,
-  { target, source, run: runId, attempt, qualification, packageRoot = root, ...options },
+  {
+    target,
+    source,
+    run: runId,
+    attempt,
+    qualification,
+    packageRoot = root,
+    ...options
+  },
 ) {
   const version = packageVersion(source.revision, runId, attempt);
   const charts = {};
@@ -148,7 +156,9 @@ export async function publishReleasePackage(
     format: 'fleetiq-release-package.v1',
     source,
     version,
-    toolchain: digest(readFileSync(resolve(packageRoot, 'tools/manifests/tools.lock.json'))),
+    toolchain: digest(
+      readFileSync(resolve(packageRoot, 'tools/manifests/tools.lock.json')),
+    ),
     qualification: digest(Buffer.from(JSON.stringify(qualification))),
     charts,
   };

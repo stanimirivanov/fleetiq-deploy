@@ -9,6 +9,7 @@ import { releaseBoundary } from '../releases/git-policy.mjs';
 import { maintainer, publicationRequest, reviewedCi } from '../releases/github.mjs';
 import { packageVersion } from '../releases/packages.mjs';
 import { phaseAdmission } from '../releases/phase-policy.mjs';
+import { verifierResult } from '../releases/qualify-kubernetes.mjs';
 import { blobLocation, registryClient, verifyBlobs } from '../releases/registry.mjs';
 import { admitCandidate, admitPromotion } from '../releases/selection.mjs';
 
@@ -19,6 +20,64 @@ const now = Date.parse('2026-10-19T12:00:00Z');
 const source = { repository: 'stanimirivanov/fleetiq-deploy', revision: sha };
 const publication = { run: 12, attempt: 1, artifactDigest: hash, recordDigest: hash };
 const input = { source, digest: hash };
+
+test('OCI Job result requires the pinned image and source-bound passing checks', () => {
+  const result = {
+    revision: sha,
+    inputDigest: hash,
+    checks: {
+      emptyCatalog: true,
+      archives: true,
+      renders: true,
+      missing: true,
+      overwrite: true,
+      retag: true,
+    },
+    artifacts: Object.fromEntries(
+      ['runtime', 'data', 'envelope'].map((role) => [
+        role,
+        { archive: hash, oci: hash },
+      ]),
+    ),
+  };
+  const pod = {
+    status: {
+      phase: 'Succeeded',
+      initContainerStatuses: [{ name: 'registry', restartCount: 0 }],
+      containerStatuses: [
+        {
+          name: 'verifier',
+          imageID: hash,
+          restartCount: 0,
+          state: { terminated: { exitCode: 0, message: JSON.stringify(result) } },
+        },
+      ],
+    },
+  };
+  const validate = () => verifierResult(pod, sha, hash, hash);
+  assert.deepEqual(validate(), result);
+  const [container] = pod.status.containerStatuses;
+  const [registry] = pod.status.initContainerStatuses;
+  registry.restartCount = 1;
+  assert.throws(validate, /fresh registry/u);
+  registry.restartCount = 0;
+  container.imageID = digest('unexpected image');
+  assert.throws(validate, /pinned verifier/u);
+  container.imageID = hash;
+  container.state.terminated.exitCode = 1;
+  assert.throws(validate, /did not complete/u);
+  container.state.terminated.exitCode = 0;
+  for (const invalid of [
+    { ...result, inputDigest: digest('different input') },
+    { ...result, checks: { ...result.checks, missing: false } },
+    { ...result, artifacts: { ...result.artifacts, envelope: { archive: hash } } },
+  ]) {
+    container.state.terminated.message = JSON.stringify(invalid);
+    assert.throws(validate, /differs/u);
+  }
+  container.state.terminated.message = '{"revision"';
+  assert.throws(validate, /malformed JSON/u);
+});
 
 function fixture() {
   const release = {

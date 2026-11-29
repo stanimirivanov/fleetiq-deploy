@@ -1,8 +1,8 @@
 # OCI qualification implementation draft
 
 Review against [#149](https://github.com/stanimirivanov/fleetiq-deploy/issues/149).
-This directory contains comparison material. `pnpm packages:check` remains
-the release gate.
+Use the [opt-in package qualification command](../../../../docs/operations/release-packages.md#opt-in-local-oci-qualification)
+for the local pilot. `pnpm packages:check` remains the release gate.
 
 ## Shared verifier
 
@@ -10,9 +10,9 @@ The caller supplies one reviewed UTF-8 JSON file containing `revision`
 (the source commit), `qualification` (the caller's manifest qualification
 result), and `files` (the exact chart files, four local render overlays, and
 tool lock, keyed by repository path). The caller records its SHA-256 as
-`sha256:<hex>`. The draft checks that digest before staging the contents.
-Future integration into the existing verification caller must add source
-fingerprinting, input construction, result validation and cleanup evidence.
+`sha256:<hex>`. The verifier checks that digest before staging the contents.
+The existing verification caller fingerprints the source, checks the Job's
+result, and confirms owned resource cleanup before recording a pass.
 
 The verifier uses the existing package and registry functions. It packages
 the two charts and release envelope, checks digest pulls and archive and
@@ -33,8 +33,7 @@ The runtime runs as UID/GID 65532.
 
 The image archive is kept outside Git. Stage its exact manifest digest through
 the target's approved image pull path. Set `verifierImage` to that pull
-repository plus the pinned digest. The chart accepts that digest on either
-target.
+repository plus the pinned digest.
 
 The host comparison variants can use the existing locked Node and package
 dependencies and set `OCI_DRAFT_HELM` to the checksum-verified Helm binary.

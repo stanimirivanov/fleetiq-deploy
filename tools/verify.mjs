@@ -1,9 +1,11 @@
+import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { qualifyDevelopment } from './demo-dev-qualification.mjs';
 import { qualifyDemo } from './demo-qualification.mjs';
 import { checkManifests } from './manifests/check.mjs';
+import { plainDirectory } from './manifests/toolchain.mjs';
 import { digest, lock } from './policy.mjs';
 import { pnpm, root, run } from './process.mjs';
 import { qualifyProduct } from './product/qualify.mjs';
@@ -18,6 +20,7 @@ import { structure } from './structure.mjs';
 import { catalogue } from './verification-catalogue.mjs';
 
 const group = process.argv[2] ?? 'structural';
+const packagePilot = group === 'packages-kubernetes';
 const base = process.env.FLEETIQ_BASE_SHA || undefined;
 
 const evidence = {
@@ -47,7 +50,7 @@ function fingerprint() {
   );
 }
 try {
-  if (!(group in catalogue)) throw new Error('Unknown verification group');
+  if (!Object.hasOwn(catalogue, group)) throw new Error('Unknown verification group');
   evidence.head = run('git', ['rev-parse', 'HEAD']);
   evidence.sourceBefore = fingerprint();
   for (const check of catalogue[group]) {
@@ -68,7 +71,22 @@ try {
       else if (check === 'release-contracts')
         item.measurements = { ...checkContracts(), ...checkReleaseBoundaries(base) };
       else if (check === 'oci-packages') item.measurements = await qualifyPackages();
-      else if (check === 'secrets') checkSecrets(base);
+      else if (check === 'oci-packages-kubernetes') {
+        assert(
+          fingerprint() === evidence.sourceBefore,
+          'Source changed before OCI submission',
+        );
+        const { qualifyLocalPackages } = await import(
+          './releases/qualify-kubernetes.mjs'
+        );
+        item.measurements = {};
+        await qualifyLocalPackages(
+          process.argv.slice(3),
+          evidence.head,
+          evidence.checks.find(({ name }) => name === 'manifests').measurements,
+          item.measurements,
+        );
+      } else if (check === 'secrets') checkSecrets(base);
       else if (check === 'dependencies')
         pnpm(['audit', '--audit-level', 'moderate'], { stdio: 'inherit' });
       else if (check === 'installed-product')
@@ -105,8 +123,17 @@ try {
   process.exitCode = 1;
 } finally {
   evidence.finished = new Date().toISOString();
-  mkdirSync(resolve(root, '.verification'), { recursive: true });
-  const file = `.verification/${group}-${randomUUID()}.json`;
-  writeFileSync(resolve(root, file), `${JSON.stringify(evidence, null, 2)}\n`);
+  const directory = packagePilot ? 'target/oci-qualification-runs' : '.verification';
+  if (packagePilot) {
+    plainDirectory(resolve(root, 'target'));
+    plainDirectory(resolve(root, directory));
+  } else mkdirSync(resolve(root, directory), { recursive: true });
+  const label = Object.hasOwn(catalogue, group) ? group : 'unknown';
+  const file = `${directory}/${label}-${randomUUID()}.json`;
+  writeFileSync(
+    resolve(root, file),
+    `${JSON.stringify(evidence, null, 2)}\n`,
+    packagePilot ? { flag: 'wx', mode: 0o600 } : undefined,
+  );
   console.log(`Verification evidence: ${file}`);
 }

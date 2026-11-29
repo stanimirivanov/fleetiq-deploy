@@ -32,7 +32,10 @@ commands, changed source bytes or failed cleanup produce a nonzero exit.
 | Candidate is not activation | Closed Ajv contracts, active-path rejection, registered protected-ref Argo source-graph checks and independent admission-context fixtures |
 
 The executable catalogue is in `tools/verification-catalogue.mjs`. Groups are structural, manifests,
-packages, docker, product, simulator, development and acceptance. Reports include group/check outcomes, source fingerprints,
+packages, docker, product, simulator, development and acceptance. The opt-in
+`packages-kubernetes` group has a separate local receipt path and follows the
+[package qualification guide](../operations/release-packages.md#opt-in-local-oci-qualification).
+Reports include group/check outcomes, source fingerprints,
 Git head and timestamps. Docker measurements name the real images and checks,
 but contain no raw command output, cookies, provider subjects or configuration.
 All acceptance requires unchanged candidate file bytes before/after execution.
