@@ -133,8 +133,9 @@ Helm and normal Compose. The normal Compose device pipeline additionally provide
 TCP ingestion, replay, semantic processing and current-state projection; enable it
 with the combined recipe in the [analytics runbook](analytics-notifications.md).
 The minimal-demo operations chart separately packages
-[TCP ingestion and replay](minimal-demo-workers.md), and
-[semantic processing and current projection](minimal-demo-semantics.md).
+[TCP ingestion and replay](minimal-demo-workers.md),
+[semantic processing and current projection](minimal-demo-semantics.md), and
+[analytics, notification, Alertmanager and archive](minimal-demo-lifecycle-workers.md).
 The ordinary runtime profiles retain their existing inventory. A complete
 Kubernetes device-to-alert installation requires the composed live target gates.
 

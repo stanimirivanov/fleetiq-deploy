@@ -13,7 +13,9 @@
         "rebuild-current-route",
         "rebuild-current-owner-route",
         "workers",
-        "workers-maintenance"
+        "workers-maintenance",
+        "workers-archive-publication",
+        "workers-archive-maintenance"
       ]
     },
     "attempt": { "type": "string", "pattern": "^demo-launch-[a-f0-9]{24}$" },
@@ -43,7 +45,14 @@
       "if": {
         "properties": {
           "operation": {
-            "enum": ["bootstrap", "rebuild-current", "workers", "workers-maintenance"]
+            "enum": [
+              "bootstrap",
+              "rebuild-current",
+              "workers",
+              "workers-maintenance",
+              "workers-archive-publication",
+              "workers-archive-maintenance"
+            ]
           }
         }
       },

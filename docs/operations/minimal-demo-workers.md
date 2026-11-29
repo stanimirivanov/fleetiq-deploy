@@ -41,8 +41,9 @@ and its decoder child.
 ## Render and reconcile
 
 Run `pnpm verify manifests` from the clean reviewed checkout. Use
-`operation=workers` for the active render. This preview selects all four workers
-at zero.
+`operation=workers` for the active render. This preview selects all candidate worker and router controllers at zero.
+See [the lifecycle worker runbook](minimal-demo-lifecycle-workers.md) for the
+archive publication and maintenance renders.
 
 ```bash
 target/tools/manifests/helm template fleetiq charts/fleetiq-minimal-demo-operations \
@@ -88,7 +89,8 @@ within 60 seconds. Remove the temporary inputs and repeat the positive witness.
 | Serving API | Block ingress and account for active requests before scaling to zero. |
 | Ingestion and replay | Stop the simulator attempt, then ingestion. Use compatible replay to drain when required. Observe both exits. |
 | Semantic and projection workers | Stop them and [inspect committed queue and checkpoint state](minimal-demo-semantics.md#installed-worker-witness). |
-| Analytics and notification workers | Stop claims and delivery. Retain queues and reconcile uncertain delivery. |
+| Analytics and notification workers | Stop claims and delivery. Retain calculator work, alert transitions and outbox state. Reconcile uncertain delivery before resuming. |
+| Alertmanager | Stop after the notification worker and account for in-flight webhook effects. Its cache is ephemeral. |
 | Archive worker | Stop claims, reconcile pending and published attempts, and retain storage. |
 | Simulator and administrative Jobs | Fence new launches. Account for active and uncertain attempts, including migration, bootstrap, rebuild, calculation, reclaim, summarize and expire. |
 
