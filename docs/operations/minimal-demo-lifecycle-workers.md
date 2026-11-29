@@ -89,32 +89,77 @@ deadline is exceeded, preserve the evidence and hold the phase or replacement.
 
 ## Installed alert chapter
 
-Use the authorized disposable target, synthetic identities and a controlled
-receiver with independently observed requests. Choose a fixture with bounded
-backlog and eligible scheduled windows on both sides of the alert threshold.
-Record source and artifact identities, target UID and fixture digests. Start
-Alertmanager and analytics with notification stopped to observe each boundary.
+Use the approved disposable target and a fresh, migrated database. Record the
+target UID, source and artifact identities, and fixture digests. Withdraw the
+disposable seed authority after preparing the fixture. Start Alertmanager and
+analytics with notification stopped to observe each boundary.
 
-1. Register the reviewed calculator with **fleetiq-server register-calculator**
-   and a private **FLEETIQ_CALCULATOR_DEFINITION_FILE** in a separately
-   authorized operation. Use the existing APIs to select the calculator
-   configuration and alert rule revisions. Record the activation receipts.
-   [Registration][register] · [Calculator activation][schedule] · [Rule activation][rules]
-2. Use **fleetiq-server calculate-once** with the private
-   **FLEETIQ_CALCULATOR_REQUEST_FILE** for a matching, distinct historical
-   evaluation. Retain its exact inputs. Require a historical disposition, no
-   scheduled work, no transition and no intent. For the scheduled sample require
-   completed work, terminal evaluation evidence, an applied receipt, and the
-   expected pending/firing transitions. A zero hold can fire directly. Qualify
-   explicit resolution from later false scheduled evidence separately from
-   acknowledgement and missing evidence. [One-shot inputs][once] · [Lifecycle timing][alerts]
-3. Stop analytics during pending bounded work and record the exact work before
+### Controlled inputs
+
+Load the [producer's pinned topology][topology] in one transaction with the
+disposable seed authority using `psql -X -w -1 -v ON_ERROR_STOP=1 -f "$TOPOLOGY"`.
+This provides `tenant-a`, actor `operator-a`,
+`asset-a`, voltage input and two retained history changes. Add a decimal
+`mean.voltage` version 1 property with canonical unit `volt`, and a `result`
+asset of type `calculated` version 1 containing exactly that property. Grant
+`operator-a` the fixture's audited `analytics.manage` and `alerts.manage`
+actions. Use `fleetiq-server register-calculator` with a private
+`FLEETIQ_CALCULATOR_DEFINITION_FILE` for calculator `mean` version `1`, implementation
+`window-mean-v1`, input `electrical.voltage` version 1 and output
+`mean.voltage` version 1. [Registration][register]
+
+Use one database-clock millisecond value `T` for the firing sample and its
+window. The fixture reuses the topology's message, decoded observation and
+history inserts with these exact input changes.
+
+| Input | Value |
+| --- | --- |
+| Accepted message | `worker-sample`, gateway `gateway-1`, protocol `vendor.protocol` version `1`, received at `T - 1000`, synthetic bytes |
+| Decoded result | One observation at index `0`, endpoint `can-primary`, signal `bus.voltage`, device time `T - 1000`, integer `51` volt, quality `good` |
+| History member | `worker-sample`, index `0`, `binding-1` revision 1, basis `device_recorded`, event/effective time `T - 1000`, known at `T` |
+| Alert rule | `high` revision 1, kind `numeric-threshold-v1`, calculator `mean` version `1`, scope `asset-a`, target `result`, output `mean.voltage` version 1 at index 0, comparison `gt`, threshold `"50"` volt, `hold_ms: 0`, `resolution: resolve_on_false`, `resolve_after_ms: 0` |
+| Calculator configuration | `role-check` revision 1, same calculator, scope and target, `first_start: T + 2000 - 3600000`, `window_ms: 3600000`, `lateness_ms: 0`, `minimum_samples: 1` |
+
+Activate the rule at generation 0 before selecting the calculator revision at
+generation 0. Choose `T` so the first window ends after rule activation and
+the next window is an hour away. Record the exact window start as `WINDOW_START`
+and retain both activation receipts. Use a distinct evaluation ID
+`historical-control` and configuration ID `historical` for the same sample.
+Run `fleetiq-server calculate-once` with a private
+`FLEETIQ_CALCULATOR_REQUEST_FILE`. Its window can match the scheduled window, with
+finalize at window end and known/evaluated times at or after finalize. Keep the
+original private request file. The separate evaluation must remain historical
+even when its output is 51 volt. [Activation][schedule] · [Rule inputs][rules]
+· [One-shot inputs][once]
+
+In the support namespace, use a private ClusterIP Service named
+`fleetiq-receiver` and Pod label `app.kubernetes.io/name: fleetiq-receiver`.
+Map Service HTTPS 443 to Pod TCP 8443. Reuse the [synthetic receiver][receiver-fixture]
+with the pinned Node image and set the expected rule in a private fixture copy
+to `high` (tenant `tenant-a`, revision `1`). Terminate HTTPS in the same Pod
+using the pinned Caddy image and a Pod-local route from `/alerts` on 8443 to
+`127.0.0.1:9094`. Use an explicitly mounted disposable leaf certificate and
+key and disable automatic HTTP redirects. Give the leaf a SAN for the exact
+Service DNS name, provide its public CA to Alertmanager, and set the webhook
+URL to `https://${RECEIVER_HOST}/alerts` with the settings above. Use the
+grouping and retry timings in the [router fixture][router-fixture]. Read the
+receiver's `/state` on 9094 from inside its own Pod. Keep fixture copies, leaf
+keys and the CA signing key outside Git. [Image pins][lock]
+
+### Observe each boundary
+
+1. Observe the distinct historical evaluation. Require a historical
+   disposition, absent scheduled work, no transition and no intent. For the
+   scheduled sample require completed work, terminal evaluation evidence,
+   an applied receipt and a firing transition. A zero hold can fire directly.
+   [Lifecycle timing][alerts]
+2. Stop analytics during pending bounded work and record the exact work before
    termination and after replacement. Compare the retained evaluation identity
    and advancing generation or completion. With a single due fixture window,
    allow 60 seconds after its configured window finalization and current lease
    expiry. Confirm a new Pod UID and require observed in-flight work if claiming
    interrupted-work recovery. [Analytics deadlines][schedule]
-4. Start notification, observe the exact incident reach router acceptance, stop
+3. Start notification, observe the exact incident reach router acceptance, stop
    the worker, and require progress for the same incident after replacement.
    For the controlled failure branch, keep the router unavailable long enough to
    capture a lease or retry state, then restore the same endpoint. Observe the
@@ -124,19 +169,55 @@ Alertmanager and analytics with notification stopped to observe each boundary.
    receiver's matching verified-HTTPS request and response status. HTTP
    acceptance by Alertmanager and the receiver receipt are separate observations.
    [Delivery deadlines and retries][delivery]
-5. Restart Alertmanager independently with the worker stopped. Verify the old
+4. Restart Alertmanager independently with the worker stopped. Verify the old
    process exit, start the router, and capture new Pod UID, readiness and private
    routing. Resume notification and verify the same incident converges while the
    durable outbox is retained. A receiver can observe duplicates. Stop old
    notification workers before destination changes. A change to the producer's
    endpoint identity can replay retained incidents.
+5. Wait for firing acceptance and the independent receiver firing receipt
+   before activating a false window. After router replacement, verify the
+   firing is present in the replacement cache first. For a separate
+   resolution check, use a fresh `resolve-control` configuration revision 1,
+   with the same calculator, zero lateness and one required sample. Choose a
+   20-second window starting after the firing window ends. Add a new message
+   `worker-false-sample` using the same topology, with a 49 volt observation
+   and a known-at time before the new window ends. Retain that window's
+   exact start. Verify the same firing incident advances to a
+   distinct resolved version and the receiver independently records resolution.
+   Acknowledgement is a separate authenticated action. The disposable
+   receiver gate covers controlled firing and resolution. The walkthrough,
+   acknowledgement and retained receiver proof are tracked in [#107][receiver].
 
 Use the approved observer environment with a private **PGSERVICE** configuration
-requiring **sslmode=verify-full**. Resolve exact evaluation IDs from the admitted
-request or independently observed scheduled window and the firing version from
-its retained transition. Compute the notification destination SHA-256 from the
-exact chart endpoint bytes without a trailing newline. The queries fail if the
-expected primary or anchor row is missing and emit only selected evidence.
+requiring **sslmode=verify-full**. The scheduled lookup needs observer
+`SELECT` on `analytics.calculator_configuration_revisions`,
+`analytics.calculator_work` and `analytics.alert_transitions`. In a
+bounded read-only psql session on the selected primary, set
+`tenant_id=tenant-a`, `configuration_id=role-check`,
+`window_start_ms` from the fixture, `rule_id=high` and `phase=firing`.
+Use the same lookup for `resolve-control` with its own start and
+`phase=resolved`. Expect one row after the work is queued. The version is
+empty until its transition is retained. Use the ID from the one-shot request
+for the historical control and keep the raw lookup results private.
+
+~~~sql
+SELECT w.evaluation_id, t.version
+FROM analytics.calculator_configuration_revisions AS c
+JOIN analytics.calculator_work AS w USING (tenant_id, schedule_id)
+LEFT JOIN analytics.alert_transitions AS t
+  ON (t.tenant_id, t.evaluation_id) = (w.tenant_id, w.evaluation_id)
+ AND (t.rule_id, t.revision, t.phase) = (:'rule_id', 1, :'phase')
+WHERE (c.tenant_id, c.configuration_id, c.revision) =
+      (:'tenant_id', :'configuration_id', 1)
+  AND w.start_ms = :'window_start_ms'::bigint;
+~~~
+
+Set `EVALUATION` from that row and `FIRING` from the firing transition
+version. Compute `DESTINATION_SHA` from the exact endpoint
+`http://fleetiq-alertmanager:9093/api/v2/alerts` without a trailing newline.
+The receipt queries require the expected primary and anchor row and emit
+only selected evidence.
 
 ~~~bash
 psql -X -w -qAt -f operations/minimal-demo-workers/observe-analytics.sql \
@@ -147,23 +228,47 @@ psql -X -w -qAt -f operations/minimal-demo-workers/observe-notification.sql \
   -v rule_revision="$REVISION" -v firing_version="$FIRING" -v destination_sha="$DESTINATION_SHA"
 ~~~
 
-The controlled fixture supports role-level inspection. The installed receiver
-and walkthrough chapter require the reviewed supporting service. [Receiver implementation][receiver]
-
 ## Installed Operations chapter
 
-Use one synthetic tenant with an active archive policy, available work budget and
-known hot history. Stage a controlled private peer and record whether its
-certificate can support publication or only TLS rejection. Activate archive
-publication and identify the job from the retained tenant's work and selected
-fixture members. Capture the receipt during the bounded turn, on stop and after
-restart. An interrupted turn leaves a frozen selection and reservation under the
-producer's lease. Allow up to 60 seconds after the 30-second lease expires for one
-eligible retry against the controlled peer. Require the same job and member set
-digest with advanced generation, continued hot payloads, and no reclamation
-receipt. Successful publication additionally requires verified object identity
-and a committed manifest. For an untrusted peer, require no manifest and record
-that publication remains unqualified.
+Use `tenant-a` and its three retained history members from the topology and
+the firing sample. Run this check before inserting a false-window sample, or
+use a fresh copy of the fixture. Seed lifecycle policy revision 1 attributed to
+`operator-a` with `hot_days=7`, `archive_days=30`, `max_jobs=1` and
+`max_bytes=2097152` in `history.lifecycle_policies`. Select an empty queue.
+
+In the support namespace stage ClusterIP Service `fleetiq-object-store`,
+Pod label `app.kubernetes.io/name: fleetiq-object-store` and HTTPS 443 to Pod
+TCP 9000. Use a dedicated TLS listener with a leaf for the exact Service DNS
+name and a disposable private CA. Point the archive endpoint at that HTTPS
+origin and supply synthetic credentials through the scoped Secret. Record on
+the witness the exact Service SNI and the client's unknown-CA alert, with no
+application request or bucket mutation. Require a frozen selection, continued
+hot payloads, and no committed manifest or reclamation receipt. Publication
+and trusted object readback remain separate in [#108][store].
+
+Activate archive publication and use the following read-only lookup on the same
+primary. Exactly one result identifies `JOB`.
+
+~~~sql
+SELECT job_id
+FROM history.archive_members
+WHERE tenant_id = :'tenant_id'
+GROUP BY job_id
+HAVING count(*) = 3 AND bool_and(
+  (protocol_package_id, protocol_package_version, output_index, binding_id, binding_revision)
+    = ('vendor.protocol', '1', 0, 'binding-1', 1)
+  AND (message_id, event_time_basis) IN (
+    ('message-1', 'device_recorded'), ('message-1', 'received_at'),
+    ('worker-sample', 'device_recorded')
+  )
+);
+~~~
+
+Capture the receipt during the turn, on stop and after restart. An interrupted
+turn leaves a frozen selection and reservation under the producer's lease.
+Allow up to 60 seconds after the 30-second lease expires for one eligible retry.
+Require the same job and member set digest with advanced generation and all
+three members still hot. A failed turn can release its work reservation.
 
 ~~~bash
 psql -X -w -qAt -f operations/minimal-demo-workers/observe-archive.sql \
@@ -190,6 +295,7 @@ original operation inputs.
 [lock]: ../../local/artifacts.lock.json
 [db-id]: workload-database-identities.md#inputs-and-ownership
 [ledger]: https://github.com/stanimirivanov/fleetiq-deploy/issues/92#issuecomment-7071204249
+[topology]: https://github.com/stanimirivanov/fleetiq-platform/blob/c2135d3f77ef1150efbc7beeee8d160271822da7/crates/postgres/tests/property_history/topology.sql
 [register]: https://github.com/stanimirivanov/fleetiq-platform/blob/c2135d3f77ef1150efbc7beeee8d160271822da7/docs/operations/calculator-registration.md
 [once]: https://github.com/stanimirivanov/fleetiq-platform/blob/c2135d3f77ef1150efbc7beeee8d160271822da7/docs/operations/calculator-once.md
 [schedule]: https://github.com/stanimirivanov/fleetiq-platform/blob/c2135d3f77ef1150efbc7beeee8d160271822da7/docs/operations/analytics-worker.md
@@ -201,5 +307,7 @@ original operation inputs.
 [tls]: https://github.com/stanimirivanov/fleetiq-platform/blob/c2135d3f77ef1150efbc7beeee8d160271822da7/Cargo.toml
 [reclaim]: https://github.com/stanimirivanov/fleetiq-platform/blob/c2135d3f77ef1150efbc7beeee8d160271822da7/docs/operations/hot-retention.md
 [receiver]: https://github.com/stanimirivanov/fleetiq-deploy/issues/107
+[receiver-fixture]: ../../local/qualification/product/analytics-receiver.mjs
+[router-fixture]: ../../local/analytics/alertmanager.fixture.yml
 [store]: https://github.com/stanimirivanov/fleetiq-deploy/issues/108
 [router-config]: https://prometheus.io/docs/alerting/latest/configuration/

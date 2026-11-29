@@ -291,6 +291,63 @@ test('qualification validates all four native renders and refuses unsafe phase o
   }
 });
 
+test('worker qualification rejects Helm hooks in the native worker inventory', () => {
+  for (const kind of ['Deployment', 'ServiceAccount', 'Service']) {
+    const hooked = {
+      ...tools,
+      helm(args) {
+        const rendered = documents(tools.helm(args));
+        const router = rendered.find(
+          (item) => item.kind === kind && item.metadata.name === 'fleetiq-alertmanager',
+        );
+        router.metadata.annotations = { 'helm.sh/hook': 'post-install' };
+        return rendered.map((resource) => JSON.stringify(resource)).join('\n---\n');
+      },
+    };
+    assert.throws(
+      () => checkMinimalDemoWorkers(hooked, 'qual-fleet'),
+      /No Helm hooks/u,
+      kind,
+    );
+  }
+});
+
+test('worker qualification rejects host namespaces and lifecycle commands on lifecycle workers', () => {
+  for (const [role, field, value, reason] of [
+    ['alertmanager', 'hostNetwork', true, /Host namespaces/u],
+    ['analytics-worker', 'hostPID', true, /Host namespaces/u],
+    ['notification-worker', 'hostIPC', true, /Host namespaces/u],
+    [
+      'archive-worker',
+      'ephemeralContainers',
+      [{ name: 'debug', image }],
+      /Ephemeral containers/u,
+    ],
+    [
+      'notification-worker',
+      'lifecycle',
+      { postStart: { exec: { command: ['/bin/true'] } } },
+      /No lifecycle handlers/u,
+    ],
+  ]) {
+    const weakened = {
+      ...tools,
+      helm(args) {
+        const rendered = documents(tools.helm(args));
+        const deployment = rendered.find(
+          (item) =>
+            item.kind === 'Deployment' && item.metadata.name === `fleetiq-${role}`,
+        );
+        const pod = deployment.spec.template.spec;
+        const target = field === 'lifecycle' ? pod.containers[0] : pod;
+        target[field] = value;
+        return rendered.map((resource) => JSON.stringify(resource)).join('\n---\n');
+      },
+    };
+    assert.throws(() => checkMinimalDemoWorkers(weakened, 'qual-fleet'), reason, field);
+  }
+});
+
 test('worker qualification rejects weakened runtime, security and database inputs', () => {
   for (const [description, mutate] of [
     [

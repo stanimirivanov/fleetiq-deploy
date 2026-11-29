@@ -109,8 +109,8 @@ export function checkMinimalDemoWorkers(tools, consumer) {
   const [{ workloadDatabase }] = documents(
     readFileSync(resolve(environment, 'runtime.yaml'), 'utf8'),
   );
-  const render = (operation) =>
-    documents(
+  const render = (operation) => {
+    const manifests = documents(
       tools.helm([
         'template',
         'fleetiq',
@@ -125,6 +125,14 @@ export function checkMinimalDemoWorkers(tools, consumer) {
         `backend=${backendPath}`,
       ]),
     );
+    for (const { kind, metadata } of manifests) {
+      assert(
+        !Object.hasOwn(metadata.annotations ?? {}, 'helm.sh/hook'),
+        `No Helm hooks on demo worker resources: ${kind} ${metadata.name}`,
+      );
+    }
+    return manifests;
+  };
   const runtime = render('workers');
   assert.equal(
     runtime.length,
@@ -157,6 +165,10 @@ export function checkMinimalDemoWorkers(tools, consumer) {
     const pod = spec.template.spec;
     assert.equal(pod.automountServiceAccountToken, false);
     assert.equal(pod.serviceAccountName, name);
+    assert(
+      !pod.hostNetwork && !pod.hostPID && !pod.hostIPC,
+      `Host namespaces are forbidden for demo worker ${name}`,
+    );
     assert.equal(pod.terminationGracePeriodSeconds, 60);
     assert.deepEqual(pod.nodeSelector, {
       'k8s-infrastructure.io/consumer': consumer,
@@ -170,6 +182,11 @@ export function checkMinimalDemoWorkers(tools, consumer) {
       seccompProfile: { type: 'RuntimeDefault' },
     });
     assert.equal(pod.initContainers, undefined);
+    assert.equal(
+      pod.ephemeralContainers,
+      undefined,
+      `Ephemeral containers are forbidden for demo worker ${name}`,
+    );
     assert.equal(pod.containers.length, 1);
     const [container] = pod.containers;
     assert.equal(container.name, role);
@@ -187,6 +204,7 @@ export function checkMinimalDemoWorkers(tools, consumer) {
     assert.equal(pod.overhead, undefined);
     assert.equal(pod.runtimeClassName, undefined);
     assert.equal(container.envFrom, undefined);
+    assert.equal(container.lifecycle, undefined, `No lifecycle handlers for ${name}`);
     if (router) {
       assertRouter(container, pod);
       continue;
