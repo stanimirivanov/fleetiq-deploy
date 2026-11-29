@@ -56,15 +56,6 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       initContainers:
-        - name: prepare-registry-storage
-          image: registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
-          command: [/bin/busybox, mkdir, -m, "0700", /var/lib/registry/private]
-          securityContext: {{- include "ociDraft.restricted" . | nindent 12 }}
-          resources:
-            requests: {cpu: 10m, memory: 8Mi}
-            limits: {cpu: 100m, memory: 16Mi}
-          volumeMounts:
-            - {name: registry-data, mountPath: /var/lib/registry}
         - name: registry
           image: registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
           restartPolicy: Always
@@ -80,7 +71,7 @@ spec:
             requests: {cpu: 100m, memory: 64Mi}
             limits: {cpu: "1", memory: 192Mi}
           volumeMounts:
-            - {name: registry-data, mountPath: /var/lib/registry}
+            - {name: registry-cover, mountPath: /var/lib/registry, readOnly: true}
             - name: inputs
               mountPath: /etc/distribution/qualification.yaml
               subPath: registry.yaml
@@ -104,8 +95,8 @@ spec:
         - name: inputs
           configMap:
             name: {{ printf "%s-inputs" $name | quote }}
-        - name: registry-data
-          emptyDir: {medium: Memory, sizeLimit: 64Mi}
+        - name: registry-cover
+          emptyDir: {}
         - name: scratch
           emptyDir: {sizeLimit: 128Mi}
 {{- end -}}
@@ -134,8 +125,7 @@ data:
   registry.yaml: |
     version: 0.1
     storage:
-      filesystem:
-        rootdirectory: /var/lib/registry/private
+      inmemory: {}
     http:
       addr: 127.0.0.1:5000
 {{- end -}}
