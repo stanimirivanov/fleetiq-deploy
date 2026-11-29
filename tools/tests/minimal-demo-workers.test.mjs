@@ -25,13 +25,18 @@ const render = (operation) =>
     ]),
   );
 
-test('demo separately starts and fences the two non-serving database writers', () => {
+test('demo separately starts and fences the ingestion, replay, semantic and current database writers', () => {
   for (const [phase, replicas] of [
     ['workers', 1],
     ['workers-maintenance', 0],
   ]) {
     const manifests = render(phase);
-    const names = ['fleetiq-ingest-tcp', 'fleetiq-replay-worker'];
+    const names = [
+      'fleetiq-ingest-tcp',
+      'fleetiq-project-current',
+      'fleetiq-replay-worker',
+      'fleetiq-semantic-worker',
+    ];
     for (const kind of ['Deployment', 'ServiceAccount']) {
       assert.deepEqual(
         manifests
@@ -41,7 +46,7 @@ test('demo separately starts and fences the two non-serving database writers', (
         names,
       );
     }
-    assert.equal(manifests.length, 4);
+    assert.equal(manifests.length, 8);
     for (const deploy of manifests.filter(({ kind }) => kind === 'Deployment')) {
       const {
         metadata: { name, namespace },
@@ -68,9 +73,14 @@ test('demo separately starts and fences the two non-serving database writers', (
       assert.equal(container.imagePullPolicy, 'Never');
       assert.deepEqual(container.command, ['/usr/local/bin/fleetiq-server']);
       assert.deepEqual(container.args, [command]);
+      const boundedProcessing = ['semantic-worker', 'project-current'].includes(
+        command,
+      );
       assert.deepEqual(container.resources, {
-        requests: { cpu: '100m', memory: '256Mi' },
-        limits: { cpu: '1', memory: '512Mi' },
+        requests: boundedProcessing
+          ? { cpu: '50m', memory: '128Mi' }
+          : { cpu: '100m', memory: '256Mi' },
+        limits: { cpu: '1', memory: boundedProcessing ? '256Mi' : '512Mi' },
       });
       assert.deepEqual(container.env[0], {
         name: 'DATABASE_URL',
@@ -127,8 +137,8 @@ test('demo separately starts and fences the two non-serving database writers', (
 
 test('qualification checks both native manifest states and refuses a writer in maintenance', () => {
   assert.deepEqual(checkMinimalDemoWorkers(tools, 'qual-fleet'), {
-    runtimeSchemas: 4,
-    maintenanceSchemas: 4,
+    runtimeSchemas: 8,
+    maintenanceSchemas: 8,
   });
   const activeWriter = {
     ...tools,
@@ -145,7 +155,7 @@ test('qualification checks both native manifest states and refuses a writer in m
   );
 });
 
-test('worker qualification rejects alternate database startup and trust inputs', () => {
+test('worker qualification rejects weakened runtime, security and database inputs', () => {
   for (const [description, mutate] of [
     [
       'command',
@@ -189,12 +199,68 @@ test('worker qualification rejects alternate database startup and trust inputs',
         pod.containers[0].volumeMounts[0].readOnly = false;
       },
     ],
+    [
+      'writable root filesystem',
+      (pod) => {
+        pod.containers[0].securityContext.readOnlyRootFilesystem = false;
+      },
+    ],
+    [
+      'root user',
+      (pod) => {
+        pod.securityContext.runAsNonRoot = false;
+        pod.securityContext.runAsUser = 0;
+      },
+    ],
+    [
+      'container user override',
+      (pod) => {
+        pod.containers[0].securityContext.runAsNonRoot = false;
+        pod.containers[0].securityContext.runAsUser = 0;
+      },
+    ],
+    [
+      'unconfined seccomp',
+      (pod) => {
+        pod.securityContext.seccompProfile.type = 'Unconfined';
+      },
+    ],
+    [
+      'privilege escalation',
+      (pod) => {
+        pod.containers[0].securityContext.allowPrivilegeEscalation = true;
+      },
+    ],
+    [
+      'added capability',
+      (pod) => {
+        pod.containers[0].securityContext.capabilities.add = ['NET_RAW'];
+      },
+    ],
+    [
+      'weakened resource request',
+      (pod) => {
+        pod.containers[0].resources.requests.cpu = '10m';
+      },
+    ],
+    [
+      'missing resource limit',
+      (pod) => {
+        delete pod.containers[0].resources.limits.memory;
+      },
+    ],
   ]) {
     const weakened = {
       ...tools,
       helm(args) {
         const rendered = documents(tools.helm(args));
-        for (const { spec } of rendered.filter(({ kind }) => kind === 'Deployment'))
+        for (const { spec } of rendered.filter(
+          ({ kind, metadata }) =>
+            kind === 'Deployment' &&
+            ['fleetiq-semantic-worker', 'fleetiq-project-current'].includes(
+              metadata.name,
+            ),
+        ))
           mutate(spec.template.spec);
         return rendered.map((resource) => JSON.stringify(resource)).join('\n---\n');
       },
