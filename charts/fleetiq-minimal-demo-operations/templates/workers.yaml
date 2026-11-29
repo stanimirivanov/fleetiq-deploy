@@ -1,4 +1,5 @@
-{{- if has .Values.operation (list "workers" "workers-maintenance") }}
+{{- $operation := .Values.operation }}
+{{- if has $operation (list "workers" "workers-maintenance" "workers-archive-publication" "workers-archive-maintenance") }}
 {{- $namespace := .Release.Namespace }}
 {{- $consumer := trimSuffix "-apps" $namespace }}
 {{- if or (not (hasSuffix "-apps" $namespace)) (gt (len $consumer) 32) (not (regexMatch "^[a-z][a-z0-9]*(-[a-z0-9]+)*$" $consumer)) (has $consumer (list "perfeng" "perfeng-local")) }}
@@ -9,8 +10,20 @@
 {{- if or (ne $selection.format "fleetiq-minimal-demo-backend.v1") (not (regexMatch "^ghcr[.]io/stanimirivanov/fleetiq-platform@sha256:[a-f0-9]{64}$" $image)) }}
 {{- fail "Select the immutable published backend" }}
 {{- end }}
-{{- range $role := list "ingest-tcp" "replay-worker" "semantic-worker" "project-current" }}
-{{- $boundedProcessing := has $role (list "semantic-worker" "project-current") }}
+{{- $routerImage := "prom/alertmanager:v0.34.2@sha256:39d8bb3966c694a124428a3a88fbcffd40bd069129ecd47c059f8a3f17c55f3b" }}
+{{- $roles := dict
+  "ingest-tcp" (list "100m" "256Mi" "1" "512Mi")
+  "replay-worker" (list "100m" "256Mi" "1" "512Mi")
+  "semantic-worker" (list "50m" "128Mi" "1" "256Mi")
+  "project-current" (list "50m" "128Mi" "1" "256Mi")
+  "analytics-worker" (list "50m" "64Mi" "250m" "128Mi")
+  "notification-worker" (list "25m" "64Mi" "250m" "128Mi")
+  "archive-worker" (list "50m" "128Mi" "1" "256Mi")
+  "alertmanager" (list "25m" "64Mi" "250m" "128Mi") }}
+{{- range $role, $resources := $roles }}
+{{- $router := eq $role "alertmanager" }}
+{{- $archive := eq $role "archive-worker" }}
+{{- $active := ternary (eq $operation "workers-archive-publication") (ne $operation "workers-maintenance") $archive }}
 {{- $name := printf "fleetiq-%s" $role }}
 ---
 apiVersion: v1
@@ -26,7 +39,7 @@ metadata:
   namespace: {{ $namespace }}
   name: {{ $name }}
 spec:
-  replicas: {{ ternary 1 0 (eq $.Values.operation "workers") }}
+  replicas: {{ ternary 1 0 $active }}
   revisionHistoryLimit: 2
   progressDeadlineSeconds: 300
   strategy: { type: Recreate }
@@ -47,24 +60,62 @@ spec:
         runAsNonRoot: true
         runAsUser: 10001
         runAsGroup: 10001
+        {{- if $router }}
+        fsGroup: 10001
+        {{- end }}
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: {{ $role }}
-          image: {{ $image | quote }}
+          image: {{ ternary $routerImage $image $router | quote }}
           imagePullPolicy: Never
-          command: [/usr/local/bin/fleetiq-server]
-          args: [{{ $role }}]
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: { drop: [ALL] }
           resources:
-            requests: { cpu: {{ ternary "50m" "100m" $boundedProcessing }}, memory: {{ ternary "128Mi" "256Mi" $boundedProcessing }} }
-            limits: { cpu: '1', memory: {{ ternary "256Mi" "512Mi" $boundedProcessing }} }
+            requests: { cpu: {{ index $resources 0 | quote }}, memory: {{ index $resources 1 | quote }} }
+            limits: { cpu: {{ index $resources 2 | quote }}, memory: {{ index $resources 3 | quote }} }
+          {{- if $router }}
+          args: [--config.file=/etc/alertmanager/alertmanager.yml, --storage.path=/alertmanager, '--cluster.listen-address=', --web.listen-address=0.0.0.0:9093]
+          ports: [{ name: router, containerPort: 9093, protocol: TCP }]
+          startupProbe:
+            httpGet: { path: /-/ready, port: router }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
+          readinessProbe:
+            httpGet: { path: /-/ready, port: router }
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /-/healthy, port: router }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          volumeMounts:
+            - { name: configuration, mountPath: /etc/alertmanager, readOnly: true }
+            - { name: router-data, mountPath: /alertmanager }
+          {{- else }}
+          command: [/usr/local/bin/fleetiq-server]
+          args: [{{ $role }}]
           env:
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef: { name: fleetiq-db-{{ $role }}-url, key: url }
+          {{- if $archive }}
+            {{- range $key := list "FLEETIQ_ARCHIVE_TENANT_ID" "FLEETIQ_ARCHIVE_ENDPOINT" "FLEETIQ_ARCHIVE_BUCKET" "FLEETIQ_ARCHIVE_REGION" }}
+            - name: {{ $key }}
+              valueFrom:
+                configMapKeyRef: { name: fleetiq-archive-worker, key: {{ $key }} }
+            {{- end }}
+            {{- range $key := list "FLEETIQ_ARCHIVE_ACCESS_KEY" "FLEETIQ_ARCHIVE_SECRET_KEY" }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef: { name: fleetiq-archive-worker, key: {{ $key }} }
+            {{- end }}
+          {{- end }}
+          {{- if eq $role "notification-worker" }}
+            - { name: FLEETIQ_ALERTMANAGER_URL, value: 'http://fleetiq-alertmanager:9093/api/v2/alerts' }
+          {{- end }}
           {{- if eq $role "ingest-tcp" }}
             - name: FLEETIQ_TCP_BIND_ADDRESS
               valueFrom:
@@ -84,10 +135,36 @@ spec:
           {{- end }}
           volumeMounts:
             - { name: database-ca, mountPath: /etc/fleetiq/database, readOnly: true }
+          {{- end }}
       volumes:
+        {{- if $router }}
+        - name: configuration
+          projected:
+            defaultMode: 288
+            sources:
+              - secret:
+                  name: fleetiq-alertmanager
+                  items: [{ key: alertmanager.yml, path: alertmanager.yml }]
+              - configMap:
+                  name: fleetiq-alertmanager-receiver-ca
+                  items: [{ key: ca.crt, path: receiver/ca.crt }]
+        - name: router-data
+          emptyDir: { sizeLimit: 128Mi }
+        {{- else }}
         - name: database-ca
           configMap:
             name: workload-database-ca
             items: [{ key: ca.crt, path: ca.crt }]
+        {{- end }}
 {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  namespace: {{ $namespace }}
+  name: fleetiq-alertmanager
+spec:
+  type: ClusterIP
+  selector: { app.kubernetes.io/name: fleetiq-alertmanager }
+  ports: [{ name: router, port: 9093, targetPort: router, protocol: TCP }]
 {{- end }}

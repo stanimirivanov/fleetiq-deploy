@@ -30,13 +30,15 @@ test('demo separately starts and fences the ingestion, replay, semantic and curr
     ['workers', 1],
     ['workers-maintenance', 0],
   ]) {
-    const manifests = render(phase);
     const names = [
       'fleetiq-ingest-tcp',
       'fleetiq-project-current',
       'fleetiq-replay-worker',
       'fleetiq-semantic-worker',
     ];
+    const manifests = render(phase).filter(({ metadata }) =>
+      names.includes(metadata.name),
+    );
     for (const kind of ['Deployment', 'ServiceAccount']) {
       assert.deepEqual(
         manifests
@@ -135,24 +137,158 @@ test('demo separately starts and fences the ingestion, replay, semantic and curr
   }
 });
 
-test('qualification checks both native manifest states and refuses a writer in maintenance', () => {
-  assert.deepEqual(checkMinimalDemoWorkers(tools, 'qual-fleet'), {
-    runtimeSchemas: 8,
-    maintenanceSchemas: 8,
-  });
-  const activeWriter = {
-    ...tools,
-    helm(args) {
-      const effectiveArgs = args.map((arg) =>
-        arg === 'operation=workers-maintenance' ? 'operation=workers' : arg,
-      );
-      return tools.helm(effectiveArgs);
+test('candidate starts analytics and delivery with scoped database credentials and the private router', () => {
+  const manifests = render('workers');
+  const deployment = (role) =>
+    manifests.find(
+      ({ kind, metadata }) =>
+        kind === 'Deployment' && metadata.name === `fleetiq-${role}`,
+    );
+  for (const [role, cpu] of [
+    ['analytics-worker', '50m'],
+    ['notification-worker', '25m'],
+  ]) {
+    const { spec } = deployment(role);
+    assert.equal(spec.replicas, 1);
+    assert.deepEqual(spec.strategy, { type: 'Recreate' });
+    const [container] = spec.template.spec.containers;
+    assert.deepEqual(container.args, [role]);
+    assert.deepEqual(container.resources, {
+      requests: { cpu, memory: '64Mi' },
+      limits: { cpu: '250m', memory: '128Mi' },
+    });
+    assert.deepEqual(container.env[0], {
+      name: 'DATABASE_URL',
+      valueFrom: { secretKeyRef: { name: `fleetiq-db-${role}-url`, key: 'url' } },
+    });
+    assert.equal(container.readinessProbe, undefined);
+  }
+  assert.deepEqual(
+    deployment('notification-worker').spec.template.spec.containers[0].env[1],
+    {
+      name: 'FLEETIQ_ALERTMANAGER_URL',
+      value: 'http://fleetiq-alertmanager:9093/api/v2/alerts',
     },
-  };
-  assert.throws(
-    () => checkMinimalDemoWorkers(activeWriter, 'qual-fleet'),
-    /maintenance/u,
   );
+  const { spec: router } = deployment('alertmanager');
+  assert.equal(router.replicas, 1);
+  assert.deepEqual(router.strategy, { type: 'Recreate' });
+  assert.deepEqual(router.template.spec.containers[0].resources, {
+    requests: { cpu: '25m', memory: '64Mi' },
+    limits: { cpu: '250m', memory: '128Mi' },
+  });
+  assert.deepEqual(router.template.spec.volumes, [
+    {
+      name: 'configuration',
+      projected: {
+        defaultMode: 288,
+        sources: [
+          {
+            secret: {
+              name: 'fleetiq-alertmanager',
+              items: [{ key: 'alertmanager.yml', path: 'alertmanager.yml' }],
+            },
+          },
+          {
+            configMap: {
+              name: 'fleetiq-alertmanager-receiver-ca',
+              items: [{ key: 'ca.crt', path: 'receiver/ca.crt' }],
+            },
+          },
+        ],
+      },
+    },
+    { name: 'router-data', emptyDir: { sizeLimit: '128Mi' } },
+  ]);
+  const service = manifests.find(
+    ({ kind, metadata }) =>
+      kind === 'Service' && metadata.name === 'fleetiq-alertmanager',
+  );
+  assert.equal(service.spec.type, 'ClusterIP');
+  assert.deepEqual(service.spec.selector, router.selector.matchLabels);
+  assert.deepEqual(service.spec.ports, [
+    { name: 'router', port: 9093, targetPort: 'router', protocol: 'TCP' },
+  ]);
+});
+
+test('candidate runs tenant-scoped archive publication only during its publication phase', () => {
+  for (const [phase, normal, archive] of [
+    ['workers-archive-publication', 1, 1],
+    ['workers-archive-maintenance', 1, 0],
+    ['workers', 1, 0],
+    ['workers-maintenance', 0, 0],
+  ]) {
+    const roles = render(phase).filter(({ kind }) => kind === 'Deployment');
+    assert.equal(roles.length, 8);
+    for (const { metadata, spec } of roles) {
+      if (metadata.name !== 'fleetiq-archive-worker') {
+        assert.equal(spec.replicas, normal, `${metadata.name} in ${phase}`);
+        continue;
+      }
+      assert.equal(spec.replicas, archive);
+      assert.deepEqual(spec.strategy, { type: 'Recreate' });
+      const [container] = spec.template.spec.containers;
+      assert.deepEqual(container.args, ['archive-worker']);
+      assert.deepEqual(container.resources, {
+        requests: { cpu: '50m', memory: '128Mi' },
+        limits: { cpu: '1', memory: '256Mi' },
+      });
+      assert.deepEqual(container.env, [
+        {
+          name: 'DATABASE_URL',
+          valueFrom: {
+            secretKeyRef: { name: 'fleetiq-db-archive-worker-url', key: 'url' },
+          },
+        },
+        ...['TENANT_ID', 'ENDPOINT', 'BUCKET', 'REGION'].map((suffix) => ({
+          name: `FLEETIQ_ARCHIVE_${suffix}`,
+          valueFrom: {
+            configMapKeyRef: {
+              name: 'fleetiq-archive-worker',
+              key: `FLEETIQ_ARCHIVE_${suffix}`,
+            },
+          },
+        })),
+        ...['ACCESS_KEY', 'SECRET_KEY'].map((suffix) => ({
+          name: `FLEETIQ_ARCHIVE_${suffix}`,
+          valueFrom: {
+            secretKeyRef: {
+              name: 'fleetiq-archive-worker',
+              key: `FLEETIQ_ARCHIVE_${suffix}`,
+            },
+          },
+        })),
+      ]);
+    }
+  }
+});
+
+test('qualification validates all four native renders and refuses unsafe phase overlap', () => {
+  assert.deepEqual(checkMinimalDemoWorkers(tools, 'qual-fleet'), {
+    runtimeSchemas: 17,
+    maintenanceSchemas: 17,
+    archivePublicationSchemas: 17,
+    archiveMaintenanceSchemas: 17,
+  });
+  for (const [phase, wrongPhase] of [
+    ['workers-maintenance', 'workers'],
+    ['workers-archive-maintenance', 'workers-archive-publication'],
+  ]) {
+    const activeWriter = {
+      ...tools,
+      helm(args) {
+        return tools.helm(
+          args.map((arg) =>
+            arg === `operation=${phase}` ? `operation=${wrongPhase}` : arg,
+          ),
+        );
+      },
+    };
+    assert.throws(
+      () => checkMinimalDemoWorkers(activeWriter, 'qual-fleet'),
+      new RegExp(phase, 'u'),
+    );
+  }
 });
 
 test('worker qualification rejects weakened runtime, security and database inputs', () => {
