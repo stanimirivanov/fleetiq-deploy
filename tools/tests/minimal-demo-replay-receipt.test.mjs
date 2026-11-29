@@ -79,7 +79,7 @@ function verifier(t) {
           'harness/manifests/minimal-demo-replay.rego',
           '--namespace',
           'fleetiq.minimal_demo.replay',
-        '--strict',
+          '--strict',
           '--combine',
           '--output',
           'json',
