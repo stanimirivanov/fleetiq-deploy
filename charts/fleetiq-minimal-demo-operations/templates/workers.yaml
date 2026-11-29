@@ -9,7 +9,8 @@
 {{- if or (ne $selection.format "fleetiq-minimal-demo-backend.v1") (not (regexMatch "^ghcr[.]io/stanimirivanov/fleetiq-platform@sha256:[a-f0-9]{64}$" $image)) }}
 {{- fail "Select the immutable published backend" }}
 {{- end }}
-{{- range $role := list "ingest-tcp" "replay-worker" }}
+{{- range $role := list "ingest-tcp" "replay-worker" "semantic-worker" "project-current" }}
+{{- $boundedProcessing := has $role (list "semantic-worker" "project-current") }}
 {{- $name := printf "fleetiq-%s" $role }}
 ---
 apiVersion: v1
@@ -58,8 +59,8 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: { drop: [ALL] }
           resources:
-            requests: { cpu: 100m, memory: 256Mi }
-            limits: { cpu: '1', memory: 512Mi }
+            requests: { cpu: {{ ternary "50m" "100m" $boundedProcessing }}, memory: {{ ternary "128Mi" "256Mi" $boundedProcessing }} }
+            limits: { cpu: '1', memory: {{ ternary "256Mi" "512Mi" $boundedProcessing }} }
           env:
             - name: DATABASE_URL
               valueFrom:

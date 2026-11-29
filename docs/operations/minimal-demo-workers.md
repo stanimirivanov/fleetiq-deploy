@@ -2,10 +2,11 @@
 
 ## TL;DR
 
-Render both workers with the existing Helm chart and stage separate verified-TLS
+Render the workers with the existing Helm chart and stage separate verified-TLS
 database credentials. Observe the old Pod, process tree and database sessions
 before replacing a worker. The published simulator proves wire acceptance.
-PostgreSQL and Conftest prove replay recovery separately.
+PostgreSQL and Conftest prove replay recovery separately. See the
+[semantic and projection runbook](minimal-demo-semantics.md) for those two roles.
 
 ## Inputs and ownership
 
@@ -40,8 +41,8 @@ and its decoder child.
 ## Render and reconcile
 
 Run `pnpm verify manifests` from the clean reviewed checkout. Use
-`operation=workers` for the active render. This preview selects both replicas
-at zero:
+`operation=workers` for the active render. This preview selects all four workers
+at zero.
 
 ```bash
 target/tools/manifests/helm template fleetiq charts/fleetiq-minimal-demo-operations \
@@ -86,7 +87,7 @@ within 60 seconds. Remove the temporary inputs and repeat the positive witness.
 | --- | --- |
 | Serving API | Block ingress and account for active requests before scaling to zero. |
 | Ingestion and replay | Stop the simulator attempt, then ingestion. Use compatible replay to drain when required. Observe both exits. |
-| Semantic and projection workers | Stop them and inspect committed queue and checkpoint state. |
+| Semantic and projection workers | Stop them and [inspect committed queue and checkpoint state](minimal-demo-semantics.md#installed-worker-witness). |
 | Analytics and notification workers | Stop claims and delivery. Retain queues and reconcile uncertain delivery. |
 | Archive worker | Stop claims, reconcile pending and published attempts, and retain storage. |
 | Simulator and administrative Jobs | Fence new launches. Account for active and uncertain attempts, including migration, bootstrap, rebuild, calculation, reclaim, summarize and expire. |

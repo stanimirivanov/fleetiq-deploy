@@ -132,10 +132,11 @@ Optional analytics/notification workers and the private router are packaged in
 Helm and normal Compose. The normal Compose device pipeline additionally provides
 TCP ingestion, replay, semantic processing and current-state projection; enable it
 with the combined recipe in the [analytics runbook](analytics-notifications.md).
-These device pipeline roles are not supplied by the current Helm charts. Do not
-infer a complete Kubernetes device-to-alert installation from the optional analytics
-values or from a passed offline render. Helm parity needs separately scoped work
-and live target evidence.
+The minimal-demo operations chart separately packages
+[TCP ingestion and replay](minimal-demo-workers.md), and
+[semantic processing and current projection](minimal-demo-semantics.md).
+The ordinary runtime profiles retain their existing inventory. A complete
+Kubernetes device-to-alert installation requires the composed live target gates.
 
 The qualification boundaries are:
 

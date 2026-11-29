@@ -48,8 +48,9 @@ export function checkMinimalDemoWorkers(tools, consumer) {
       ]),
     );
   const runtime = render('workers');
-  assert.equal(runtime.length, 4, 'Unexpected demo worker inventory');
-  for (const role of ['ingest-tcp', 'replay-worker']) {
+  const roles = ['ingest-tcp', 'replay-worker', 'semantic-worker', 'project-current'];
+  assert.equal(runtime.length, roles.length * 2, 'Unexpected demo worker inventory');
+  for (const role of roles) {
     const labels = application(role);
     const name = labels['app.kubernetes.io/name'];
     const deployment = runtime.find(
@@ -58,27 +59,41 @@ export function checkMinimalDemoWorkers(tools, consumer) {
     const account = runtime.find(
       (item) => item.kind === 'ServiceAccount' && item.metadata.name === name,
     );
-    assert(
-      deployment && account,
-      'Both demo writer controllers and accounts are required',
-    );
+    assert(deployment && account, 'Each demo writer requires a controller and account');
     assert.equal(account.automountServiceAccountToken, false);
     assert.equal(account.metadata.namespace, namespace);
     assert.equal(deployment.metadata.namespace, namespace);
     const { spec } = deployment;
     assert.equal(spec.replicas, 1);
     assert.deepEqual(spec.strategy, { type: 'Recreate' });
+    assert.equal(spec.progressDeadlineSeconds, 300);
     assert.deepEqual(spec.selector, { matchLabels: labels });
     assert.deepEqual(spec.template.metadata.labels, labels);
     const pod = spec.template.spec;
     assert.equal(pod.automountServiceAccountToken, false);
     assert.equal(pod.serviceAccountName, name);
+    assert.equal(pod.terminationGracePeriodSeconds, 60);
+    assert.deepEqual(pod.nodeSelector, {
+      'k8s-infrastructure.io/consumer': consumer,
+      'k8s-infrastructure.io/role': 'worker',
+    });
     assert.equal(pod.initContainers, undefined);
     assert.equal(pod.containers.length, 1);
     const [container] = pod.containers;
     assert.deepEqual(container.command, ['/usr/local/bin/fleetiq-server']);
     assert.deepEqual(container.args, [role]);
     assert.equal(container.image, backend.reference);
+    assert.equal(container.imagePullPolicy, 'Never');
+    const boundedProcessing = ['semantic-worker', 'project-current'].includes(role);
+    assert.deepEqual(container.resources, {
+      requests: boundedProcessing
+        ? { cpu: '50m', memory: '128Mi' }
+        : { cpu: '100m', memory: '256Mi' },
+      limits: { cpu: '1', memory: boundedProcessing ? '256Mi' : '512Mi' },
+    });
+    for (const probe of ['startupProbe', 'readinessProbe', 'livenessProbe'])
+      assert.equal(container[probe], undefined);
+    if (role !== 'ingest-tcp') assert.equal(container.ports, undefined);
     assert.equal(pod.enableServiceLinks, false);
     assert.equal(container.envFrom, undefined);
     const expectedEnv = [workloadDatabaseEnv(workloadDatabase.workloads, role)];

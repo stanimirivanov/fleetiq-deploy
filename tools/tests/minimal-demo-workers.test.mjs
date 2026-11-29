@@ -25,13 +25,18 @@ const render = (operation) =>
     ]),
   );
 
-test('demo separately starts and fences the two non-serving database writers', () => {
+test('demo separately starts and fences the ingestion, replay, semantic and current database writers', () => {
   for (const [phase, replicas] of [
     ['workers', 1],
     ['workers-maintenance', 0],
   ]) {
     const manifests = render(phase);
-    const names = ['fleetiq-ingest-tcp', 'fleetiq-replay-worker'];
+    const names = [
+      'fleetiq-ingest-tcp',
+      'fleetiq-project-current',
+      'fleetiq-replay-worker',
+      'fleetiq-semantic-worker',
+    ];
     for (const kind of ['Deployment', 'ServiceAccount']) {
       assert.deepEqual(
         manifests
@@ -41,7 +46,7 @@ test('demo separately starts and fences the two non-serving database writers', (
         names,
       );
     }
-    assert.equal(manifests.length, 4);
+    assert.equal(manifests.length, 8);
     for (const deploy of manifests.filter(({ kind }) => kind === 'Deployment')) {
       const {
         metadata: { name, namespace },
@@ -68,9 +73,14 @@ test('demo separately starts and fences the two non-serving database writers', (
       assert.equal(container.imagePullPolicy, 'Never');
       assert.deepEqual(container.command, ['/usr/local/bin/fleetiq-server']);
       assert.deepEqual(container.args, [command]);
+      const boundedProcessing = ['semantic-worker', 'project-current'].includes(
+        command,
+      );
       assert.deepEqual(container.resources, {
-        requests: { cpu: '100m', memory: '256Mi' },
-        limits: { cpu: '1', memory: '512Mi' },
+        requests: boundedProcessing
+          ? { cpu: '50m', memory: '128Mi' }
+          : { cpu: '100m', memory: '256Mi' },
+        limits: { cpu: '1', memory: boundedProcessing ? '256Mi' : '512Mi' },
       });
       assert.deepEqual(container.env[0], {
         name: 'DATABASE_URL',
@@ -127,8 +137,8 @@ test('demo separately starts and fences the two non-serving database writers', (
 
 test('qualification checks both native manifest states and refuses a writer in maintenance', () => {
   assert.deepEqual(checkMinimalDemoWorkers(tools, 'qual-fleet'), {
-    runtimeSchemas: 4,
-    maintenanceSchemas: 4,
+    runtimeSchemas: 8,
+    maintenanceSchemas: 8,
   });
   const activeWriter = {
     ...tools,
