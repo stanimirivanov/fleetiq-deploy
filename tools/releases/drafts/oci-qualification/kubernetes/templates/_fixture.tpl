@@ -27,6 +27,10 @@ capabilities:
 {{- $image := required "verifierImage is required" .Values.verifierImage -}}
 {{- if not (regexMatch "^[a-zA-Z0-9._:/-]+@sha256:[a-f0-9]{64}$" $image) -}}
 {{- fail "verifierImage must be an image reference pinned by digest" -}}
+{{- end -}}
+{{- $verifier := .Files.Get "verifier-image.json" | fromJson -}}
+{{- if not (hasSuffix (printf "@%s" $verifier.manifestDigest) $image) -}}
+{{- fail "verifierImage must use the reviewed AMD64 verifier digest" -}}
 {{- end }}
 apiVersion: batch/v1
 kind: Job

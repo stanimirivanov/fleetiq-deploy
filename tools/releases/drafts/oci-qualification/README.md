@@ -20,13 +20,24 @@ render equality, and exercises missing objects, overwrite refusal, and tag
 mutation. Its compact JSON records per-run OCI and archive digests.
 The registry endpoint is restricted to IPv4 loopback.
 
-The reviewed Linux AMD64 verifier image needs the pinned Node toolchain,
-the checksum-verified Helm executable at `/usr/local/bin/helm`, GNU tar,
-locked Node dependencies, and the verifier modules and contracts under
-`/opt/fleetiq-deploy`. Reuse an image with that contract if available.
-Image selection is pending. The host variants can use the existing locked
-Node and package dependencies and set `OCI_DRAFT_HELM` to the checksum-verified
-Helm binary.
+## Verifier image
+
+The [image record](kubernetes/verifier-image.json) pins the Linux AMD64 OCI
+manifest digest, build source revision, and archive checksum. The build uses
+the [draft Dockerfile](Verifier.Dockerfile) with the repository lock and
+checksum-verified Helm binary. Prepare an OCI archive from that clean source
+with BuildKit. Supply `NODE_IMAGE` and `PNPM_VERSION` from the artifact lock and
+`HELM_SHA256` from the manifest-tool lock. Stage the binary from the existing
+manifest-tool cache at `target/tools/manifests/helm` in the build context.
+The runtime runs as UID/GID 65532.
+
+The image archive is kept outside Git. Stage its exact manifest digest through
+the target's approved image pull path. Set `verifierImage` to that pull
+repository plus the pinned digest. The chart accepts that digest on either
+target.
+
+The host comparison variants can use the existing locked Node and package
+dependencies and set `OCI_DRAFT_HELM` to the checksum-verified Helm binary.
 
 ## Technology comparison
 
