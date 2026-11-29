@@ -22,7 +22,7 @@ The registry endpoint is restricted to IPv4 loopback.
 
 ## Verifier image
 
-The [image record](kubernetes/verifier-image.json) pins the Linux AMD64 OCI
+The [image record](../../../../charts/fleetiq-oci-qualification-draft/verifier-image.json) pins the Linux AMD64 OCI
 manifest digest, build source revision, and archive checksum. The build uses
 the [draft Dockerfile](Verifier.Dockerfile) with the repository lock and
 checksum-verified Helm binary. Prepare an OCI archive from that clean source
