@@ -21,6 +21,13 @@ export const catalogue = {
   simulator: ['toolchain', 'policy', 'installed-simulator'],
   manifests: ['toolchain', 'policy', 'manifests'],
   packages: ['toolchain', 'policy', 'release-contracts', 'oci-packages'],
+  'packages-kubernetes': [
+    'toolchain',
+    'policy',
+    'release-contracts',
+    'manifests',
+    'oci-packages-kubernetes',
+  ],
   acceptance: [
     'toolchain',
     'harness-tests',

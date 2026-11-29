@@ -32,7 +32,10 @@ commands, changed source bytes or failed cleanup produce a nonzero exit.
 | Candidate is not activation | Closed Ajv contracts, active-path rejection, registered protected-ref Argo source-graph checks and independent admission-context fixtures |
 
 The executable catalogue is in `tools/verification-catalogue.mjs`. Groups are structural, manifests,
-packages, docker, product, simulator, development and acceptance. Reports include group/check outcomes, source fingerprints,
+packages, docker, product, simulator, development and acceptance. The opt-in
+`packages-kubernetes` group has a separate local receipt path and follows the
+[package qualification guide](../operations/release-packages.md#opt-in-local-oci-qualification).
+Reports include group/check outcomes, source fingerprints,
 Git head and timestamps. Docker measurements name the real images and checks,
 but contain no raw command output, cookies, provider subjects or configuration.
 All acceptance requires unchanged candidate file bytes before/after execution.
@@ -56,6 +59,18 @@ workloads, maintenance phase, and role flags against the
 [identity contract](../operations/workload-database-identities.md). For workflow
 failures, check the rendered example against the checked-in SQL, immutable
 ConfigMaps, and reviewed step order in that same guide.
+
+The same manifest gate runs the [rebuild carrier and route policy](../../harness/manifests/rebuild-current.rego)
+with pinned Conftest. It evaluates the strictly parsed Helm output and approved
+fixture inputs together. A pass requires both the carrier and paired Cilium
+policy checks. The gate also renders and checks the two opt-in database phases
+for exact roles and HBA admission. The owner execution fixture composes both
+versioned templates with immutable reviewed inputs and SQL. It checks their
+single psql entrypoints, bounded Workflow and Pod deadlines, leaf mutexes,
+reviewed SQL projections and relative includes, and paired exact-attempt routes.
+Native rejection fixtures cover unstaged inputs, wrong batches, unreviewed SQL
+mounts, Workflow-level mutexes, additional execution and invalid route selections. Kubeconform validates each
+approved render. Diagnose offline failures against the [rebuild pilot guide](../operations/minimal-demo-rebuild-current-pilot.md).
 
 ## Limits and review
 
@@ -139,10 +154,12 @@ ticks transmit nothing. It observes only established ingestion socket identities
 restricted producer namespace (no proxy, traffic capture or changed server limits).
 The idle case must witness closure after 15 seconds and a replacement; the lifetime
 case must retain the original socket to the 300-second boundary before replacement.
-Sparse/missing observations, early churn, accelerated playback, short runs or missing
-ACK/history/checkpoint/cleanup evidence fail acceptance. Only elapsed milliseconds,
-connection counts and fixed check names enter public evidence; socket identities
-remain transient. The extra real-time qualification takes approximately six minutes.
+In the lifetime case, a short empty observation can be bracketed by the same
+socket identity within five seconds. A longer gap or a different socket within
+that bracket fails acceptance. Early churn, accelerated playback, short runs
+or missing ACK/history/checkpoint/cleanup evidence also fail. Timing diagnostics
+report relative milliseconds. Socket identities remain transient. The extra
+real-time qualification takes approximately six minutes.
 No physical-device or broader simulator-scenario outcome is implied.
 
 

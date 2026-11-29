@@ -16,6 +16,30 @@ import { pnpmLaunchers } from '../pnpm-launchers.mjs';
 import { pinnedPnpm, run } from '../process.mjs';
 import { catalogue } from '../verification-catalogue.mjs';
 
+test('the local OCI pilot never supplies a packages acceptance receipt', () => {
+  const head = 'a'.repeat(40);
+  const sourceFingerprint = 'b'.repeat(64);
+  const group = 'packages-kubernetes';
+  const receipt = {
+    schemaVersion: 1,
+    group,
+    outcome: 'passed',
+    head,
+    sourceBefore: sourceFingerprint,
+    sourceAfter: sourceFingerprint,
+    checks: catalogue[group].map((name) => ({ name, outcome: 'passed' })),
+  };
+  assert(completedReceipt(receipt, group, head));
+  assert(!completedReceipt(receipt, 'packages', head));
+  assert.deepEqual(catalogue.packages, [
+    'toolchain',
+    'policy',
+    'release-contracts',
+    'oci-packages',
+  ]);
+  assert(!catalogue.acceptance.includes('oci-packages-kubernetes'));
+});
+
 function fixture(context) {
   const directory = mkdtempSync(join(tmpdir(), 'fleetiq-deploy-launchers-'));
   context.after(() => {

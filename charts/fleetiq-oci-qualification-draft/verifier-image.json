@@ -1,0 +1,6 @@
+{
+  "platform": "linux/amd64",
+  "manifestDigest": "sha256:fa63062a963323a3b6cdab10722b079202dc3477c0527ff8ed7349d212d28a37",
+  "sourceRevision": "f1bffb6a3719595e674e109f3c0574d6d6e38a29",
+  "archiveSha256": "dc98ecb4cdd29e08a571a1ad5119f1bd43a8d9d83034f86759dc6a3a5b200d4d"
+}

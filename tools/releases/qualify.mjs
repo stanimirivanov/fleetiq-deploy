@@ -124,6 +124,15 @@ export async function qualifyPackages() {
     return {
       charts: 2,
       package: result.reference,
+      qualificationDigest: result.bom.qualification,
+      artifacts: Object.fromEntries(
+        Object.entries({ ...result.bom.charts, envelope: result }).map(
+          ([role, { archive, reference }]) => [
+            role,
+            { archive, oci: reference.split('@')[1] },
+          ],
+        ),
+      ),
       renderCompared: true,
       missingRejected: true,
       overwriteRejected: true,

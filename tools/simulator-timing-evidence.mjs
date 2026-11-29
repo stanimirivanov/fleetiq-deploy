@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { recoveryScenario } from '../local/demo/recovery.mjs';
 
+const observationLimitMs = 5000;
+
 /** Real periodic source captures straddle production deadlines; no synthetic keepalive captures are added. */
 export function timingScenario(base, mode) {
   assert(['idle', 'lifetime'].includes(mode));
@@ -58,7 +60,7 @@ export function verifyTiming(mode, { samples, elapsedMs, acknowledged }) {
     assert(
       Number.isFinite(sample.atMs) &&
         sample.atMs >= previous &&
-        sample.atMs - previous <= 5000 &&
+        sample.atMs - previous <= observationLimitMs &&
         sample.atMs <= elapsedMs,
     );
     assert(
@@ -67,11 +69,29 @@ export function verifyTiming(mode, { samples, elapsedMs, acknowledged }) {
     );
     previous = sample.atMs;
   }
-  assert(elapsedMs - previous <= 5000);
+  assert(elapsedMs - previous <= observationLimitMs);
   const first = samples.find((sample) => sample.socket !== null);
-  assert(first && first.atMs <= 5000);
+  assert(first && first.atMs <= observationLimitMs);
+  let lastOriginal = first;
+  if (mode === 'lifetime') {
+    // Matching socket identities on both sides of a short empty snapshot
+    // bracket that observation gap before retirement.
+    const last = samples.findLastIndex((sample) => sample.socket === first.socket);
+    for (const sample of samples.slice(0, last + 1)) {
+      if (sample.socket === null) continue;
+      assert(
+        sample.socket === first.socket,
+        'Different socket observed before retirement',
+      );
+      assert(
+        sample.atMs - lastOriginal.atMs <= observationLimitMs,
+        'Original socket observation gap',
+      );
+      lastOriginal = sample;
+    }
+  }
   const retired = samples.find(
-    (sample) => sample.atMs > first.atMs && sample.socket !== first.socket,
+    (sample) => sample.atMs > lastOriginal.atMs && sample.socket !== first.socket,
   );
   assert(retired);
   const replacement = samples.find(
@@ -89,10 +109,14 @@ export function verifyTiming(mode, { samples, elapsedMs, acknowledged }) {
     assert(retired.socket === null && retired.atMs > 15000 && retired.atMs < 20000);
     assert(replacement.atMs >= 20000 && replacement.atMs <= 30000);
   } else {
-    assert(retired.atMs >= 295000 && retired.atMs <= 310000);
-    const prior = samples.filter((sample) => sample.atMs < retired.atMs).at(-1);
-    assert(prior.atMs - first.atMs >= 290000);
-    assert(replacement.atMs > 300000 && replacement.atMs <= 315000);
+    assert(
+      retired.atMs >= 295000 &&
+        retired.atMs <= 310000 &&
+        lastOriginal.atMs - first.atMs >= 290000 &&
+        replacement.atMs > 300000 &&
+        replacement.atMs <= 315000,
+      `lifetime-boundary-ms first=${Math.round(first.atMs)} prior=${Math.round(lastOriginal.atMs)} retirement=${Math.round(retired.atMs)} replacement=${Math.round(replacement.atMs)}`,
+    );
   }
   assert(
     samples

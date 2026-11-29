@@ -13,6 +13,8 @@ import {
   postgresPort,
   simulatorAccount,
 } from './minimal-demo-network.mjs';
+import { checkRebuildObserverRuntime } from './rebuild-current-observer.mjs';
+import { checkRebuildOwnerWorkflows } from './rebuild-current-owner.mjs';
 import { documents, validateSchemas } from './render.mjs';
 import { toolsLock } from './toolchain.mjs';
 
@@ -37,6 +39,26 @@ const demoPhases = {
   migration: { workloads: [], maintenance: true, migrationLogin: true },
   bootstrap: { workloads: [], maintenance: true, bootstrapLogin: true },
   runtime: { workloads: Object.keys(residentPools) },
+  'rebuild-current-owner': {
+    workloads: [],
+    maintenance: true,
+    migrationLogin: true,
+    rebuildCurrentLogin: false,
+  },
+  'rebuild-current': { workloads: [], maintenance: true, rebuildCurrentLogin: true },
+  'rebuild-current-observer-owner': {
+    workloads: [],
+    maintenance: true,
+    migrationLogin: true,
+    rebuildCurrentLogin: false,
+    rebuildCurrentObserverLogin: false,
+  },
+  'rebuild-current-observer': {
+    workloads: [],
+    maintenance: true,
+    rebuildCurrentLogin: true,
+    rebuildCurrentObserverLogin: true,
+  },
 };
 const ciliumNamespace = 'k8s:io.kubernetes.pod.namespace';
 const ciliumAccount = 'io.cilium.k8s.policy.serviceaccount';
@@ -44,7 +66,14 @@ const migrationLabels = {
   'app.kubernetes.io/component': 'fleetiq-demo-database-maintenance',
 };
 
-function checkTemporaryRoute(rendered, phase, namespace, clientNamespace, labels) {
+function checkTemporaryRoute(
+  rendered,
+  phase,
+  namespace,
+  clientNamespace,
+  labels,
+  suffix = '',
+) {
   const endpoint = (space, matchLabels) => ({
     matchLabels: { [ciliumNamespace]: space, ...matchLabels },
   });
@@ -54,7 +83,7 @@ function checkTemporaryRoute(rendered, phase, namespace, clientNamespace, labels
   const policy = (side, namespace, matchLabels, rules) => ({
     apiVersion: 'cilium.io/v2',
     kind: 'CiliumNetworkPolicy',
-    metadata: { name: `fleetiq-demo-${phase}-${side}`, namespace },
+    metadata: { name: `fleetiq-demo-${phase}-${side}${suffix}`, namespace },
     spec: { endpointSelector: { matchLabels }, ...rules },
   });
   assert.deepEqual(
@@ -70,7 +99,7 @@ function checkTemporaryRoute(rendered, phase, namespace, clientNamespace, labels
             toEndpoints: [endpoint(namespace, database)],
             toPorts: ports(postgresPort),
           },
-          ...(phase === 'migration'
+          ...(clientNamespace !== namespace
             ? [{ toEntities: ['kube-apiserver'], toPorts: ports(6443) }]
             : []),
         ],
@@ -205,11 +234,78 @@ function checkDemoWorkflow(
   }
 }
 
+function checkRebuildPilot(tools, render, chart, namespace, backendBytes, image) {
+  // Synthetic values exercise only the offline carrier and route boundaries.
+  const name = 'demo-rebuild-01';
+  const tenant = 'qual-pilot/tenant-01';
+  const backendDigest = `sha256:${digest(backendBytes)}`;
+  const carrier = render(
+    chart,
+    name,
+    '--set-string',
+    'operation=rebuild-current',
+    '--set-literal',
+    `tenant=${tenant}`,
+    '--set-string',
+    `backendDigest=${backendDigest}`,
+    '--set-file',
+    `backend=${selectionPath}`,
+  );
+  const attempt = 'demo-launch-abcdef0123456789abcdef01';
+  const routes = render(
+    chart,
+    'fleetiq',
+    '--set-string',
+    'operation=rebuild-current-route',
+    '--set-string',
+    `attempt=${attempt}`,
+  );
+  const filename = 'minimal-demo-rebuild.json';
+  const output = tools.conftest(
+    [
+      'test',
+      '--config-file',
+      resolve(root, 'harness/manifests/conftest.toml'),
+      '--policy',
+      resolve(root, 'harness/manifests/rebuild-current.rego'),
+      '--strict',
+      '--show-builtin-errors',
+      '--fail-on-warn',
+      '--parser',
+      'json',
+      '--output',
+      'json',
+      '--stdin-filename',
+      filename,
+      '-',
+    ],
+    {
+      input: JSON.stringify({
+        approved: { name, namespace, image, tenant, attempt },
+        carrier,
+        routes,
+      }),
+    },
+  );
+  const reports = JSON.parse(output);
+  assert(
+    Array.isArray(reports) &&
+      reports.length === 1 &&
+      reports[0]?.filename === filename &&
+      reports[0].namespace === 'fleetiq.minimal_demo.rebuild' &&
+      reports[0].successes === 2 &&
+      !reports[0].failures?.length &&
+      !reports[0].warnings?.length &&
+      !reports[0].exceptions?.length,
+    'Rebuild policy did not pass both required checks',
+  );
+  return [...carrier, ...routes];
+}
+
 export function checkMinimalDemoData(tools, consumer) {
   const namespace = demoNamespaces(consumer).data;
-  const backendSelection = validateBackendSelection(
-    JSON.parse(readFileSync(selectionPath, 'utf8')),
-  );
+  const backendBytes = readFileSync(selectionPath, 'utf8');
+  const backendSelection = validateBackendSelection(JSON.parse(backendBytes));
   const data = documents(readFileSync(resolve(environment, 'data.yaml'), 'utf8'))[0];
   const render = (chart, name, ...args) =>
     documents(
@@ -247,7 +343,12 @@ export function checkMinimalDemoData(tools, consumer) {
         legacy: { name: 'fleetiq_runtime', secret: data.runtime.passwordSecret },
         ...workloadDatabase,
       });
-      assert.equal(rendered.length, 10);
+      assert.equal(
+        rendered.length,
+        10 +
+          Number(Object.hasOwn(workloadDatabase, 'rebuildCurrentLogin')) +
+          Number(Object.hasOwn(workloadDatabase, 'rebuildCurrentObserverLogin')),
+      );
       assert.equal(cluster.kind, 'Cluster');
       assert.equal(cluster.apiVersion, 'postgresql.cnpg.io/v1');
       assert.deepEqual(cluster.metadata, {
@@ -327,7 +428,62 @@ export function checkMinimalDemoData(tools, consumer) {
     backend: backendSelection.backend.reference,
     workloads,
   });
-  const operations = [...bootstrap, ...migrationRoute, ...bootstrapRoute];
+  const rebuildPilot = checkRebuildPilot(
+    tools,
+    render,
+    chart,
+    namespace,
+    backendBytes,
+    backendSelection.backend.reference,
+  );
+  const renderOwnerRoute = (...values) =>
+    render(
+      chart,
+      'fleetiq',
+      '--set-string',
+      'operation=rebuild-current-owner-route',
+      ...values,
+    );
+  const ownerRoutes = ['demo-owner-grant-01', 'demo-owner-withdraw-01'].flatMap(
+    (name) => {
+      const route = renderOwnerRoute('--set-string', `workflowName=${name}`);
+      checkTemporaryRoute(
+        route,
+        'rebuild-current-owner',
+        namespace,
+        `${consumer}-releases`,
+        {
+          'app.kubernetes.io/component': 'fleetiq-demo-rebuild-current-owner',
+          [ciliumAccount]: 'release-executor',
+          'workflows.argoproj.io/workflow': name,
+        },
+        `-${name}`,
+      );
+      return route;
+    },
+  );
+  assert.throws(() => renderOwnerRoute(), /helm template/u);
+  assert.throws(
+    () => renderOwnerRoute('--set-string', 'workflowName=demo-owner-*'),
+    /helm template/u,
+  );
+  assert.throws(
+    () =>
+      renderOwnerRoute(
+        '--set-string',
+        'workflowName=demo-owner-grant-01',
+        '--set-string',
+        `attempt=${bootstrapAttempt}`,
+      ),
+    /helm template/u,
+  );
+  const operations = [
+    ...bootstrap,
+    ...migrationRoute,
+    ...bootstrapRoute,
+    ...rebuildPilot,
+    ...ownerRoutes,
+  ];
   return {
     phases: Object.fromEntries(
       Object.entries(phases).map(([phase, { rendered, schemas }]) => [
@@ -342,6 +498,16 @@ export function checkMinimalDemoData(tools, consumer) {
     operationSchemas: validateSchemas(tools, operations),
     workflowResources: workflowResources.length,
     workflowSchemas: validateSchemas(tools, workflowResources),
+    rebuildOwnerWorkflows: checkRebuildOwnerWorkflows(tools, {
+      namespace,
+      consumer,
+      postgres: data.image,
+      workloads,
+    }),
+    rebuildObserverRuntime: checkRebuildObserverRuntime(tools, {
+      consumer,
+      image: backendSelection.backend.reference,
+    }),
     connections,
     execution: 'not-performed',
   };

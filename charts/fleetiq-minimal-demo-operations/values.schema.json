@@ -9,6 +9,9 @@
         "bootstrap",
         "bootstrap-route",
         "migration-route",
+        "rebuild-current",
+        "rebuild-current-route",
+        "rebuild-current-owner-route",
         "workers",
         "workers-maintenance"
       ]
@@ -19,25 +22,49 @@
       "maxLength": 63,
       "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
     },
-    "backend": { "type": "string", "minLength": 1 }
+    "backend": { "type": "string", "minLength": 1 },
+    "backendDigest": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "tenant": { "type": "string", "minLength": 1, "maxLength": 128 }
   },
   "allOf": [
     {
-      "if": { "properties": { "operation": { "const": "migration-route" } } },
+      "if": {
+        "properties": {
+          "operation": { "enum": ["migration-route", "rebuild-current-owner-route"] }
+        }
+      },
       "then": { "required": ["workflowName"] },
       "else": { "not": { "required": ["workflowName"] } }
     },
     {
       "if": {
         "properties": {
-          "operation": { "enum": ["bootstrap", "workers", "workers-maintenance"] }
+          "operation": {
+            "enum": ["bootstrap", "rebuild-current", "workers", "workers-maintenance"]
+          }
         }
       },
       "then": { "required": ["backend"] },
       "else": { "not": { "required": ["backend"] } }
     },
     {
-      "if": { "properties": { "operation": { "const": "bootstrap-route" } } },
+      "if": { "properties": { "operation": { "const": "rebuild-current" } } },
+      "then": { "required": ["backendDigest", "tenant"] },
+      "else": {
+        "not": {
+          "anyOf": [{ "required": ["backendDigest"] }, { "required": ["tenant"] }]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": { "enum": ["bootstrap-route", "rebuild-current-route"] }
+        }
+      },
       "then": { "required": ["attempt"] },
       "else": { "not": { "required": ["attempt"] } }
     }

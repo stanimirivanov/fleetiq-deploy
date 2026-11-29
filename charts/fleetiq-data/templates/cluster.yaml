@@ -17,6 +17,16 @@
 {{- if and $scoped (or (ne .Values.database "fleetiq") (and $scoped.migrationLogin $scoped.bootstrapLogin) (and (or $scoped.migrationLogin $scoped.bootstrapLogin) (not $scoped.maintenance))) }}
 {{- fail "Scoped database provisioning requires database fleetiq, exclusive temporary identities, and maintenance for migration login" }}
 {{- end }}
+{{- if and $scoped (hasKey $scoped "rebuildCurrentLogin") }}
+{{- if not (and .Values.externalNetworkPolicies $scoped.maintenance $scoped.retireLegacy (not $scoped.workloads) (not $scoped.bootstrapLogin) (ne (default false $scoped.migrationLogin) $scoped.rebuildCurrentLogin)) }}
+{{- fail "Rebuild-current provisioning requires a fenced external-network installation with only the rebuild or migration login" }}
+{{- end }}
+{{- end }}
+{{- if and $scoped (hasKey $scoped "rebuildCurrentObserverLogin") }}
+{{- if not (and (hasKey $scoped "rebuildCurrentLogin") (eq $scoped.rebuildCurrentObserverLogin $scoped.rebuildCurrentLogin)) }}
+{{- fail "The observer login must follow the fenced rebuild-current phase" }}
+{{- end }}
+{{- end }}
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
@@ -87,6 +97,11 @@ spec:
       - {{ printf "hostssl fleetiq %s all scram-sha-256" .Values.owner.role | quote }}
       {{- else if $scoped.bootstrapLogin }}
       - hostssl fleetiq fleetiq_bootstrap_platform_operator all scram-sha-256
+      {{- else if $scoped.rebuildCurrentLogin }}
+      - hostssl fleetiq fleetiq_rebuild_current all scram-sha-256
+      {{- if $scoped.rebuildCurrentObserverLogin }}
+      - hostssl fleetiq fleetiq_rebuild_current_observer all scram-sha-256
+      {{- end }}
       {{- end }}
       - host all all all reject
       {{- else }}

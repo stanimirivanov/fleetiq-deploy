@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { manifestTools } from '../manifests/toolchain.mjs';
 import { CommandFailure } from '../process.mjs';
 
-const { jq } = manifestTools();
+const { conftest } = manifestTools();
 
 const fingerprint = 'a'.repeat(64);
 const turn = {
@@ -46,25 +49,57 @@ const qualified = [
   { ...foreign, sampledAtMs: 75_754 },
 ];
 
-function verify(samples) {
-  return jq(
-    [
-      '-se',
-      '--arg',
-      'executionSha',
-      fingerprint,
-      '-f',
-      'operations/minimal-demo-workers/qualify-replay.jq',
-    ],
-    {
-      input: samples.map((sample) => JSON.stringify(sample)).join('\n'),
-      timeout: 5_000,
-    },
-  );
+function verifier(t) {
+  const directory = mkdtempSync(join(tmpdir(), 'fleetiq-replay-policy-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const phases = [
+    'accepted',
+    'ingest-stopped',
+    'replay-claimed',
+    'replay-stopped',
+    'completed',
+    'foreign-before',
+    'foreign-after',
+  ];
+  const expected = join(directory, 'expected.json');
+  writeFileSync(expected, JSON.stringify({ executionSha: fingerprint }));
+  return (samples) => {
+    const paths = samples.map((sample, index) => {
+      const path = join(directory, `${phases[index]}.json`);
+      writeFileSync(path, JSON.stringify(sample));
+      return path;
+    });
+    return JSON.parse(
+      conftest(
+        [
+          'test',
+          '--config-file',
+          'harness/manifests/conftest.toml',
+          '--policy',
+          'harness/manifests/minimal-demo-replay.rego',
+          '--namespace',
+          'fleetiq.minimal_demo.replay',
+        '--strict',
+          '--combine',
+          '--output',
+          'json',
+          expected,
+          ...paths,
+        ],
+        { timeout: 5_000 },
+      ),
+    );
+  };
 }
 
-test('the replay receipt requires durable interruption, exact progress and incompatible isolation', () => {
-  assert.equal(JSON.parse(verify(qualified)).outcome, 'passed');
+const rejected = (error) => error instanceof CommandFailure && error.exitCode === 1;
+
+test('the replay receipt requires durable interruption, exact progress and incompatible isolation', (t) => {
+  const verify = verifier(t);
+  const result = verify(qualified);
+  assert.equal(result.length, 1);
+  assert.equal(result[0].successes, 5);
+  assert.throws(() => verify(qualified.slice(0, -1)), rejected);
   for (const [index, update, reason] of [
     [1, { databaseOid: 1277 }, 'database changed at ingestion interruption'],
     [2, { generation: 1 }, 'replay generation did not advance'],
@@ -81,22 +116,16 @@ test('the replay receipt requires durable interruption, exact progress and incom
   ]) {
     const changed = structuredClone(qualified);
     Object.assign(changed[index], update);
-    assert.throws(
-      () => verify(changed),
-      (error) => error instanceof CommandFailure && error.exitCode === 5,
-      reason,
-    );
+    assert.throws(() => verify(changed), rejected, reason);
   }
 });
 
-test('sampling after expiry cannot hide a replacement claim made before expiry', () => {
+test('sampling after expiry cannot hide a replacement claim made before expiry', (t) => {
+  const verify = verifier(t);
   const changed = structuredClone(qualified);
   // Both samples of generation 2 retain the same deadline, but it was
   // minted 1 ms before the ingestion lease expired.
   changed[2].leaseUntilMs = 74_999;
   changed[3].leaseUntilMs = 74_999;
-  assert.throws(
-    () => verify(changed),
-    (error) => error instanceof CommandFailure && error.exitCode === 5,
-  );
+  assert.throws(() => verify(changed), rejected);
 });

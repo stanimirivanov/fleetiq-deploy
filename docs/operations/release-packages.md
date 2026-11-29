@@ -9,6 +9,39 @@ it never selects an environment, moves an activation branch or deploys anything.
 Candidates and promotion requests have separate contracts and independent review,
 provenance and live-admission requirements.
 
+## Opt-in local OCI qualification
+
+Use the prepared `fleetiq-oci-local` handoff, the pinned `kubectl` version
+from the manifest tool lock, and a clean reviewed checkout. Use the
+handoff's private scoped kubeconfig for context `kind-fleetiq-oci-local`.
+That caller needs exact reads of `kube-system` and `oci-qualification`,
+Job create/get/delete, ConfigMap create/get, and Pod list in the Restricted
+qualification namespace. Use its approved pull repository for the exact
+[AMD64 verifier digest](../../charts/fleetiq-oci-qualification-draft/verifier-image.json).
+
+```bash
+pnpm verify packages-kubernetes \
+  --kubeconfig "$QUALIFICATION_KUBECONFIG" \
+  --cluster-uid "$QUALIFICATION_CLUSTER_UID" \
+  --namespace-uid "$QUALIFICATION_NAMESPACE_UID" \
+  --verifier-image "$QUALIFICATION_VERIFIER_IMAGE"
+```
+
+Supply the absolute kubeconfig path, both UIDs, and the complete
+`repository@sha256:…` reference from the reviewed handoff. A successful
+run prints `oci-packages-kubernetes: passed` and a receipt path under
+`target/oci-qualification-runs/`. Inspect the input digest, all six OCI
+checks, artifact hashes and confirmed cleanup there. An incomplete receipt
+and a nonzero exit indicate failure. If immediate cleanup is unconfirmed,
+the Job deadline and TTL bound abandoned runs.
+
+Compare with `pnpm packages:check` on the same revision and trusted base.
+Match source fingerprints, manifest qualification digests and the check
+outcomes. Each fixture records its own archive and OCI digests. Helm
+archive timestamps and fixture addresses can differ across runs. The
+Docker gate remains authoritative for verification and publication.
+Docker-free qualification is tracked in [#161](https://github.com/stanimirivanov/fleetiq-deploy/issues/161).
+
 ## Package publication
 
 After merge, an administrator/maintainer may dispatch `publish-release.yml` with

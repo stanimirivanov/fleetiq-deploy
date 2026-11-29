@@ -6,6 +6,20 @@
 {{- fail "Bootstrap role collides with an existing role" }}
 {{- end }}
 {{- $_ := set $roles $bootstrap (dict "login" (default false $scoped.bootstrapLogin) "secret" "fleetiq-db-bootstrap-platform-operator") }}
+{{- $rebuild := "fleetiq_rebuild_current" }}
+{{- if hasKey $scoped "rebuildCurrentLogin" }}
+{{- if or (eq $.Values.owner.role $rebuild) (eq $.Values.runtime.role $rebuild) }}
+{{- fail "Rebuild-current role collides with an existing role" }}
+{{- end }}
+{{- $_ := set $roles $rebuild (dict "login" $scoped.rebuildCurrentLogin "secret" "fleetiq-db-rebuild-current") }}
+{{- end }}
+{{- $observer := "fleetiq_rebuild_current_observer" }}
+{{- if hasKey $scoped "rebuildCurrentObserverLogin" }}
+{{- if or (eq $.Values.owner.role $observer) (eq $.Values.runtime.role $observer) }}
+{{- fail "Rebuild-current observer role collides with an existing role" }}
+{{- end }}
+{{- $_ := set $roles $observer (dict "login" $scoped.rebuildCurrentObserverLogin "secret" "fleetiq-db-rebuild-current-observer") }}
+{{- end }}
 {{- $known := list "serve --check-schema" "ingest-tcp" "replay-worker" "semantic-worker" "project-current" "analytics-worker" "notification-worker" "archive-worker" }}
 {{- range $command := $scoped.workloads }}
 {{- if not (has $command $known) }}
@@ -41,6 +55,11 @@ spec:
   databaseRoleReclaimPolicy: retain
   login: {{ $role.login }}
   inherit: false
+  {{- if eq $name $rebuild }}
+  connectionLimit: 2
+  {{- else if eq $name $observer }}
+  connectionLimit: 10
+  {{- end }}
   {{- if $role.login }}
   passwordSecret: { name: {{ $role.secret | quote }} }
   {{- else }}
