@@ -143,6 +143,43 @@ entrypoint, including complete LF/CRLF secret files and rejected partial/empty o
 embedded-line-break inputs. Cross-platform Node fixtures verify frame bytes and
 split TCP acknowledgements, credential isolation, ownership and incomplete evidence.
 
+### Intermittent restored Inspect and mapping correction
+
+The historical restored Inspect run passed the request selection and HTTP 200
+checks, then failed while reading the captured response body at `lifecycle:145`.
+The pinned Chromium regression now evicts the captured body after the UI has
+consumed it, for both hot and restored rows. Qualification checks the real UI
+request's origin, path, restore selection and status, compares an independently
+fetched immutable interpretation, and checks the displayed provenance. The
+fixed `response-body-unavailable` category covers Chromium's no-data diagnostic.
+The fixture reproduces body eviction under controlled conditions. The exact error
+that occurred in the original installed run remains unresolved.
+[#67](https://github.com/stanimirivanov/fleetiq-deploy/issues/67) ·
+[#70](https://github.com/stanimirivanov/fleetiq-deploy/pull/70) ·
+[#77](https://github.com/stanimirivanov/fleetiq-deploy/pull/77)
+
+The historical mapping-correction run had completed `resolved-receiver-delivery`
+and entered `browser-correction-and-revocation`. Its `analytics-resolution` step
+predates the separate mapping checkpoints for the snapshot, binding revisions,
+TCP send, current-state check and original provenance. That receipt leaves the
+failing operation and cause unresolved. Use those fixed steps with any new
+receipt. [#67](https://github.com/stanimirivanov/fleetiq-deploy/issues/67) ·
+[#68](https://github.com/stanimirivanov/fleetiq-deploy/pull/68)
+
+One installed run from the #68 merge (`daa05f2`) on the reported platform and UI
+revisions passed all 29 checks and cleanup, including restored Inspect and mapping
+correction. Its receipt is `product-74e2a4ce-11dd-4e80-b3d1-09ab0835709b.json`.
+This checkout precedes the Inspect mitigation and already has the mapping
+checkpoints.
+
+On the same platform and UI revisions at deployment commit `379708e`, receipt
+`product-d807ba4a-eabe-4318-b239-85b92b6300b7.json` recorded both restored and
+mixed-history Inspect checks and passed cleanup. The run stopped at
+`wait-for-durable-notification-exhaustion` with `device-record` / `tcp-closed`
+before mapping correction. Neither run reproduced the historical failures.
+The cause of the mapping-correction intermittency remains open in
+[#67](https://github.com/stanimirivanov/fleetiq-deploy/issues/67).
+
 ## Boundaries
 
 This is an integration qualification against exact reviewed source builds, not
