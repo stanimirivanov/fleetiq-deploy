@@ -155,7 +155,7 @@ test('qualification checks both native manifest states and refuses a writer in m
   );
 });
 
-test('worker qualification rejects alternate database startup and trust inputs', () => {
+test('worker qualification rejects weakened runtime, security and database inputs', () => {
   for (const [description, mutate] of [
     [
       'command',
@@ -199,12 +199,68 @@ test('worker qualification rejects alternate database startup and trust inputs',
         pod.containers[0].volumeMounts[0].readOnly = false;
       },
     ],
+    [
+      'writable root filesystem',
+      (pod) => {
+        pod.containers[0].securityContext.readOnlyRootFilesystem = false;
+      },
+    ],
+    [
+      'root user',
+      (pod) => {
+        pod.securityContext.runAsNonRoot = false;
+        pod.securityContext.runAsUser = 0;
+      },
+    ],
+    [
+      'container user override',
+      (pod) => {
+        pod.containers[0].securityContext.runAsNonRoot = false;
+        pod.containers[0].securityContext.runAsUser = 0;
+      },
+    ],
+    [
+      'unconfined seccomp',
+      (pod) => {
+        pod.securityContext.seccompProfile.type = 'Unconfined';
+      },
+    ],
+    [
+      'privilege escalation',
+      (pod) => {
+        pod.containers[0].securityContext.allowPrivilegeEscalation = true;
+      },
+    ],
+    [
+      'added capability',
+      (pod) => {
+        pod.containers[0].securityContext.capabilities.add = ['NET_RAW'];
+      },
+    ],
+    [
+      'weakened resource request',
+      (pod) => {
+        pod.containers[0].resources.requests.cpu = '10m';
+      },
+    ],
+    [
+      'missing resource limit',
+      (pod) => {
+        delete pod.containers[0].resources.limits.memory;
+      },
+    ],
   ]) {
     const weakened = {
       ...tools,
       helm(args) {
         const rendered = documents(tools.helm(args));
-        for (const { spec } of rendered.filter(({ kind }) => kind === 'Deployment'))
+        for (const { spec } of rendered.filter(
+          ({ kind, metadata }) =>
+            kind === 'Deployment' &&
+            ['fleetiq-semantic-worker', 'fleetiq-project-current'].includes(
+              metadata.name,
+            ),
+        ))
           mutate(spec.template.spec);
         return rendered.map((resource) => JSON.stringify(resource)).join('\n---\n');
       },

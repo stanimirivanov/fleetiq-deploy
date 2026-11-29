@@ -6,6 +6,7 @@ phases := {
 	"semantic-selected",
 	"semantic-stopped",
 	"history-completed",
+	"projection-blocked",
 	"projection-stopped",
 	"projected",
 	"no-binding-before",
@@ -49,6 +50,14 @@ valid_sample(sample) if {
 	sample.databaseOid > 0
 	regex.match("^[a-f0-9]{64}$", sample.source)
 	regex.match("^[a-f0-9]{64}$", sample.expectation)
+	regex.match("^[a-f0-9]{64}$", sample.sourceSignal)
+	sample.bindingCandidateCount in {0, 1, 2}
+	sample.semanticSessions in {0, 1, 2, 3, 4}
+	sample.projectionSessions in {0, 1, 2}
+	sample.semanticLockWaiters in {0, 1}
+	sample.projectionLockWaiters in {0, 1}
+	sample.semanticLockWaiters <= sample.semanticSessions
+	sample.projectionLockWaiters <= sample.projectionSessions
 	sample.tenantActive == true
 	sample.policyVersion == 1
 	sample.eventTimeBasis in {"device_recorded", "received_at"}
@@ -63,7 +72,7 @@ valid_sample(sample) if {
 	sample.sampledAtMs >= claim_started_at(sample)
 }
 
-deny_inventory contains "Ten exact installed samples on one active target are required" if not valid_inputs
+deny_inventory contains "Eleven exact installed samples on one active target are required" if not valid_inputs
 
 deny_selection contains "The semantic stop did not retain the committed selection and its original lease" if {
 	valid_inputs
@@ -92,10 +101,11 @@ deny_ambiguous contains "The ambiguous source did not retain its unresolved outc
 
 same_source(a, b) if {
 	a.source == b.source
+	a.sourceSignal == b.sourceSignal
 	a.expectation == b.expectation
 	a.eventTimeBasis == b.eventTimeBasis
 	a.knownAtMs == b.knownAtMs
-	b.sampledAtMs >= a.sampledAtMs
+	b.sampledAtMs > a.sampledAtMs
 }
 
 semantic_state(sample) := object.filter(sample, [
@@ -117,7 +127,14 @@ no_attribution(sample) if {
 	sample.currentMatches == false
 }
 
+expected_binding_applies(sample) if {
+	sample.expectedBindingSourceSignal == sample.sourceSignal
+	sample.expectedBindingEffective == true
+}
+
 selected(sample) if {
+	expected_binding_applies(sample)
+	sample.bindingCandidateCount == 1
 	sample.selected == true
 	regex.match("^[1-9][0-9]*$", sample.bindingRevision)
 	sample.semanticReason == null
@@ -127,6 +144,11 @@ selection_survived if {
 	before := samples["semantic-selected"]
 	stopped := samples["semantic-stopped"]
 	same_source(before, stopped)
+	before.semanticSessions > 0
+	before.semanticLockWaiters == 1
+	before.projectionSessions == 0
+	stopped.semanticSessions == 0
+	stopped.projectionSessions == 0
 	selected(before)
 	before.semanticStatus == "pending"
 	before.semanticGeneration == 1
@@ -158,28 +180,45 @@ history_committed if {
 	stopped := samples["semantic-stopped"]
 	history := samples["history-completed"]
 	same_source(stopped, history)
+	history.semanticSessions > 0
+	history.semanticLockWaiters == 0
+	history.projectionSessions == 0
 	attributed(history)
 	history.bindingRevision == before.bindingRevision
 	history.semanticGeneration == stopped.semanticGeneration + 1
 	claim_started_at(history) >= stopped.semanticLeaseUntilMs
 	to_number(history.latestBindingRevision) > to_number(before.bindingRevision)
-	history.latestBindingRecordedAtMs > history.knownAtMs
+	history.latestBindingRecordedAtMs > stopped.sampledAtMs
 	history.latestBindingRecordedAtMs <= claim_started_at(history)
 	queued_for_projection(history)
 }
 
 projection_completed if {
 	history := samples["history-completed"]
+	blocked := samples["projection-blocked"]
 	stopped := samples["projection-stopped"]
 	projected := samples.projected
-	same_source(history, stopped)
+	same_source(history, blocked)
+	same_source(blocked, stopped)
 	same_source(stopped, projected)
+	blocked.semanticSessions == 0
+	blocked.projectionSessions > 0
+	blocked.projectionLockWaiters == 1
+	stopped.semanticSessions == 0
+	stopped.projectionSessions == 0
+	projected.semanticSessions == 0
+	projected.projectionSessions > 0
+	projected.projectionLockWaiters == 0
+	attributed(blocked)
 	attributed(stopped)
 	attributed(projected)
+	queued_for_projection(blocked)
 	queued_for_projection(stopped)
-	semantic_state(history) == semantic_state(stopped)
+	semantic_state(history) == semantic_state(blocked)
+	semantic_state(blocked) == semantic_state(stopped)
 	semantic_state(stopped) == semantic_state(projected)
-	projection_head(history) == projection_head(stopped)
+	projection_head(history) == projection_head(blocked)
+	projection_head(blocked) == projection_head(stopped)
 	projected.projectionPending == false
 	projected.currentMatches == true
 	projected.currentPresent == true
@@ -190,7 +229,6 @@ projection_completed if {
 
 unresolved_retained(before, after, reason) if {
 	same_source(before, after)
-	after.sampledAtMs > before.sampledAtMs
 	before.semanticStatus == "unresolved"
 	before.semanticReason == reason
 	before.selected == false
@@ -204,17 +242,23 @@ no_binding_retained if {
 	before := samples["no-binding-before"]
 	after := samples["no-binding-after"]
 	unresolved_retained(before, after, "no_binding")
+	before.bindingCandidateCount == 0
+	after.bindingCandidateCount == 0
+	before.expectedBindingSourceSignal == null
+	before.expectedBindingEffective == false
 	before.latestBindingRevision == null
 	before.latestBindingRecordedAtMs == null
+	expected_binding_applies(after)
 	regex.match("^[1-9][0-9]*$", after.latestBindingRevision)
 	after.latestBindingRecordedAtMs > before.sampledAtMs
 	control := samples["newly-bound-projected"]
 	control.expectation == before.expectation
+	control.sourceSignal == before.sourceSignal
 	control.bindingRevision == after.latestBindingRevision
 	control.latestBindingRevision == after.latestBindingRevision
 	control.latestBindingRecordedAtMs == after.latestBindingRecordedAtMs
 	control.knownAtMs >= after.latestBindingRecordedAtMs
-	control.sampledAtMs <= after.sampledAtMs
+	control.sampledAtMs < after.sampledAtMs
 	attributed(control)
 	control.projectionPending == false
 	control.currentMatches == true
@@ -225,6 +269,10 @@ ambiguity_retained if {
 	before := samples["ambiguous-before"]
 	after := samples["ambiguous-after"]
 	unresolved_retained(before, after, "ambiguous")
+	before.bindingCandidateCount == 2
+	after.bindingCandidateCount == 2
+	expected_binding_applies(before)
+	expected_binding_applies(after)
 	regex.match("^[1-9][0-9]*$", before.latestBindingRevision)
 	before.latestBindingRecordedAtMs <= before.knownAtMs
 }

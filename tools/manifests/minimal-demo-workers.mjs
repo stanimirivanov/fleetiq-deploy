@@ -77,6 +77,12 @@ export function checkMinimalDemoWorkers(tools, consumer) {
       'k8s-infrastructure.io/consumer': consumer,
       'k8s-infrastructure.io/role': 'worker',
     });
+    assert.deepEqual(pod.securityContext, {
+      runAsNonRoot: true,
+      runAsUser: 10001,
+      runAsGroup: 10001,
+      seccompProfile: { type: 'RuntimeDefault' },
+    });
     assert.equal(pod.initContainers, undefined);
     assert.equal(pod.containers.length, 1);
     const [container] = pod.containers;
@@ -84,6 +90,11 @@ export function checkMinimalDemoWorkers(tools, consumer) {
     assert.deepEqual(container.args, [role]);
     assert.equal(container.image, backend.reference);
     assert.equal(container.imagePullPolicy, 'Never');
+    assert.deepEqual(container.securityContext, {
+      allowPrivilegeEscalation: false,
+      readOnlyRootFilesystem: true,
+      capabilities: { drop: ['ALL'] },
+    });
     const boundedProcessing = ['semantic-worker', 'project-current'].includes(role);
     assert.deepEqual(container.resources, {
       requests: boundedProcessing
