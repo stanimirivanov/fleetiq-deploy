@@ -101,7 +101,11 @@ writers and retain scoped wire, TLS, Pod and database evidence.
 
 1. Start ingestion with replay stopped. Run the [published simulator][simulator]
    from the admitted attempt with `run --config`, one record, one attempt and
-   `connectionPolicy: single-batch`. Target the private TCP Service. Require
+   `connectionPolicy: single-batch`. Target the private TCP Service. Stage the
+   config and identity as regular, mode-`0600` files owned by the simulator
+   UID. The simulator rejects the symlinks in a direct Secret projection. A
+   non-root init container using `install -m 0600` can stage the files in a
+   memory-backed volume that the simulator mounts read-only. Require
    completion with `{"status":"acknowledged","recordCount":1}`. The database
    owner may hold a short, transaction-bounded PostgreSQL `SHARE` lock on
    `ingestion.decoded_observations` in this fixture. The login turn produces
