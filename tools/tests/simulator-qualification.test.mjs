@@ -208,6 +208,18 @@ test('timing failures expose only reviewed qualification module locations', () =
   );
 });
 
+test('lifetime diagnostics expose only the bounded observer offsets', () => {
+  const message =
+    'lifetime-boundary-ms first=2400 prior=28600 retirement=29800 replacement=30300';
+  assert.equal(demoFailureDiagnostic(new assert.AssertionError({ message })), message);
+  assert.equal(
+    demoFailureDiagnostic(
+      new assert.AssertionError({ message: `${message} private-canary` }),
+    ),
+    'assertion',
+  );
+});
+
 test('fault diagnostics allow only the reviewed host and browser module locations', () => {
   const error = new assert.AssertionError({ message: 'private-canary' });
   error.stack =

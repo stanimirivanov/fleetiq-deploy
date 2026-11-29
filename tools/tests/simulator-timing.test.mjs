@@ -82,6 +82,37 @@ test('real timing acceptance rejects short runs, early reconnects, missing obser
     assert.throws(() => verifyTiming(mode, premature));
   }
 });
+test('lifetime evidence tolerates a bounded observation gap only when the original socket returns', () => {
+  const evidence = {
+    samples: samples('lifetime'),
+    elapsedMs: 320500,
+    acknowledged: 33,
+  };
+  evidence.samples[95].socket = null;
+  assert.equal(verifyTiming('lifetime', evidence).connections, 2);
+
+  const unobserved = structuredClone(evidence);
+  for (const sample of unobserved.samples.slice(96, 100)) sample.socket = null;
+  assert.throws(
+    () => verifyTiming('lifetime', unobserved),
+    /Original socket observation gap/u,
+  );
+
+  const early = structuredClone(evidence);
+  for (const sample of early.samples.slice(96)) sample.socket = 'second';
+  assert.throws(() => verifyTiming('lifetime', early), /lifetime-boundary/u);
+
+  const late = structuredClone(evidence);
+  for (const sample of late.samples.slice(301, 312)) sample.socket = 'first';
+  assert.throws(() => verifyTiming('lifetime', late), /retirement=312000/u);
+
+  const churn = structuredClone(evidence);
+  churn.samples[95].socket = 'second';
+  assert.throws(
+    () => verifyTiming('lifetime', churn),
+    /Different socket observed before retirement/u,
+  );
+});
 test('socket admission extracts only one established connection to the exact ingestion port', () => {
   const line = (state, inode, port = 'D6F3') =>
     `0: 0100007F:1234 0200007F:${port} ${state} 0:0 00:0 0 1000 0 ${inode}`;
