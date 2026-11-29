@@ -40,6 +40,13 @@ export function demoFailureDiagnostic(error) {
       : null;
   if (simulatorPhase)
     return `simulator-browser-${simulatorPhase[1]}${simulatorPhase[2]}`;
+  if (
+    error instanceof assert.AssertionError &&
+    /^lifetime-boundary-ms first=[0-9]{1,6} prior=[0-9]{1,6} retirement=[0-9]{1,6} replacement=[0-9]{1,6}$/u.test(
+      error.message,
+    )
+  )
+    return error.message;
   const category =
     error instanceof CommandFailure
       ? 'command-failed'
