@@ -145,18 +145,21 @@ split TCP acknowledgements, credential isolation, ownership and incomplete evide
 
 ### Intermittent restored Inspect and mapping correction
 
-The historical restored Inspect run passed the request selection and HTTP 200
+The original restored Inspect run passed the request selection and HTTP 200
 checks, then failed while reading the captured response body at `lifecycle:145`.
-The pinned Chromium regression now evicts the captured body after the UI has
-consumed it, for both hot and restored rows. Qualification checks the real UI
-request's origin, path, restore selection and status, compares an independently
-fetched immutable interpretation, and checks the displayed provenance. The
-fixed `response-body-unavailable` category covers Chromium's no-data diagnostic.
-The fixture reproduces body eviction under controlled conditions. The exact error
-that occurred in the original installed run remains unresolved.
-[#67](https://github.com/stanimirivanov/fleetiq-deploy/issues/67) ·
-[#70](https://github.com/stanimirivanov/fleetiq-deploy/pull/70) ·
-[#77](https://github.com/stanimirivanov/fleetiq-deploy/pull/77)
+The exact error in that run remains unresolved.
+[#67](https://github.com/stanimirivanov/fleetiq-deploy/issues/67)
+
+A later installed run failed at the same line in `mixed-history-restored-inspect`.
+Receipt `product-16cf13e1-8417-4a8a-9fa1-c4bff5d92ffb.json` recorded
+`response-body-unavailable`, the fixed category for Chromium's no-data
+diagnostic. The pinned Chromium regression reproduces that error for both hot
+and restored rows by evicting the captured body after the UI consumes it.
+Qualification checks the real UI request's origin, path, restore selection and
+status, compares an independently fetched immutable interpretation, and checks
+the displayed provenance.
+[#70 export regression and diagnostics](https://github.com/stanimirivanov/fleetiq-deploy/pull/70#issuecomment-6849077946) ·
+[#77 Inspect failure and qualification](https://github.com/stanimirivanov/fleetiq-deploy/pull/77#issuecomment-7019960219)
 
 The historical mapping-correction run had completed `resolved-receiver-delivery`
 and entered `browser-correction-and-revocation`. Its `analytics-resolution` step
@@ -166,19 +169,21 @@ failing operation and cause unresolved. Use those fixed steps with any new
 receipt. [#67](https://github.com/stanimirivanov/fleetiq-deploy/issues/67) ·
 [#68](https://github.com/stanimirivanov/fleetiq-deploy/pull/68)
 
-One installed run from the #68 merge (`daa05f2`) on the reported platform and UI
-revisions passed all 29 checks and cleanup, including restored Inspect and mapping
-correction. Its receipt is `product-74e2a4ce-11dd-4e80-b3d1-09ab0835709b.json`.
-This checkout precedes the Inspect mitigation and already has the mapping
-checkpoints.
+Two additional local installed reruns used platform
+`a40217ae14c467ec91de163e46ced68590731f6b` and UI
+`d4c9b1af241ffeabb59b112ff318cf034066a70f`. Both passed restored Inspect,
+mixed-history Inspect and cleanup.
 
-On the same platform and UI revisions at deployment commit `379708e`, receipt
-`product-d807ba4a-eabe-4318-b239-85b92b6300b7.json` recorded both restored and
-mixed-history Inspect checks and passed cleanup. The run stopped at
-`wait-for-durable-notification-exhaustion` with `device-record` / `tcp-closed`
-before mapping correction. Neither run reproduced the historical failures.
-The cause of the mapping-correction intermittency remains open in
-[#67](https://github.com/stanimirivanov/fleetiq-deploy/issues/67).
+- The historical #68 merge (`daa05f2`) passed all 29 checks, including mapping
+  correction. This checkout precedes the Inspect mitigation and includes the
+  mapping checkpoints. Receipt `product-74e2a4ce-11dd-4e80-b3d1-09ab0835709b.json`.
+- The main baseline (`379708e`) stopped before mapping correction at
+  `wait-for-durable-notification-exhaustion` with `device-record` / `tcp-closed`.
+  Receipt `product-d807ba4a-eabe-4318-b239-85b92b6300b7.json`.
+
+The implementation commit (`5094608`) used the same platform and UI revisions
+and passed all 29 installed checks, including both Inspect checks and mapping
+correction. Cleanup passed. Receipt `product-bcb3bab2-faf1-4ddf-bd67-4c05eee6f16f.json`.
 
 ## Boundaries
 
