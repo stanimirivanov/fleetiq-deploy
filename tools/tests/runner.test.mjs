@@ -13,8 +13,29 @@ import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { completedReceipt, recordJob } from '../ci-evidence.mjs';
 import { pnpmLaunchers } from '../pnpm-launchers.mjs';
-import { pinnedPnpm, run } from '../process.mjs';
+import { matchesProcessFailure, pinnedPnpm, run } from '../process.mjs';
 import { catalogue } from '../verification-catalogue.mjs';
+
+test('the process adapter only confirms the expected exit and stderr', () => {
+  const expected = { exitCode: 1, stderr: 'expected failure' };
+  const matches = (script) =>
+    matchesProcessFailure(process.execPath, ['--eval', script], expected);
+  assert(matches('console.error("expected failure"); process.exitCode = 1'));
+  assert(!matches('console.error("earlier preflight failure"); process.exitCode = 1'));
+  assert(!matches('console.log("expected failure"); process.exitCode = 1'));
+  assert(!matches('console.error("expected failure"); process.exitCode = 2'));
+  assert(!matches('console.error("expected failure")'));
+  assert(
+    !matches(
+      'console.error("expected failure"); console.error("more output"); process.exitCode = 1',
+    ),
+  );
+  assert(
+    !matches(
+      'console.error("expected failure"); process.stderr.write(" ".repeat(128 * 1024)); process.exitCode = 1',
+    ),
+  );
+});
 
 test('the local OCI pilot never supplies a packages acceptance receipt', () => {
   const head = 'a'.repeat(40);

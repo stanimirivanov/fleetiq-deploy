@@ -19,7 +19,8 @@ import {
   up,
 } from './installation.mjs';
 import { pipelineInstallation } from './pipeline.mjs';
-import { CommandFailure, root, run } from './process.mjs';
+import { ownedPath } from './policy.mjs';
+import { matchesProcessFailure, root, run } from './process.mjs';
 
 async function availablePort() {
   const server = net.createServer();
@@ -95,13 +96,13 @@ export async function qualify(onProgress = () => {}) {
       authority: 'qualification-oidc',
     },
   });
+  const site = installation(name, docker, true);
   // The ordinary restart preflight accepts these disposable inputs. The
   // infrastructure-only Compose override still removes the identity settings.
   writeFileSync(
-    resolve(root, '.local/instances', name, 'oidc-client-secret'),
+    ownedPath(site.path, resolve(site.path, 'oidc-client-secret')),
     randomBytes(32).toString('hex'),
   );
-  const site = installation(name, docker, true);
   const results = {
     identity: 'unconfigured-infrastructure-only',
     instance: name,
@@ -380,9 +381,13 @@ export async function qualify(onProgress = () => {}) {
       ]);
     };
     const beforeRefusal = containerStarts();
-    assert.throws(
-      () => run(process.execPath, ['tools/local.mjs', 'restart', name]),
-      (error) => error instanceof CommandFailure && error.exitCode === 1,
+    assert(
+      matchesProcessFailure(process.execPath, ['tools/local.mjs', 'restart', name], {
+        exitCode: 1,
+        stderr:
+          'An optional installation overlay is already selected; use local down before switching profiles',
+      }),
+      'Base restart did not report the applied pipeline overlay refusal',
     );
     assert(
       containerStarts() === beforeRefusal,

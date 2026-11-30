@@ -106,8 +106,9 @@ for the same instance. Check that the original trusted HTTPS origin returns
 if the instance needs to be stopped before recovery.
 
 FleetIQ retains the guarded dispatcher for this operation. The native Compose
-restart experiment identified gaps in target, owner and applied-configuration
-checks. [See the qualification results](../development/verification.md#native-compose-restart-experiment).
+experiment accepted a context alias and a foreign owner. After the recipe
+changed, native restart reused the containers' prior settings.
+[See the qualification results](../development/verification.md#native-compose-restart-experiment).
 
 Readiness is `/health/ready` (204 No Content) and includes PostgreSQL. The edge's local probe
 only checks its listener; installation qualification separately checks real

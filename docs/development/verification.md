@@ -124,9 +124,11 @@ their previous settings. An explicit context, project and recipe path cannot
 bind these checks to execution. [Pinned Compose container selection](https://github.com/docker/compose/blob/v5.5.1/pkg/compose/containers.go#L69-L82)
 · [Pinned restart behavior](https://github.com/docker/compose/blob/v5.5.1/pkg/compose/restart.go#L35-L58)
 
-No dispatcher callers were retired. The existing installation gate exercises
-the supported `pnpm local restart` command and verifies that it rejects an
-applied pipeline before any service start time changes. The other lifecycle
+The dispatcher remains supported. It checks the recorded context and daemon,
+project resource ownership, and selected overlays. A base restart renders from
+current settings and can apply those settings after restarting. The installation
+gate exercises `pnpm local restart` and requires the explicit applied-overlay
+refusal with unchanged pipeline container IDs and start times. The other lifecycle
 operations remain tracked under [#123](https://github.com/stanimirivanov/fleetiq-deploy/issues/123).
 
 ## CI prerequisites and evidence recovery

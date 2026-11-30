@@ -17,8 +17,8 @@ export class CommandFailure extends Error {
   }
 }
 
-function execute(program, args, options = {}) {
-  const result = spawnSync(program, args, {
+function invoke(program, args, options) {
+  return spawnSync(program, args, {
     cwd: root,
     encoding: 'utf8',
     timeout: 120_000,
@@ -27,6 +27,10 @@ function execute(program, args, options = {}) {
     shell: false,
     ...options,
   });
+}
+
+function execute(program, args, options) {
+  const result = invoke(program, args, options);
   if (result.error || result.status !== 0) {
     // Child stderr may contain private configuration; never attach it to evidence.
     const phase =
@@ -42,6 +46,16 @@ function execute(program, args, options = {}) {
     throw new CommandFailure(phase, result, category);
   }
   return result;
+}
+/** Confirm an allowlisted failure without returning its private diagnostic output. */
+export function matchesProcessFailure(program, args, { exitCode, stderr }) {
+  const result = invoke(program, args, {
+    maxBuffer: 64 * 1024,
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  return (
+    !result.error && result.status === exitCode && result.stderr?.trimEnd() === stderr
+  );
 }
 export function run(program, args, options = {}) {
   return execute(program, args, options).stdout?.trim() ?? '';
