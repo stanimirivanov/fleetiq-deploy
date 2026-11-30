@@ -299,22 +299,25 @@ export function appliedInstallation(name, docker) {
     );
   return { owner, project, path, model, compose, docker };
 }
-export function up(site) {
+export function assertCanApply(site) {
   assertOwnership(site);
   const recipe = resolve(site.path, 'applied-compose.json');
-  if (existsSync(recipe)) ownedPath(site.path, recipe);
+  if (!existsSync(recipe)) return;
+  ownedPath(site.path, recipe);
+  const { services } = privateJson(site.path, 'applied-compose.json');
   if (
-    existsSync(recipe) &&
     ['alertmanager', archiveService, ...pipelineServices].some(
-      (service) =>
-        privateJson(site.path, 'applied-compose.json').services[service] &&
-        !site.model.services[service],
+      (service) => services[service] && !site.model.services[service],
     )
   ) {
     throw new Error(
       'An optional installation overlay is already selected; use local down before switching profiles',
     );
   }
+}
+export function up(site) {
+  assertCanApply(site);
+  const recipe = resolve(site.path, 'applied-compose.json');
   // Recovery reads this validated rendered recipe, not mutable current config.
   // Secret values are absent; only mounted file paths and public identity settings remain.
   writeFileSync(recipe, `${JSON.stringify(site.model, null, 2)}\n`);

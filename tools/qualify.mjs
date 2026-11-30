@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import https from 'node:https';
 import net from 'node:net';
@@ -18,7 +19,8 @@ import {
   up,
 } from './installation.mjs';
 import { pipelineInstallation } from './pipeline.mjs';
-import { root, run } from './process.mjs';
+import { ownedPath } from './policy.mjs';
+import { matchesProcessFailure, root, run } from './process.mjs';
 
 async function availablePort() {
   const server = net.createServer();
@@ -89,12 +91,18 @@ export async function qualify(onProgress = () => {}) {
   initialize(name, docker, {
     httpsPort: port,
     oidc: {
-      issuer: 'https://qualification.example.invalid',
+      issuer: 'https://qualification.example.test',
       clientId: 'qualification',
       authority: 'qualification-oidc',
     },
   });
   const site = installation(name, docker, true);
+  // The ordinary restart preflight accepts these disposable inputs. The
+  // infrastructure-only Compose override still removes the identity settings.
+  writeFileSync(
+    ownedPath(site.path, resolve(site.path, 'oidc-client-secret')),
+    randomBytes(32).toString('hex'),
+  );
   const results = {
     identity: 'unconfigured-infrastructure-only',
     instance: name,
@@ -355,6 +363,37 @@ export async function qualify(onProgress = () => {}) {
     const pipeline = pipelineInstallation(site, pipelineSettings, true);
     up(pipeline);
     assertOwnership(pipeline);
+    const services = Object.keys(pipeline.model.services);
+    const containerStarts = () => {
+      const ids = pipeline
+        .compose(['ps', '--all', '--quiet', ...services])
+        .split(/\s+/u)
+        .filter(Boolean)
+        .sort();
+      assert.equal(ids.length, services.length);
+      return run('docker', [
+        '--context',
+        docker,
+        'inspect',
+        '--format',
+        '{{.Id}} {{.State.StartedAt}}',
+        ...ids,
+      ]);
+    };
+    const beforeRefusal = containerStarts();
+    assert(
+      matchesProcessFailure(process.execPath, ['tools/local.mjs', 'restart', name], {
+        exitCode: 1,
+        stderr:
+          'An optional installation overlay is already selected; use local down before switching profiles',
+      }),
+      'Base restart did not report the applied pipeline overlay refusal',
+    );
+    assert(
+      containerStarts() === beforeRefusal,
+      'Base restart touched the applied pipeline',
+    );
+    record('base-restart-refuses-applied-pipeline-before-mutation');
     pipeline.compose(['stop', 'replay-worker']);
     await eventually(
       () =>

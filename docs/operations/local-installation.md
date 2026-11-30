@@ -94,8 +94,21 @@ idempotent for the same identity. Tenant provisioning is a subsequent operation.
 
 `pnpm local down development` stops/removes containers and networks while
 preserving database and CA volumes. Starting the same instance again reuses
-them. Restart services with `pnpm local restart development`. A changed Docker
-context or owner label blocks lifecycle commands; investigate rather than bypass it.
+them. Restart the base installation with `pnpm local restart development`. A
+changed Docker context, daemon or resource owner blocks the command. An applied
+pipeline, analytics or archive overlay blocks base restart before it stops
+any containers. Use the corresponding overlay's lifecycle commands.
+
+A successful base restart exits zero after Compose reports the services healthy.
+After an interruption, let the in-flight restart settle, then repeat the command
+for the same instance. Check that the original trusted HTTPS origin returns
+204 for `/health/ready`. Use the retained recipe through `pnpm local down development`
+if the instance needs to be stopped before recovery.
+
+FleetIQ retains the guarded dispatcher for this operation. The native Compose
+experiment accepted a context alias and a foreign owner. After the recipe
+changed, native restart reused the containers' prior settings.
+[See the qualification results](../development/verification.md#native-compose-restart-experiment).
 
 Readiness is `/health/ready` (204 No Content) and includes PostgreSQL. The edge's local probe
 only checks its listener; installation qualification separately checks real
