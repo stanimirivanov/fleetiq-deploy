@@ -238,6 +238,11 @@ function checkRebuildPilot(tools, render, chart, namespace, backendBytes, image)
   // Synthetic values exercise only the offline carrier and route boundaries.
   const name = 'demo-rebuild-01';
   const tenant = 'qual-pilot/tenant-01';
+  const observer = {
+    kind: 'ServiceAccount',
+    name: 'job-observer',
+    namespace: 'deployment',
+  };
   const backendDigest = `sha256:${digest(backendBytes)}`;
   const carrier = render(
     chart,
@@ -246,6 +251,8 @@ function checkRebuildPilot(tools, render, chart, namespace, backendBytes, image)
     'operation=rebuild-current',
     '--set-literal',
     `tenant=${tenant}`,
+    '--set-json',
+    `observer=${JSON.stringify(observer)}`,
     '--set-string',
     `backendDigest=${backendDigest}`,
     '--set-file',
@@ -281,7 +288,7 @@ function checkRebuildPilot(tools, render, chart, namespace, backendBytes, image)
     ],
     {
       input: JSON.stringify({
-        approved: { name, namespace, image, tenant, attempt },
+        approved: { name, namespace, image, tenant, attempt, observer },
         carrier,
         routes,
       }),

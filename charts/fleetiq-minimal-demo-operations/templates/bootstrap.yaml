@@ -63,5 +63,9 @@ data:
       "securityContext" (dict "runAsUser" 10001 "runAsGroup" 10001)
       "volumes" (list (dict "name" "database-ca" "configMap" (dict "name" "workload-database-ca")))
       "containers" (list $container) }}
-    {{- dict "name" .Release.Name "namespace" .Release.Namespace "deadlineSeconds" 300 "podSpec" $pod | toPrettyJson | nindent 4 }}
+    {{- $operation := dict "name" .Release.Name "namespace" .Release.Namespace "deadlineSeconds" 300 "podSpec" $pod }}
+    {{- if and $rebuild (hasKey .Values "observer") }}
+    {{- $_ := set $operation "observer" .Values.observer }}
+    {{- end }}
+    {{- $operation | toPrettyJson | nindent 4 }}
 {{- end }}

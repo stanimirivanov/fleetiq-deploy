@@ -243,6 +243,27 @@ test('demo manifest qualification rejects a rebuild carrier without its CA mount
   );
 });
 
+test('demo manifest qualification rejects losing or replacing the reviewed observer', () => {
+  for (const observer of [undefined, { kind: 'User', name: 'other-observer' }]) {
+    const alteredObserver = {
+      ...tools,
+      helm(args) {
+        const output = tools.helm(args);
+        if (!args.includes('operation=rebuild-current')) return output;
+        const [carrier] = documents(output);
+        const operation = JSON.parse(carrier.data['operation.json']);
+        operation.observer = observer;
+        carrier.data['operation.json'] = JSON.stringify(operation);
+        return stringify(carrier);
+      },
+    };
+    assert.throws(
+      () => checkMinimalDemoData(alteredObserver, 'qual-fleet'),
+      /conftest test/u,
+    );
+  }
+});
+
 test('rebuild refuses malformed inputs and a mismatched reviewed backend digest', () => {
   const tenant = ['--set-literal', 'tenant=qual-pilot/tenant-01'];
   const digest = ['--set-string', rebuildDigest];
@@ -256,6 +277,32 @@ test('rebuild refuses malformed inputs and a mismatched reviewed backend digest'
     ]),
   );
   assert.throws(() => tools.helm([...rebuildArgs, ...digest]));
+  for (const observer of [
+    { kind: 'Group', name: 'deployment' },
+    { kind: 'User', name: 'system:anonymous' },
+    { kind: 'User', name: 'observer', namespace: 'deployment' },
+    { kind: 'ServiceAccount', name: 'job-observer' },
+    { kind: 'ServiceAccount', name: 'default', namespace: 'deployment' },
+  ]) {
+    assert.throws(() =>
+      tools.helm([
+        ...rebuildArgs,
+        ...digest,
+        ...tenant,
+        '--set-json',
+        `observer=${JSON.stringify(observer)}`,
+      ]),
+    );
+  }
+  assert.throws(() =>
+    tools.helm([
+      ...rebuildArgs,
+      '--set-string',
+      'operation=bootstrap',
+      '--set-json',
+      'observer={"kind":"User","name":"job-observer"}',
+    ]),
+  );
   for (const invalid of ['', ' tenant', 'tenant\u2003', 'a\u0085b', '界'.repeat(129)]) {
     assert.throws(() =>
       tools.helm([...rebuildArgs, ...digest, '--set-literal', `tenant=${invalid}`]),
@@ -296,6 +343,34 @@ test('rebuild preserves tenant punctuation, Unicode and a literal Kubernetes exp
     name: 'FLEETIQ_PROJECTION_REBUILD_TENANT',
     value: 'qual-pilot/東京,team\\west$$(DATABASE_URL)',
   });
+});
+
+test('the rebuild carrier binds the approved observer without changing the reviewed Job', () => {
+  const args = [
+    ...rebuildArgs,
+    '--set-string',
+    rebuildDigest,
+    '--set-literal',
+    'tenant=proof-rebuild',
+  ];
+  function operation(overrides) {
+    const [carrier] = documents(tools.helm([...args, ...overrides]));
+    return JSON.parse(carrier.data['operation.json']);
+  }
+  const unwatched = operation([]);
+  assert.equal(Object.hasOwn(unwatched, 'observer'), false);
+  for (const observer of [
+    { kind: 'User', name: 'oidc:deployment-operator@example.test' },
+    { kind: 'ServiceAccount', name: 'job-observer', namespace: 'deployment' },
+  ]) {
+    assert.deepEqual(
+      operation(['--set-json', `observer=${JSON.stringify(observer)}`]),
+      {
+        ...unwatched,
+        observer,
+      },
+    );
+  }
 });
 
 test('demo manifest qualification validates the WorkflowTemplate and both ConfigMaps', () => {

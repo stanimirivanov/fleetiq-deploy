@@ -29,7 +29,42 @@
       "type": "string",
       "pattern": "^sha256:[a-f0-9]{64}$"
     },
-    "tenant": { "type": "string", "minLength": 1, "maxLength": 128 }
+    "tenant": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "observer": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "name"],
+          "properties": {
+            "kind": { "const": "User" },
+            "name": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9@._:+/-]{0,252}$",
+              "not": { "pattern": "^system:" }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "name", "namespace"],
+          "properties": {
+            "kind": { "const": "ServiceAccount" },
+            "name": {
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$",
+              "not": { "const": "default" }
+            },
+            "namespace": {
+              "type": "string",
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+            }
+          }
+        }
+      ]
+    }
   },
   "allOf": [
     {
@@ -64,7 +99,11 @@
       "then": { "required": ["backendDigest", "tenant"] },
       "else": {
         "not": {
-          "anyOf": [{ "required": ["backendDigest"] }, { "required": ["tenant"] }]
+          "anyOf": [
+            { "required": ["backendDigest"] },
+            { "required": ["tenant"] },
+            { "required": ["observer"] }
+          ]
         }
       }
     },
