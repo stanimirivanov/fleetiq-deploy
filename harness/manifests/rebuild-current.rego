@@ -18,6 +18,7 @@ valid_carrier if {
 	operation.name == input.approved.name
 	operation.namespace == input.approved.namespace
 	operation.deadlineSeconds == 300
+	operation.observer == input.approved.observer
 	pod := operation.podSpec
 	not "initContainers" in object.keys(pod)
 	pod.securityContext == {"runAsUser": 10001, "runAsGroup": 10001}

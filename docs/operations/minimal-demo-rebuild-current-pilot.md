@@ -35,15 +35,25 @@ target/tools/manifests/helm template demo-rebuild-01 charts/fleetiq-minimal-demo
 ```
 
 Keep the carrier offline. The provider's `minimal_delegation configure`
-preview and `job` render consume the unchanged `operation.json`. Use the
-preview's launcher for `operation=rebuild-current-route` in the same data
-namespace. It renders two Cilium policies named for that attempt. They bind
+preview and `job` render consume the unchanged `operation.json`. The observer
+render proof uses published provider revision
+`300841f374f5cac660c9ac564de1bd7d588cb034` with the isolated target profile.
+The registered-kind profile requires a reviewed target envelope beyond this
+carrier. [Provider preview and admission][provider]
+
+For the offline observer proof, the same carrier render accepts a reviewed
+`observer` values entry. Use the existing observer's exact authenticated
+Kubernetes `User` name or its existing `ServiceAccount` name and namespace.
+The provider incorporates the subject into the operation digest and previews
+the exact-name Job grant. [Provider observer contract][provider]
+
+Use the preview's launcher for `operation=rebuild-current-route` in the same
+data namespace. It renders two Cilium policies named for that attempt. They bind
 the provider's attempt label and runtime ServiceAccount, allowing DNS and the
 demo PostgreSQL destination. The provider render supplies the separate launcher
 and tokenless runtime accounts, one completion, zero retries, a 300-second
 deadline and 60-second termination grace. These renders establish the request
 and route shapes. Live admission, target identity and datapath remain open.
-[Provider preview and admission][provider]
 
 Check both route selectors against the Job's attempt and runtime identities.
 The original offline preparation recorded raw-byte parity across 36 ordinary
@@ -366,14 +376,16 @@ HTTPS relay. The native Gateway and Cilium datapath still requires installed
 qualification. [Product snapshot contract][snapshot]
 
 - **A single read-only recovery result.** Provider `health` observes delegation
-  resources. Kubernetes exposes the exact Job and owned Pods, and the protected
-  GET exposes the independent committed projection. The existing interfaces
-  leave the operator to correlate those facts and assemble the receipt.
-  Deployment owns the missing integration. The same interface must return
-  separate execution and durable-effect verdicts for a normal response and
-  response loss. It must bind fresh target identity, original accepted Job UID,
-  exactly one owned Pod, reviewed image and inputs, and the product snapshots.
-  Missing or conflicting evidence remains unresolved. [Provider withdrawal][withdrawal] · [Baseline recovery contract][baseline]
+  resources. The provider grant covers the exact Job name and the neutral
+  provider qualification watches its own Job. Kubernetes exposes the exact Job
+  and its owned Pods through authorized reads. The protected GET exposes the
+  independent committed projection. Deployment owns the missing integration
+  that arms observation during preparation, retains the accepted UID privately
+  and presents both verdicts for normal status and response loss. A candidate
+  interface must bind fresh target identity, original accepted Job UID, exactly
+  one owned Pod, reviewed image and inputs, and the product snapshots. Missing
+  or conflicting evidence remains unresolved.
+  [Recovery interface proof][156] · [Provider withdrawal][withdrawal] · [Baseline recovery contract][baseline]
 
 The separately authorized disposable rehearsal must capture one native create,
 scoped withdrawal and private target-bound receipt custody.
@@ -391,6 +403,7 @@ in pending and winner verification. Live timings, handoff counts and semantic
 parity remain open.
 
 [argo-deadline]: https://github.com/argoproj/argo-workflows/blob/v4.1.5/workflow/controller/operator.go#L318-L361
+[156]: https://github.com/stanimirivanov/fleetiq-deploy/issues/156
 [baseline]: minimal-demo-operator-baseline.md#proposed-operator-contract-for-the-pilot
 [cnpg-passwords]: https://cloudnative-pg.io/docs/1.30/declarative_role_management/#password-management
 [network]: minimal-demo-network.md#ownership-and-flow-contract
@@ -401,9 +414,9 @@ parity remain open.
 [migration-route]: minimal-demo-data.md#render-the-phases
 [owner-admission]: https://github.com/stanimirivanov/k8s-infrastructure/blob/db9f01b7db30a4a72581781af35c04f38f9a1ec7/docs/delegated-argo.md#submission-approval-and-identity
 [owner-rbac]: https://github.com/stanimirivanov/k8s-infrastructure/blob/db9f01b7db30a4a72581781af35c04f38f9a1ec7/scripts/delegated_argo_policy.py#L41-L165
-[provider]: https://github.com/stanimirivanov/k8s-infrastructure/blob/db9f01b7db30a4a72581781af35c04f38f9a1ec7/docs/minimal-delegation.md#approve-an-operation
+[provider]: https://github.com/stanimirivanov/k8s-infrastructure/blob/300841f374f5cac660c9ac564de1bd7d588cb034/docs/minimal-delegation.md#approve-an-operation
 [rebuild-acl]: ../../operations/rebuild-current/acl.sql
 [release-review]: workload-database-identities.md#prepare-the-reviewed-release
 [snapshot]: https://github.com/stanimirivanov/fleetiq-platform/blob/c2135d3f77ef1150efbc7beeee8d160271822da7/docs/operations/current-property-state.md#snapshot-procedure
-[withdrawal]: https://github.com/stanimirivanov/k8s-infrastructure/blob/db9f01b7db30a4a72581781af35c04f38f9a1ec7/docs/minimal-delegation.md#withdrawal-and-retained-state
+[withdrawal]: https://github.com/stanimirivanov/k8s-infrastructure/blob/300841f374f5cac660c9ac564de1bd7d588cb034/docs/minimal-delegation.md#withdrawal-and-retained-state
 [withdraw-batch]: ../../operations/rebuild-current/withdraw.sql
