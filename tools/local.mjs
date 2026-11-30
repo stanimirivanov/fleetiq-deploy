@@ -7,6 +7,7 @@ import {
 } from './demo-dev-lifecycle.mjs';
 import {
   appliedInstallation,
+  assertCanApply,
   assertOwnership,
   context,
   down,
@@ -123,7 +124,7 @@ try {
         up(site);
         console.log(`Ready: https://localhost:${site.settings.httpsPort}`);
       } else if (command === 'restart') {
-        assertOwnership(site);
+        assertCanApply(site);
         site.compose(['restart'], { timeout: 120000 });
         up(site);
       } else if (command === 'bootstrap') {

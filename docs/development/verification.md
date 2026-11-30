@@ -91,6 +91,44 @@ all assertions and existing deadlines remain required. They include policy mutat
 installation behavior is exercised against Docker by the docker group.
 Linux structural CI and infrastructure CI use the same runner.
 
+## Native Compose restart experiment
+
+For [#147](https://github.com/stanimirivanov/fleetiq-deploy/issues/147), the
+disposable fixture ran the following commands with Compose 5.5.1 and the
+rendered base recipe. The fixture supplied a controlled HTTPS issuer and bound
+only its public trust certificate into the reviewed backend.
+
+```bash
+COMPOSE_DISABLE_ENV_FILE=1 docker --context "$context" compose \
+  --project-name "$project" --file "$applied" --dry-run restart
+COMPOSE_DISABLE_ENV_FILE=1 docker --context "$context" compose \
+  --project-name "$project" --file "$applied" restart
+```
+
+Dry-run reported `Restarting` and `Started` for each service and left start
+times and volumes unchanged. The clean restart retained all three container
+IDs, the PostgreSQL marker and volume, and the edge's certificate volume and
+public CA SHA-256 fingerprint. The fixture paused PostgreSQL to hold the restart
+in flight. The client exited 130 on SIGINT after the engine sent PostgreSQL
+its stop signal. The fixture released PostgreSQL and waited for the engine to
+settle. Repeating the native command recovered readiness, the marker, the same
+CA and a fresh authenticated OIDC session over trusted HTTPS.
+Owned cleanup removed the test installation and left the independent canary
+container and volume intact.
+
+The same fixture demonstrated that the native command restarts a same-project
+and same-service container with a foreign owner and different config-hash
+label. The command also accepted an alternate context name for the same engine
+and a recipe with changed identity settings. It restarted the containers with
+their previous settings. An explicit context, project and recipe path cannot
+bind these checks to execution. [Pinned Compose container selection](https://github.com/docker/compose/blob/v5.5.1/pkg/compose/containers.go#L69-L82)
+· [Pinned restart behavior](https://github.com/docker/compose/blob/v5.5.1/pkg/compose/restart.go#L35-L58)
+
+No dispatcher callers were retired. The existing installation gate exercises
+the supported `pnpm local restart` command and verifies that it rejects an
+applied pipeline before any service start time changes. The other lifecycle
+operations remain tracked under [#123](https://github.com/stanimirivanov/fleetiq-deploy/issues/123).
+
 ## CI prerequisites and evidence recovery
 
 pnpm 12 installs a native executable. Its exact pinned global installation must
