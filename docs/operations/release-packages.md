@@ -148,10 +148,11 @@ Blob redirects are limited to GitHub's documented package storage host and recei
 no forwarded registry credential; see [GitHub network requirements](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 
 Reports remain under ignored `target/release-evidence/<bom-hash>/run-*`.
-Only a fully successful run writes `artifact-verification.json`; partial evidence
-does not grant acceptance. Copy verified, digest-bound evidence into the future
-durable release store before producer artifact expiry (UX currently retains
-reports for seven days). This directory is not the durable environment ledger.
+A fully successful run prints the repository-relative path to
+`artifact-verification.json`. Retain that file with its sibling producer reports,
+which preserve the publisher's exact bytes. Copy the digest-bound evidence into
+the future durable release store before producer artifact expiry (UX currently
+retains reports for seven days). This directory is not the durable environment ledger.
 Expired/missing GitHub evidence fails closed; no offline trust bypass exists.
 
 ## Configure local GHCR read access
@@ -193,6 +194,16 @@ local orchestration can pass it in child memory without printing or writing it.
 Do not change global Docker credentials merely to run artifact verification.
 
 ## Candidate and promotion admission
+
+During candidate preparation, use `pnpm releases:verify-artifacts` for the
+reviewed release BOM and
+[protected-source readback](argo-source-graphs.md#prepare-and-verify-a-source)
+for the reviewed phase commit. Both commands report the saved receipt path
+on success. Review those receipts alongside the exact release and phase
+selection before proposing the inert candidate. The repository fixtures compare
+ordinary and opt-in evidence, corrupted publication and OCI bytes, unapproved
+source and stale refs. Live parity requires retained producer reports and an
+actual reviewed locked ref.
 
 `pnpm releases:check` checks schemas and candidate/active Git boundaries. It does
 not establish live eligibility. `admitCandidate` also requires adapter-obtained

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
 import { releaseBoundary } from '../releases/git-policy.mjs';
 import {
@@ -11,6 +12,7 @@ import {
   sourceRegistration,
 } from '../releases/source-graphs.mjs';
 import { verifyProtectedSources } from '../releases/source-protection.mjs';
+import { runReleaseReadback } from './release-readback-fixture.mjs';
 
 const revision = 'a'.repeat(40);
 const treeSha = 'b'.repeat(40); // A commit SHA is not its tree SHA.
@@ -188,7 +190,7 @@ test('rejected source fields never echo untrusted values', () => {
   );
 });
 
-function protocolFixture() {
+function protocolFixture(optIn = false) {
   const registration = sourceRegistration('local');
   const path = `branches/${encodeURIComponent(registration.branch)}`;
   const branch = {
@@ -218,7 +220,17 @@ function protocolFixture() {
       kind: role === 'runtime' ? 'Service' : 'Cluster',
       metadata: { name: `fleetiq-${role}`, namespace },
     };
-    const bytes = Buffer.from(encode(value));
+    const manifest = [encode(value)];
+    if (optIn && role === 'runtime') {
+      manifest.push(
+        encode({
+          apiVersion: 'cilium.io/v2',
+          kind: 'CiliumNetworkPolicy',
+          metadata: { name: 'qualified-local-route', namespace },
+        }),
+      );
+    }
+    const bytes = Buffer.from(`# Révision\r\n${manifest.join('\r\n---\r\n')}\r\n`);
     const sha = createHash('sha1')
       .update(`blob ${bytes.length}\0`)
       .update(bytes)
@@ -484,3 +496,82 @@ test('source CLI rejects missing arguments, symbolic revisions and missing crede
   }
   assert.deepEqual(snapshot(), before);
 });
+
+for (const [profile, optIn] of [
+  ['ordinary', false],
+  ['opt-in', true],
+]) {
+  test(`source readback retains the reviewed ${profile} receipt`, (context) => {
+    const directory = 'target/source-graph-evidence/local';
+    const runs = () =>
+      existsSync(directory)
+        ? readdirSync(directory).filter((name) => name.startsWith('run-'))
+        : [];
+    const before = new Set(runs());
+    const fixture = protocolFixture(optIn);
+    const requests = () =>
+      Object.fromEntries(
+        [...fixture.routes].map(([path, json]) => [
+          `GET https://api.github.com/repos/stanimirivanov/fleetiq-deploy/${path}`,
+          { json },
+        ]),
+      );
+    const invoke = () =>
+      runReleaseReadback(['verify-sources', 'local', revision], requests());
+    const accepted = invoke();
+    assert.equal(accepted.error, undefined);
+    assert.equal(accepted.status, 0, accepted.stderr);
+    const created = runs().filter((name) => !before.has(name));
+    assert.equal(created.length, 1);
+    const run = join(directory, created[0]);
+    context.after(() => rmSync(run, { recursive: true }));
+    const path = join(run, 'verification.json');
+    const { observedAt, graphDigest, protectionDigest, ...receipt } = JSON.parse(
+      readFileSync(path),
+    );
+    assert(Number.isFinite(Date.parse(observedAt)));
+    assert.match(graphDigest, /^sha256:[0-9a-f]{64}$/u);
+    assert.match(protectionDigest, /^sha256:[0-9a-f]{64}$/u);
+    assert.deepEqual(receipt, {
+      format: 'fleetiq-argo-source-verification.v1',
+      environment: 'local',
+      revision,
+      ref: 'refs/heads/environments/local/active',
+      profile: 'guided-locked-ref',
+      resources: { runtime: optIn ? 2 : 1, data: 1 },
+      outcome: 'source-verified',
+      liveAdmission: 'not-performed',
+      activation: 'not-performed',
+    });
+
+    const blob = fixture.routes.get(`git/blobs/${fixture.tree.tree[0].sha}`);
+    const original = blob.content;
+    const changed = Buffer.from(original, 'base64');
+    changed[0] = 32;
+    blob.content = changed.toString('base64');
+    const altered = invoke();
+    assert.equal(altered.status, 1);
+    assert.match(altered.stderr, /Phase blob content differs from Git identity/u);
+    assert.equal(altered.stdout, '');
+
+    blob.content = original;
+    fixture.protection.lock_branch.enabled = false;
+    const unapproved = invoke();
+    assert.equal(unapproved.status, 1);
+    assert.match(unapproved.stderr, /administrator-enforced locked protection/u);
+    assert.equal(unapproved.stdout, '');
+
+    fixture.protection.lock_branch.enabled = true;
+    fixture.branch.commit.sha = treeSha;
+    const stale = invoke();
+    assert.equal(stale.status, 1);
+    assert.match(stale.stderr, /Activation branch is absent, changed or unprotected/u);
+    assert.equal(stale.stdout, '');
+    assert.deepEqual(
+      runs().filter((name) => !before.has(name)),
+      created,
+    );
+
+    assert.equal(accepted.stdout.trimEnd().split('\n').at(-1), path);
+  });
+}

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
+import { root } from '../process.mjs';
 import { checkContracts, readContract } from './contracts.mjs';
 import { checkReleaseBoundaries } from './git-policy.mjs';
 import { authorize } from './github.mjs';
@@ -35,8 +36,9 @@ try {
     const output = mkdtempSync(
       join(releaseOutput('source-graph-evidence', file), 'run-'),
     );
+    const receipt = join(output, 'verification.json');
     writeFileSync(
-      join(output, 'verification.json'),
+      receipt,
       JSON.stringify({ ...verified, graphDigest: sourceGraphs.graphDigest }, null, 2) +
         '\n',
       { flag: 'wx' },
@@ -44,6 +46,7 @@ try {
     console.log(
       'Locked activation source verified; live admission, sync and activation were not performed.',
     );
+    console.log(relative(root, receipt));
   } else if (command === 'verify-artifacts') {
     assert(file, 'Provide the complete release BOM file');
     const release = readContract('release-bom', resolve(file));
@@ -74,14 +77,16 @@ try {
       for (const [name, bytes] of verified.reports)
         writeFileSync(join(directory, name), bytes, { flag: 'wx' });
     }
+    const receipt = join(output, 'artifact-verification.json');
     writeFileSync(
-      join(output, 'artifact-verification.json'),
+      receipt,
       `${JSON.stringify({ format: 'fleetiq-release-artifacts.v1', release: release.digest, outcome: 'verified', liveAdmission: 'not-performed', activation: 'not-performed' }, null, 2)}\n`,
       { flag: 'wx' },
     );
     console.log(
       'Producer artifacts verified; evidence retained locally. Live admission and promotion were not performed.',
     );
+    console.log(relative(root, receipt));
   } else
     throw new Error(
       'Use contracts, authorize, publish, verify-artifacts or verify-sources',

@@ -1,5 +1,16 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { crc32 } from 'node:zlib';
 import { expectedPublicationWorkflow, verifyPublicationWorkflow } from '../ci.mjs';
@@ -12,6 +23,7 @@ import { phaseAdmission } from '../releases/phase-policy.mjs';
 import { verifierResult } from '../releases/qualify-kubernetes.mjs';
 import { blobLocation, registryClient, verifyBlobs } from '../releases/registry.mjs';
 import { admitCandidate, admitPromotion } from '../releases/selection.mjs';
+import { runReleaseReadback } from './release-readback-fixture.mjs';
 
 const sha = 'a'.repeat(40);
 const tree = 'b'.repeat(40);
@@ -820,3 +832,259 @@ test('GHCR blob redirects reach only approved storage without forwarding registr
     /Referenced OCI blob is unavailable/,
   );
 });
+
+function releaseReadbackFixture(optIn) {
+  const { release } = fixture();
+  release.id = `fixture-${randomUUID()}`;
+  if (optIn) release.inputs.workflowTemplate = structuredClone(input);
+  const responses = {};
+  const get = (url, json) => {
+    responses[`GET ${url}`] = { json };
+  };
+  const binary = (url, bytes, headers) => {
+    responses[`GET ${url}`] = { bytes: bytes.toString('base64'), headers };
+  };
+  const oci = (repository, kind, value) => {
+    const bytes = Buffer.from(JSON.stringify(value));
+    const identity = digest(bytes);
+    const endpoint = `https://ghcr.io/v2/${repository}/${kind}/${identity}`;
+    const headers = {
+      'Content-Length': String(bytes.length),
+      'Docker-Content-Digest': identity,
+    };
+    get(`https://ghcr.io/token?service=ghcr.io&scope=repository:${repository}:pull`, {
+      token: 'fixture-pull-grant',
+    });
+    binary(endpoint, bytes, headers);
+    responses[`HEAD ${endpoint}`] = { headers };
+    return { digest: identity, size: bytes.length };
+  };
+  const chart = (repository) => {
+    const config = oci(repository, 'blobs', { repository });
+    const archive = oci(repository, 'blobs', { chart: repository, optIn });
+    const manifest = oci(repository, 'manifests', { config, layers: [archive] });
+    return {
+      reference: `ghcr.io/${repository}@${manifest.digest}`,
+      archive: archive.digest,
+    };
+  };
+  const reports = {};
+  const mutations = {};
+  for (const [role, selected] of Object.entries({
+    package: release.package,
+    ...release.images,
+  })) {
+    const { repository, revision } = selected.source;
+    const api = `https://api.github.com/repos/${repository}/`;
+    const { run, attempt } = selected.publication;
+    const isPackage = role === 'package';
+    const qualification = '{"outcome":"passed"}\r\n';
+    const contents = { 'qualification.json': qualification };
+    const metadata = {};
+    if (isPackage) {
+      const target = `${repository}/fleetiq-`;
+      const envelope = chart(`${target}release`);
+      selected.reference = envelope.reference;
+      const [repositoryPath, manifestDigest] = envelope.reference
+        .slice('ghcr.io/'.length)
+        .split('@');
+      const endpoint = `GET https://ghcr.io/v2/${repositoryPath}/manifests/${manifestDigest}`;
+      const original = responses[endpoint];
+      const altered = Buffer.concat([
+        Buffer.from(original.bytes, 'base64'),
+        Buffer.from(' '),
+      ]);
+      mutations.manifest = [
+        endpoint,
+        { ...original, bytes: altered.toString('base64') },
+      ];
+      metadata.archive = envelope.archive;
+      contents['package-bom.json'] = `${JSON.stringify({
+        format: 'fleetiq-release-package.v1',
+        source: selected.source,
+        version: packageVersion(revision, run, attempt),
+        toolchain: hash,
+        qualification: digest(qualification),
+        charts: { runtime: chart(`${target}runtime`), data: chart(`${target}data`) },
+      })}\n`;
+      metadata.bom = digest(contents['package-bom.json']);
+    } else {
+      const config = oci(repository, 'blobs', {
+        config: {
+          Labels: {
+            'org.opencontainers.image.source': `https://github.com/${repository}`,
+            'org.opencontainers.image.revision': revision,
+          },
+        },
+      });
+      const manifest = oci(repository, 'manifests', { config, layers: [] });
+      const index = oci(repository, 'manifests', {
+        manifests: [{ ...manifest, platform: { os: 'linux', architecture: 'amd64' } }],
+      });
+      selected.reference = `ghcr.io/${repository}@${index.digest}`;
+      if (role === 'backend') {
+        contents['migrations.json'] = `${JSON.stringify({
+          format: 'fleetiq-migrations.v1',
+          checksum_algorithm: 'sha384',
+          migrations: release.migrations,
+        })}\r\n`;
+        metadata.inventory = {
+          digest: digest(contents['migrations.json']),
+          count: release.migrations.length,
+        };
+      }
+    }
+    contents['publication.json'] = `${JSON.stringify({
+      format: isPackage
+        ? 'fleetiq-package-publication.v1'
+        : 'fleetiq-image-publication.v1',
+      outcome: 'published',
+      image: selected.reference,
+      source: { revision, dirty: false },
+      authorization: {
+        repository,
+        revision,
+        run,
+        attempt,
+        actor: 'reviewer',
+        triggeringActor: 'reviewer',
+      },
+      qualification: digest(qualification),
+      ...metadata,
+    })}\n`;
+    const entries = Object.entries(contents).map(([name, value]) => [
+      role === 'ux' ? `${run}-${attempt}/${name}` : name,
+      value,
+    ]);
+    const archive = zip(entries);
+    selected.publication = {
+      run,
+      attempt,
+      recordDigest: digest(contents['publication.json']),
+      artifactDigest: digest(archive),
+    };
+    const prefix = {
+      package: 'release-package-reports',
+      backend: 'backend-publication',
+      ux: 'ux-image-reports',
+    }[role];
+    get(`${api}actions/runs/${run}/attempts/${attempt}`, {
+      id: run,
+      run_attempt: attempt,
+      repository: { full_name: repository },
+      path:
+        '.github/workflows/' +
+        (isPackage ? 'publish-release.yml' : 'publish-image.yml'),
+      event: 'workflow_dispatch',
+      head_branch: 'main',
+      head_sha: revision,
+      status: 'completed',
+      conclusion: 'success',
+      actor: { login: 'reviewer' },
+      triggering_actor: { login: 'reviewer' },
+    });
+    get(`${api}actions/runs/${run}/artifacts?per_page=100`, {
+      total_count: 1,
+      artifacts: [
+        {
+          id: 8,
+          name: `${prefix}-${run}-${attempt}`,
+          expired: false,
+          digest: digest(archive),
+          size_in_bytes: archive.length,
+        },
+      ],
+    });
+    const grant = `https://evidence.actions.githubusercontent.com/${role}`;
+    responses[`GET ${api}actions/artifacts/8/zip`] = {
+      status: 302,
+      headers: { location: grant },
+    };
+    binary(grant, archive);
+    const pull = {
+      number: 9,
+      merged_at: '2026-10-19T00:00:00Z',
+      merge_commit_sha: revision,
+      base: { ref: 'main' },
+      head: { repo: { full_name: repository } },
+    };
+    const pulls = `${api}commits/${revision}/pulls?per_page=100`;
+    get(pulls, [pull]);
+    get(`${api}pulls/9`, { ...pull, merged: true, merged_by: { login: 'reviewer' } });
+    get(`${api}collaborators/reviewer/permission`, {
+      user: { login: 'reviewer' },
+      permission: 'admin',
+    });
+    reports[role] = contents;
+    if (role === 'backend') {
+      mutations.archive = [
+        `GET ${grant}`,
+        { bytes: Buffer.from('altered archive').toString('base64') },
+      ];
+      mutations.source = [`GET ${pulls}`, { json: [] }];
+    }
+  }
+  return { release, responses, reports, mutations };
+}
+
+for (const [profile, optIn] of [
+  ['ordinary', false],
+  ['opt-in', true],
+]) {
+  test(`artifact readback retains the reviewed ${profile} evidence`, (context) => {
+    const { release, responses, reports, mutations } = releaseReadbackFixture(optIn);
+    const bytes = `${JSON.stringify(release)}\r\n`;
+    const releaseDigest = digest(bytes);
+    const directory = join('target', 'release-evidence', releaseDigest.slice(7));
+    const tmp = mkdtempSync(join(tmpdir(), 'fleetiq-release-readback-'));
+    context.after(() => {
+      rmSync(tmp, { recursive: true });
+      rmSync(directory, { recursive: true, force: true });
+    });
+    const file = join(tmp, 'release.json');
+    writeFileSync(file, bytes, { flag: 'wx' });
+    const invoke = (fixtureResponses) =>
+      runReleaseReadback(['verify-artifacts', file], fixtureResponses);
+    const accepted = invoke(responses);
+    assert.equal(accepted.error, undefined);
+    assert.equal(accepted.status, 0, accepted.stderr);
+    const runs = readdirSync(directory);
+    assert.equal(runs.length, 1);
+    const run = join(directory, runs[0]);
+    const path = join(run, 'artifact-verification.json');
+    assert.deepEqual(JSON.parse(readFileSync(path)), {
+      format: 'fleetiq-release-artifacts.v1',
+      release: releaseDigest,
+      outcome: 'verified',
+      liveAdmission: 'not-performed',
+      activation: 'not-performed',
+    });
+    for (const [role, contents] of Object.entries(reports)) {
+      assert.deepEqual(
+        readdirSync(join(run, role)).sort(),
+        Object.keys(contents).sort(),
+      );
+      for (const [name, value] of Object.entries(contents))
+        assert.deepEqual(readFileSync(join(run, role, name)), Buffer.from(value));
+    }
+
+    for (const [name, message] of [
+      ['archive', /Publication archive digest mismatch/u],
+      ['manifest', /OCI content digest mismatch/u],
+      ['source', /Producer source lacks a merged repository review/u],
+    ]) {
+      const [url, reply] = mutations[name];
+      const refused = invoke({ ...responses, [url]: reply });
+      assert.equal(refused.status, 1);
+      assert.match(refused.stderr, message);
+      assert.equal(refused.stdout, '');
+    }
+    assert.deepEqual(
+      readdirSync(directory).filter((name) =>
+        existsSync(join(directory, name, 'artifact-verification.json')),
+      ),
+      runs,
+    );
+    assert.equal(accepted.stdout.trimEnd().split('\n').at(-1), path);
+  });
+}
