@@ -2,15 +2,18 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import {
   existsSync,
+  lstatSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { crc32 } from 'node:zlib';
 import { expectedPublicationWorkflow, verifyPublicationWorkflow } from '../ci.mjs';
@@ -20,10 +23,19 @@ import { releaseBoundary } from '../releases/git-policy.mjs';
 import { maintainer, publicationRequest, reviewedCi } from '../releases/github.mjs';
 import { packageVersion } from '../releases/packages.mjs';
 import { phaseAdmission } from '../releases/phase-policy.mjs';
+import { verifyPublication } from '../releases/provenance.mjs';
 import { verifierResult } from '../releases/qualify-kubernetes.mjs';
 import { blobLocation, registryClient, verifyBlobs } from '../releases/registry.mjs';
 import { admitCandidate, admitPromotion } from '../releases/selection.mjs';
-import { runReleaseReadback } from './release-readback-fixture.mjs';
+import {
+  assertReleaseReadbackRefused,
+  fixtureFetch,
+  fixtureToken,
+  prepareReadbackOutput,
+  readbackReceipt,
+  readbackRun,
+  runReleaseReadback,
+} from './release-readback-fixture.mjs';
 
 const sha = 'a'.repeat(40);
 const tree = 'b'.repeat(40);
@@ -833,10 +845,10 @@ test('GHCR blob redirects reach only approved storage without forwarding registr
   );
 });
 
-function releaseReadbackFixture(optIn) {
+function releaseReadbackFixture(withWorkflowTemplate) {
   const { release } = fixture();
   release.id = `fixture-${randomUUID()}`;
-  if (optIn) release.inputs.workflowTemplate = structuredClone(input);
+  if (withWorkflowTemplate) release.inputs.workflowTemplate = structuredClone(input);
   const responses = {};
   const get = (url, json) => {
     responses[`GET ${url}`] = { json };
@@ -861,7 +873,10 @@ function releaseReadbackFixture(optIn) {
   };
   const chart = (repository) => {
     const config = oci(repository, 'blobs', { repository });
-    const archive = oci(repository, 'blobs', { chart: repository, optIn });
+    const archive = oci(repository, 'blobs', {
+      chart: repository,
+      withWorkflowTemplate,
+    });
     const manifest = oci(repository, 'manifests', { config, layers: [archive] });
     return {
       reference: `ghcr.io/${repository}@${manifest.digest}`,
@@ -1027,31 +1042,36 @@ function releaseReadbackFixture(optIn) {
   return { release, responses, reports, mutations };
 }
 
-for (const [profile, optIn] of [
-  ['ordinary', false],
-  ['opt-in', true],
+for (const [shape, withWorkflowTemplate] of [
+  ['without a workflow template', false],
+  ['with a synthetic workflow template', true],
 ]) {
-  test(`artifact readback retains the reviewed ${profile} evidence`, (context) => {
-    const { release, responses, reports, mutations } = releaseReadbackFixture(optIn);
+  test(`artifact readback retains evidence ${shape}`, async (context) => {
+    const { release, responses, reports, mutations } =
+      releaseReadbackFixture(withWorkflowTemplate);
     const bytes = `${JSON.stringify(release)}\r\n`;
     const releaseDigest = digest(bytes);
-    const directory = join('target', 'release-evidence', releaseDigest.slice(7));
-    const tmp = mkdtempSync(join(tmpdir(), 'fleetiq-release-readback-'));
+    const directory = join(
+      prepareReadbackOutput('release-evidence'),
+      releaseDigest.slice(7),
+    );
+    mkdirSync(directory);
     context.after(() => {
-      rmSync(tmp, { recursive: true });
-      rmSync(directory, { recursive: true, force: true });
+      assert(lstatSync(directory).isDirectory(), 'Expected the owned digest directory');
+      for (const name of readdirSync(directory))
+        rmSync(readbackRun(directory, name), { recursive: true });
+      rmdirSync(directory);
     });
+    const tmp = mkdtempSync(join(tmpdir(), 'fleetiq-release-readback-'));
+    context.after(() => rmSync(tmp, { recursive: true }));
     const file = join(tmp, 'release.json');
     writeFileSync(file, bytes, { flag: 'wx' });
-    const invoke = (fixtureResponses) =>
-      runReleaseReadback(['verify-artifacts', file], fixtureResponses);
-    const accepted = invoke(responses);
-    assert.equal(accepted.error, undefined);
-    assert.equal(accepted.status, 0, accepted.stderr);
-    const runs = readdirSync(directory);
-    assert.equal(runs.length, 1);
-    const run = join(directory, runs[0]);
-    const path = join(run, 'artifact-verification.json');
+    const command = ['verify-artifacts', file];
+    const accepted = runReleaseReadback(command, responses);
+    const receiptFile = 'artifact-verification.json';
+    const path = readbackReceipt(accepted, directory, receiptFile);
+    const run = dirname(path);
+    assert(lstatSync(path).isFile(), 'Expected a plain artifact receipt');
     assert.deepEqual(JSON.parse(readFileSync(path)), {
       format: 'fleetiq-release-artifacts.v1',
       release: releaseDigest,
@@ -1068,23 +1088,28 @@ for (const [profile, optIn] of [
         assert.deepEqual(readFileSync(join(run, role, name)), Buffer.from(value));
     }
 
-    for (const [name, message] of [
-      ['archive', /Publication archive digest mismatch/u],
-      ['manifest', /OCI content digest mismatch/u],
-      ['source', /Producer source lacks a merged repository review/u],
+    for (const [name, role, message] of [
+      ['archive', 'backend', /Publication archive digest mismatch/u],
+      ['manifest', 'package', /OCI content digest mismatch/u],
+      ['source', 'backend', /Producer source lacks a merged repository review/u],
     ]) {
       const [url, reply] = mutations[name];
-      const refused = invoke({ ...responses, [url]: reply });
-      assert.equal(refused.status, 1);
-      assert.match(refused.stderr, message);
-      assert.equal(refused.stdout, '');
+      const changed = { ...responses, [url]: reply };
+      assertReleaseReadbackRefused(command, changed);
+      const selected = role === 'package' ? release.package : release.images[role];
+      const fetchMock = context.mock.method(globalThis, 'fetch', fixtureFetch(changed));
+      try {
+        await assert.rejects(
+          verifyPublication(role, selected, { token: fixtureToken }),
+          message,
+        );
+      } finally {
+        fetchMock.mock.restore();
+      }
     }
-    assert.deepEqual(
-      readdirSync(directory).filter((name) =>
-        existsSync(join(directory, name, 'artifact-verification.json')),
-      ),
-      runs,
-    );
-    assert.equal(accepted.stdout.trimEnd().split('\n').at(-1), path);
+    const successfulRuns = readdirSync(directory)
+      .map((name) => readbackRun(directory, name))
+      .filter((run) => existsSync(join(run, receiptFile)));
+    assert.deepEqual(successfulRuns, [run]);
   });
 }

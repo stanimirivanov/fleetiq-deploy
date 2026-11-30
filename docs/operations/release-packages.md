@@ -200,10 +200,16 @@ reviewed release BOM and
 [protected-source readback](argo-source-graphs.md#prepare-and-verify-a-source)
 for the reviewed phase commit. Both commands report the saved receipt path
 on success. Review those receipts alongside the exact release and phase
-selection before proposing the inert candidate. The repository fixtures compare
-ordinary and opt-in evidence, corrupted publication and OCI bytes, unapproved
-source and stale refs. Live parity requires retained producer reports and an
-actual reviewed locked ref.
+selection before proposing the inert candidate. The tests use two synthetic
+protocol inputs. One uses minimal phase manifests and a BOM without a workflow
+template. The other adds a runtime policy object and a synthetic template
+reference. Both exercise receipt retention and refusal of corrupted bytes,
+unapproved producer sources and changed or unlocked refs.
+
+Live parity for the reviewed ordinary deployment and scoped database workflow,
+and migration of their callers and receipt consumers, remain deferred until the
+registered protected ref exists and current reviewed UI producer reports are
+available. The registered ref is absent and the reviewed UI reports have expired.
 
 `pnpm releases:check` checks schemas and candidate/active Git boundaries. It does
 not establish live eligibility. `admitCandidate` also requires adapter-obtained
