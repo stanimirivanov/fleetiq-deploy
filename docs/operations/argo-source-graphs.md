@@ -39,10 +39,11 @@ Secrets, RBAC, migration Jobs and controllers are outside these Applications.
 
 The command uses GitHub GET requests only. It reads branch protection twice,
 checks the commit/tree/blob identities, parses both phase files and checks their
-resource scope. Success retains a unique receipt under
-`target/source-graph-evidence/local/run-*/verification.json`, including the local
-control-graph digest and observed protection digest. Failure creates no successful
-receipt. HTTP authorization failures are prerequisites, not a clean result.
+resource scope. Native Git hashes the exact fetched blob bytes with filters
+disabled. Success prints the repository-relative path to a unique receipt under
+`target/source-graph-evidence/local/run-*/verification.json`. The receipt includes
+the local control-graph digest and observed protection digest. Only successful
+runs create a receipt. HTTP authorization failures indicate missing access.
 
 ## Before a live sync
 

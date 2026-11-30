@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { documents } from '../manifests/render.mjs';
+import { run } from '../process.mjs';
 import { digest } from './contracts.mjs';
 import { github, REPOSITORY, SHA } from './github.mjs';
 import { phaseManifestPolicy, sourceRegistration } from './source-graphs.mjs';
@@ -99,10 +99,10 @@ export async function verifyProtectedSources(
       'Invalid phase blob encoding',
     );
     assert(
-      createHash('sha1')
-        .update(`blob ${bytes.length}\0`)
-        .update(bytes)
-        .digest('hex') === blob.sha,
+      run('git', ['hash-object', '--no-filters', '-t', 'blob', '--stdin'], {
+        input: bytes,
+        timeout: 10_000,
+      }) === blob.sha,
       'Phase blob content differs from Git identity',
     );
     counts[role] = phaseManifestPolicy(role, documents(bytes.toString('utf8')));

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { dirname } from 'node:path';
 import test from 'node:test';
 import { releaseBoundary } from '../releases/git-policy.mjs';
 import {
@@ -11,10 +11,16 @@ import {
   sourceRegistration,
 } from '../releases/source-graphs.mjs';
 import { verifyProtectedSources } from '../releases/source-protection.mjs';
+import {
+  assertReleaseReadbackRefused,
+  fixtureToken,
+  prepareReadbackOutput,
+  readbackReceipt,
+  runReleaseReadback,
+} from './release-readback-fixture.mjs';
 
 const revision = 'a'.repeat(40);
 const treeSha = 'b'.repeat(40); // A commit SHA is not its tree SHA.
-const fixtureToken = 'fixture-read-token';
 const graphFiles = () =>
   [...registeredGraph('local')].map(([file]) => [file, readFileSync(file, 'utf8')]);
 const encode = (value) => JSON.stringify(value);
@@ -188,7 +194,7 @@ test('rejected source fields never echo untrusted values', () => {
   );
 });
 
-function protocolFixture() {
+function protocolFixture(extraRuntimePolicy = false) {
   const registration = sourceRegistration('local');
   const path = `branches/${encodeURIComponent(registration.branch)}`;
   const branch = {
@@ -218,7 +224,17 @@ function protocolFixture() {
       kind: role === 'runtime' ? 'Service' : 'Cluster',
       metadata: { name: `fleetiq-${role}`, namespace },
     };
-    const bytes = Buffer.from(encode(value));
+    const manifest = [encode(value)];
+    if (extraRuntimePolicy && role === 'runtime') {
+      manifest.push(
+        encode({
+          apiVersion: 'cilium.io/v2',
+          kind: 'CiliumNetworkPolicy',
+          metadata: { name: 'synthetic-runtime-policy', namespace },
+        }),
+      );
+    }
+    const bytes = Buffer.from(`# Révision\r\n${manifest.join('\r\n---\r\n')}\r\n`);
     const sha = createHash('sha1')
       .update(`blob ${bytes.length}\0`)
       .update(bytes)
@@ -457,30 +473,87 @@ test('phase scope refuses control resources, credentials, hooks, foreign namespa
     assert.throws(() => phaseManifestPolicy('runtime', items));
 });
 
-test('source CLI rejects missing arguments, symbolic revisions and missing credentials without receipts', () => {
-  const directory = 'target/source-graph-evidence';
-  const snapshot = () =>
-    existsSync(directory) ? readdirSync(directory, { recursive: true }).sort() : [];
-  const before = snapshot();
-  for (const args of [[], ['local', 'main'], ['local', revision]]) {
-    const env = { ...process.env };
-    delete env.FLEETIQ_SOURCE_READ_TOKEN;
-    const result = spawnSync(
-      process.execPath,
-      ['tools/releases/cli.mjs', 'verify-sources', ...args],
-      {
-        env,
-        encoding: 'utf8',
-        timeout: 30000,
-      },
-    );
-    assert.equal(result.error, undefined);
-    assert.equal(result.status, 1);
-    assert.match(
-      result.stderr,
-      /Provide registered environment|Expected exact phase commit|Missing source-read credential/u,
-    );
-    assert.equal(result.stdout, '');
-  }
-  assert.deepEqual(snapshot(), before);
+test('source CLI refuses missing arguments, symbolic revisions and missing credentials', async () => {
+  for (const args of [[], ['local', 'main'], ['local', revision]])
+    assertReleaseReadbackRefused(['verify-sources', ...args], {}, { token: null });
+  await assert.rejects(
+    verifyProtectedSources('local', 'main', { token: fixtureToken }),
+    /Expected exact phase commit SHA/u,
+  );
+  await assert.rejects(
+    verifyProtectedSources('local', revision, {}),
+    /Missing source-read credential/u,
+  );
 });
+
+for (const [shape, extraRuntimePolicy] of [
+  ['minimal phases', false],
+  ['an extra runtime policy', true],
+]) {
+  test(`source readback retains a receipt for ${shape}`, async (context) => {
+    const directory = prepareReadbackOutput('source-graph-evidence', 'local');
+    const previousRuns = new Set(readdirSync(directory));
+    const fixture = protocolFixture(extraRuntimePolicy);
+    const requests = () =>
+      Object.fromEntries(
+        [...fixture.routes].map(([path, json]) => [
+          `GET https://api.github.com/repos/stanimirivanov/fleetiq-deploy/${path}`,
+          { json },
+        ]),
+      );
+    const command = ['verify-sources', 'local', revision];
+    const accepted = runReleaseReadback(command, requests());
+    const path = readbackReceipt(
+      accepted,
+      directory,
+      'verification.json',
+      previousRuns,
+    );
+    const run = dirname(path);
+    context.after(() => rmSync(run, { recursive: true }));
+    assert(lstatSync(path).isFile(), 'Expected a plain source receipt');
+    const { observedAt, graphDigest, protectionDigest, ...receipt } = JSON.parse(
+      readFileSync(path),
+    );
+    assert(Number.isFinite(Date.parse(observedAt)));
+    assert.match(graphDigest, /^sha256:[0-9a-f]{64}$/u);
+    assert.match(protectionDigest, /^sha256:[0-9a-f]{64}$/u);
+    assert.deepEqual(receipt, {
+      format: 'fleetiq-argo-source-verification.v1',
+      environment: 'local',
+      revision,
+      ref: 'refs/heads/environments/local/active',
+      profile: 'guided-locked-ref',
+      resources: { runtime: extraRuntimePolicy ? 2 : 1, data: 1 },
+      outcome: 'source-verified',
+      liveAdmission: 'not-performed',
+      activation: 'not-performed',
+    });
+
+    const refuse = async (message) => {
+      assertReleaseReadbackRefused(command, requests());
+      await assert.rejects(
+        verifyProtectedSources('local', revision, {
+          token: fixtureToken,
+          request: fixture.request,
+        }),
+        message,
+      );
+    };
+
+    const blob = fixture.routes.get(`git/blobs/${fixture.tree.tree[0].sha}`);
+    const original = blob.content;
+    const changed = Buffer.from(original, 'base64');
+    changed[0] = 32;
+    blob.content = changed.toString('base64');
+    await refuse(/Phase blob content differs from Git identity/u);
+
+    blob.content = original;
+    fixture.protection.lock_branch.enabled = false;
+    await refuse(/administrator-enforced locked protection/u);
+
+    fixture.protection.lock_branch.enabled = true;
+    fixture.branch.commit.sha = treeSha;
+    await refuse(/Activation branch is absent, changed or unprotected/u);
+  });
+}
