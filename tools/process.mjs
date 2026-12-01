@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { gitFailureCategory } from './git-diagnostics.mjs';
@@ -66,6 +66,44 @@ export function run(program, args, options = {}) {
 export function capture(program, args, options = {}) {
   const result = execute(program, args, options);
   return { stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
+}
+
+/** Attach private stdin/stdout to a bounded process. Diagnostics stay suppressed. */
+export function startPrivate(program, args, { timeout }) {
+  const child = spawn(program, args, {
+    cwd: root,
+    shell: false,
+    stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  let shuttingDown = false;
+  let timer = setTimeout(shutdown, timeout);
+  const exited = new Promise((resolve) => {
+    const finish = (code) => {
+      shuttingDown = true;
+      clearTimeout(timer);
+      resolve(code);
+    };
+    child.once('error', () => finish(null));
+    child.once('close', finish);
+  });
+
+  function shutdown() {
+    if (!shuttingDown) {
+      shuttingDown = true;
+      clearTimeout(timer);
+      child.stdin.end();
+      timer = setTimeout(() => {
+        timer = setTimeout(() => {
+          child.kill('SIGKILL');
+          child.stdin.destroy();
+          child.stdout.destroy();
+        }, 1000);
+        child.kill('SIGTERM');
+      }, 2000);
+    }
+    return exited;
+  }
+  return { input: child.stdin, output: child.stdout, exited, shutdown };
 }
 /** Select only a launcher that actually reports the repository's exact pnpm pin. */
 export function pinnedPnpm({ environment = process.env, execute = run } = {}) {

@@ -18,6 +18,7 @@ export const catalogue = {
     'demo-lifecycle',
   ],
   product: ['toolchain', 'policy', 'installed-product'],
+  'product-keycloak': ['toolchain', 'policy', 'keycloak-product-refresh'],
   simulator: ['toolchain', 'policy', 'installed-simulator'],
   manifests: ['toolchain', 'policy', 'manifests'],
   packages: ['toolchain', 'policy', 'release-contracts', 'oci-packages'],

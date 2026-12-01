@@ -14,21 +14,28 @@ import { avlFrame, imei, transmit } from '../../local/qualification/product/devi
 import { lock } from '../policy.mjs';
 import { root } from '../process.mjs';
 import { productCompose } from '../product/compose.mjs';
+import {
+  keycloakProductCompose,
+  releasedBackend,
+} from '../product/keycloak-compose.mjs';
 import { assertResource, completeProduct, productPolicy } from '../product/policy.mjs';
 import { qualifiedEdge } from '../qualified-edge.mjs';
 import { catalogue } from '../verification-catalogue.mjs';
 
-function fixture() {
+const helper = `sha256:${'c'.repeat(64)}`;
+const control = resolve(root, '.local/test-control');
+
+function fixture(backend = `sha256:${'a'.repeat(64)}`) {
   return productCompose({
     name: 'product-0123456789abcdef',
     owner: '01234567-89ab-cdef-0123-456789abcdef',
     images: {
-      backend: `sha256:${'a'.repeat(64)}`,
+      backend,
       edge: qualifiedEdge.image,
       normalEdge: `sha256:${'b'.repeat(64)}`,
     },
-    helper: `sha256:${'c'.repeat(64)}`,
-    control: resolve(root, '.local/test-control'),
+    helper,
+    control,
   });
 }
 test('product composition is separate, internal, identity-complete and required for acceptance', () => {
@@ -39,6 +46,153 @@ test('product composition is separate, internal, identity-complete and required 
   const workflow = readFileSync(resolve(root, '.github/workflows/ci.yml'), 'utf8');
   assert(workflow.includes('run: pnpm qualify\n'));
   assert(workflow.includes('run: pnpm qualify:product\n'));
+});
+test('Keycloak qualification is opt-in and keeps issuer and login mounts scoped', () => {
+  const ordinary = fixture();
+  const candidate = keycloakProductCompose(fixture());
+  assert(catalogue['product-keycloak'].includes('keycloak-product-refresh'));
+  assert(!catalogue.product.includes('keycloak-product-refresh'));
+  assert(!catalogue.acceptance.includes('keycloak-product-refresh'));
+  assert.notEqual(ordinary.services.issuer.image, candidate.services.issuer.image);
+  assert.match(
+    candidate.services.issuer.image,
+    /^quay\.io\/keycloak\/keycloak:[0-9.]+@sha256:[a-f0-9]{64}$/u,
+  );
+  assert(Object.values(candidate.networks).every((network) => network.internal));
+  for (const service of Object.values(candidate.services))
+    assert(!service.ports && !service.privileged);
+  const { backend, browser, issuer } = candidate.services;
+  assert.equal(
+    backend.environment.FLEETIQ_OIDC_ISSUER,
+    'https://issuer.test:9443/realms/fleetiq-qualification',
+  );
+  assert.equal(issuer.environment.KC_HOSTNAME, 'https://issuer.test:9443');
+  assert.deepEqual(browser.networks, ['application']);
+  assert.deepEqual(
+    issuer.volumes.map((volume) => [volume.volume.subpath, volume.read_only]),
+    [
+      ['issuer', true],
+      ['keycloak-import', true],
+    ],
+  );
+  assert.deepEqual(
+    browser.volumes.flatMap((volume) =>
+      volume.volume ? [[volume.volume.subpath, volume.read_only]] : [],
+    ),
+    [
+      ['public', true],
+      ['browser-login', true],
+    ],
+  );
+});
+test('the Keycloak recipe rejects weakened product isolation and artifact policy', () => {
+  const candidate = () => keycloakProductCompose(fixture(releasedBackend.reference));
+  const validate = (value) => productPolicy(value, { helper, control });
+  validate(candidate());
+  for (const [drift, mutate] of [
+    [
+      'published ports',
+      (v) => {
+        v.services.backend.ports = ['8080:8080'];
+      },
+    ],
+    [
+      'host privilege',
+      (v) => {
+        v.services.issuer.privileged = true;
+      },
+    ],
+    [
+      'disabled capability boundary',
+      (v) => {
+        v.services.issuer.cap_drop = [];
+      },
+    ],
+    [
+      'host networking',
+      (v) => {
+        v.services['release-launcher'].network_mode = 'host';
+      },
+    ],
+    [
+      'external network',
+      (v) => {
+        v.networks.application.external = true;
+      },
+    ],
+    [
+      'database network isolation',
+      (v) => {
+        v.services.browser.networks.push('database');
+      },
+    ],
+    [
+      'mutable image',
+      (v) => {
+        v.services.issuer.image = 'quay.io/keycloak/keycloak:latest';
+      },
+    ],
+    [
+      'unreviewed backend pin',
+      (v) => {
+        v.services.backend.image = v.services.init.image;
+      },
+    ],
+    [
+      'unbounded memory',
+      (v) => {
+        v.services.issuer.mem_limit = '0m';
+      },
+    ],
+    [
+      'unbounded process count',
+      (v) => {
+        v.services.browser.pids_limit = -1;
+      },
+    ],
+    [
+      'environment credentials',
+      (v) => {
+        v.services.issuer.environment.KC_BOOTSTRAP_ADMIN_PASSWORD = 'synthetic';
+      },
+    ],
+    [
+      'Compose API socket',
+      (v) => {
+        v.services.browser.use_api_socket = true;
+      },
+    ],
+    [
+      'inherited volume mounts',
+      (v) => {
+        v.services.browser.volumes_from = ['issuer'];
+      },
+    ],
+    [
+      'socket mount',
+      (v) => {
+        v.services.issuer.volumes.push('/var/run/docker.sock:/var/run/docker.sock');
+      },
+    ],
+    [
+      'unreviewed host mount',
+      (v) => {
+        v.services.semantic.volumes.push('/etc:/host');
+      },
+    ],
+    [
+      'writable login mount',
+      (v) => {
+        v.services.browser.volumes.find(
+          (mount) => mount.target === '/run/login',
+        ).read_only = false;
+      },
+    ],
+  ]) {
+    const value = candidate();
+    mutate(value);
+    assert.throws(() => validate(value), assert.AssertionError, drift);
+  }
 });
 for (const [name, mutate] of [
   [
@@ -293,7 +447,12 @@ test('malformed entrypoint cannot regress; Linux fixture build must execute actu
       scenario,
     ),
   );
-  assert(scenario.includes('certutil'));
+  assert(scenario.includes('trustFixtureCa()'));
+  const trust = readFileSync(
+    resolve(root, 'local/qualification/product/browser-trust.mjs'),
+    'utf8',
+  );
+  assert(trust.includes('certutil'));
 });
 
 test('silent or oversized TCP replies fail within the device lifetime', async () => {
