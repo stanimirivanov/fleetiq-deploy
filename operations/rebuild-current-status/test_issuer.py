@@ -27,6 +27,43 @@ class IssuerTests(unittest.TestCase):
                 review_credential("witness-auth", PREPARATION, "fixture.Aw.FA", PREPARATION["audience"])
             create.assert_not_called()
 
+    def test_same_uid_cannot_substitute_the_reviewed_systemd_recipient(self):
+        with tempfile.TemporaryDirectory() as directory:
+            # A local socket sender can share the UID and echo the invocation,
+            # but its kernel-reported PID still differs from systemd's MainPID.
+            sender, receiver = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            with sender, receiver:
+                for connection in (sender, receiver):
+                    connection.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+                journal = Path(directory) / "issuer.json"
+                status = StatusClient(
+                    {**PREPARATION, "issuerUid": os.getuid()}, "c" * 32,
+                    Path(directory) / "unused.json",
+                    cluster_uid=lambda _deadline: PREPARATION["kubeSystemUid"],
+                )
+                self.addCleanup(status.close)
+                worker = threading.Thread(target=status.delivery, args=(receiver,))
+                worker.start()
+                try:
+                    with (
+                        Issuer(
+                            PREPARATION, recipient_uid=os.getuid(), kubeconfig="issuer-auth",
+                            bound_secret={"name": "binding", "uid": "secret-uid"},
+                            journal=journal,
+                        ) as issuer,
+                        patch.object(Issuer, "_connect", return_value=sender),
+                        patch("issuer.systemd_recipient", return_value=(os.getpid() + 1, "c" * 32)),
+                        patch("issuer.kubectl_json") as kubernetes,
+                    ):
+                        with self.assertRaisesRegex(Refused, "systemd identity"):
+                            issuer.prepare()
+                        kubernetes.assert_not_called()
+                    self.assertFalse(journal.exists())
+                finally:
+                    sender.close()
+                    worker.join(4)
+                self.assertFalse(worker.is_alive())
+
     def test_one_token_request_and_delivery_then_independent_retirement(self):
         with tempfile.TemporaryDirectory() as directory:
             self.exercise(Path(directory))

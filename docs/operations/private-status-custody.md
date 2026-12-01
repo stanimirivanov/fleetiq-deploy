@@ -86,7 +86,10 @@ ServiceAccount. An independently authorized owner prepares an inert Secret
 and verifies the exact name and UID used as the TokenRequest bound object.
 The witness uses its own Linux identity and kubeconfig with GET on the exact
 `kube-system` Namespace, GET on the inert bound Secret by name, and TokenReview
-CREATE authority. It verifies the live cluster UID before submitting the token.
+CREATE authority. Give the witness GET on the exact rehearsal namespace as
+well. When the Secret is absent, kubectl checks that namespace before treating
+the object as missing. The witness verifies the live cluster UID before
+submitting the token.
 Test the correct and a wrong audience under this authority. Keep the witness's
 material in its private memory or on a private process channel throughout the
 rehearsal.
