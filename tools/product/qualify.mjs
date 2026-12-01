@@ -93,7 +93,7 @@ async function runProduct(onProgress, keycloak) {
     run('docker', ['--context', docker, ...args], options);
   const composeArgs = ['compose', '--project-name', name, '--file', file];
   const compose = (args, options) => command([...composeArgs, ...args], options);
-  const startBrowser = () =>
+  const startBrowser = (options) =>
     startPrivate(
       'docker',
       [
@@ -106,7 +106,7 @@ async function runProduct(onProgress, keycloak) {
         '-T',
         'browser',
       ],
-      { timeout: 240000 },
+      options,
     );
   // Probe only TCP readiness, never a fabricated identifier or telemetry record.
   const tcpReady = () => {

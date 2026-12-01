@@ -3,6 +3,9 @@ import { isDeepStrictEqual } from 'node:util';
 import { propertyPath } from '../../local/qualification/product/keycloak-contract.mjs';
 
 export const refreshBudgetMs = 15000;
+// Leave time within the host budget to return the timeout verdict.
+const hostReturnReserveMs = 500;
+const evidenceCutoffMs = refreshBudgetMs - hostReturnReserveMs;
 export const expectedBaseline = {
   generation: '1',
   revision: '0',
@@ -10,7 +13,7 @@ export const expectedBaseline = {
   pending: true,
   winner: null,
 };
-const expectedSnapshot = {
+export const expectedSnapshot = {
   generation: '2',
   revision: '1',
   processedCount: '2',
@@ -29,6 +32,14 @@ const expectedSnapshot = {
   },
 };
 
+export function matchesPropertyReply(request, reply) {
+  return (
+    reply?.refreshId === request.refreshId &&
+    reply.attemptId === request.attemptId &&
+    reply.property === request.property
+  );
+}
+
 /** The host owns the deadline across both observations and reports only verdicts. */
 export async function refreshCurrent({
   attemptId,
@@ -40,9 +51,9 @@ export async function refreshCurrent({
   const started = now();
   const elapsed = () => now() - started;
   const controller = new AbortController();
-  const expiry = setTimeout(() => controller.abort(), refreshBudgetMs);
+  const expiry = setTimeout(() => controller.abort(), evidenceCutoffMs);
   const timedOut = (duration = elapsed()) =>
-    controller.signal.aborted || duration >= refreshBudgetMs;
+    controller.signal.aborted || duration >= evidenceCutoffMs;
   const expired = new Promise((resolve) =>
     controller.signal.addEventListener('abort', () => resolve(null), { once: true }),
   );
@@ -67,13 +78,15 @@ export async function refreshCurrent({
 
     const execution = { verdict: 'exited-zero', reason: 'controlled-terminal-job' };
     const request = { refreshId: randomUUID(), attemptId, property: propertyPath };
+    const remaining = Math.floor(evidenceCutoffMs - elapsed());
+    if (remaining <= 0) return result(execution, unresolved('property-timeout'));
     const reply = await Promise.race([
-      readProperty(request, Math.floor(refreshBudgetMs - elapsed()), controller.signal),
+      readProperty(request, remaining, controller.signal),
       expired,
     ]).catch(() => null);
     if (timedOut()) return result(execution, unresolved('property-timeout'));
     if (!reply) return result(execution, unresolved('property-unavailable'));
-    if (Object.keys(request).some((key) => reply[key] !== request[key]))
+    if (!matchesPropertyReply(request, reply))
       return result(execution, unresolved('property-reply-mismatch'));
 
     const verified =

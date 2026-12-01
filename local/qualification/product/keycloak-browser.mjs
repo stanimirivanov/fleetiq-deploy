@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from '@playwright/test';
 import { api } from './api.mjs';
 import { trustFixtureCa } from './browser-trust.mjs';
@@ -84,14 +85,21 @@ try {
     crlfDelay: Infinity,
   })) {
     assert(line.length <= 1024, 'Invalid private request');
-    const { refreshId, attemptId, property, timeoutMs } = JSON.parse(line);
+    const {
+      refreshId,
+      attemptId,
+      property,
+      timeoutMs,
+      holdReply = false,
+    } = JSON.parse(line);
     assert(
       /^[0-9a-f-]{36}$/u.test(refreshId) &&
         /^[0-9a-f-]{36}$/u.test(attemptId) &&
         property === propertyPath &&
         Number.isSafeInteger(timeoutMs) &&
         timeoutMs > 0 &&
-        timeoutMs <= 15000,
+        timeoutMs <= 15000 &&
+        typeof holdReply === 'boolean',
       'Invalid private request',
     );
     const snapshot = await api(page, propertyPath, {
@@ -100,6 +108,8 @@ try {
     })
       .then(snapshotFacts)
       .catch(() => null);
+    // Hold the real result past the host budget while leaving the protected GET bounded.
+    if (holdReply) await delay(15500);
     process.stdout.write(
       `${JSON.stringify({ refreshId, attemptId, property, snapshot })}\n`,
     );

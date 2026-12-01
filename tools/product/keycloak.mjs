@@ -10,34 +10,47 @@ import {
 } from '../../local/qualification/product/keycloak-contract.mjs';
 import {
   expectedBaseline,
+  expectedSnapshot,
+  matchesPropertyReply,
   refreshBudgetMs,
   refreshCurrent,
 } from './keycloak-refresh.mjs';
 import { queryLifecycleSql, seedLifecycleObservation } from './lifecycle.mjs';
 
-function privateBrowser(child) {
+const baselineTimeoutMs = 90000;
+const advanceTimeoutMs = 120000;
+const lateReplyTimeoutMs = 20000;
+const browserLifetimeMs =
+  baselineTimeoutMs + advanceTimeoutMs + 3 * refreshBudgetMs + lateReplyTimeoutMs;
+
+function privateBrowser(child, discard) {
   const lines = createInterface({ input: child.output, crlfDelay: Infinity });
   let receive;
-  lines.on('line', (line) => receive?.(line));
+  lines.on('line', (line) => {
+    let reply = null;
+    try {
+      if (line.length <= 2048) reply = JSON.parse(line);
+    } catch {
+      // Invalid data is unavailable. The private line stays out of diagnostics.
+    }
+    if (receive) receive(reply);
+    else discard(reply);
+  });
   lines.on('close', () => receive?.(null));
   child.input.on('error', () => receive?.(null));
   child.output.on('error', () => receive?.(null));
-  return (request, timeoutMs, signal) =>
+  return (request, timeoutMs, signal, holdReply = false) =>
     new Promise((resolve) => {
       if (signal.aborted || lines.closed) return resolve(null);
       assert(!receive, 'Private browser already has a pending request');
       const abort = () => receive?.(null);
-      receive = (line) => {
+      receive = (reply) => {
         signal.removeEventListener('abort', abort);
         receive = undefined;
-        try {
-          resolve(line && line.length <= 2048 ? JSON.parse(line) : null);
-        } catch {
-          resolve(null);
-        }
+        resolve(reply);
       };
       signal.addEventListener('abort', abort, { once: true });
-      child.input.write(`${JSON.stringify({ ...request, timeoutMs })}\n`);
+      child.input.write(`${JSON.stringify({ ...request, timeoutMs, holdReply })}\n`);
     });
 }
 
@@ -121,17 +134,21 @@ export async function qualifyKeycloakScenario({
   await prepareSnapshots(compose, owned);
   stage('authorized-browser-baseline');
   const attemptId = randomUUID();
-  const child = startBrowser();
-  const readProperty = privateBrowser(child);
+  const child = startBrowser({ timeout: browserLifetimeMs });
+  let exitCode;
   try {
+    const late = Promise.withResolvers();
+    const readProperty = privateBrowser(child, (reply) => {
+      late.resolve({ reply, arrivedAt: performance.now() });
+    });
     const before = { refreshId: randomUUID(), attemptId, property: propertyPath };
     const baseline = await readProperty(
       before,
       refreshBudgetMs,
-      AbortSignal.timeout(90000),
+      AbortSignal.timeout(baselineTimeoutMs),
     );
     assert(
-      baseline && Object.keys(before).every((key) => baseline[key] === before[key]),
+      matchesPropertyReply(before, baseline),
       'Authorized browser baseline did not arrive',
     );
     assert(
@@ -153,29 +170,95 @@ export async function qualifyKeycloakScenario({
         'backend',
         'rebuild-current',
       ],
-      { timeout: 120000 },
+      { timeout: advanceTimeoutMs },
     );
+    const refresh = (read = readProperty) =>
+      refreshCurrent({
+        attemptId,
+        baseline: baseline.snapshot,
+        observeJob: async (signal) => {
+          await delay(350, undefined, { signal });
+          return { attemptId, terminal: true, exitCode: 0 };
+        },
+        readProperty: read,
+      });
+    const assertVerified = (verdict, message) => {
+      assert(
+        verdict.execution.verdict === 'exited-zero' &&
+          verdict.projection.verdict === 'verified' &&
+          verdict.elapsedMs <= refreshBudgetMs,
+        message,
+      );
+    };
+
     stage('on-time-protected-refresh');
-    result.refresh = await refreshCurrent({
-      attemptId,
-      baseline: baseline.snapshot,
-      observeJob: async (signal) => {
-        await delay(350, undefined, { signal });
-        return { attemptId, terminal: true, exitCode: 0 };
-      },
-      readProperty,
+    result.refresh = await refresh();
+    assertVerified(result.refresh, 'On-time controlled refresh did not qualify');
+
+    stage('timeout-protected-refresh');
+    let delayedRequest;
+    const began = performance.now();
+    result.lateRefresh = await refresh((request, timeoutMs, signal) => {
+      delayedRequest = request;
+      return readProperty(request, timeoutMs, signal, true);
     });
     assert(
-      result.refresh.execution.verdict === 'exited-zero' &&
-        result.refresh.projection.verdict === 'verified' &&
-        result.refresh.elapsedMs <= refreshBudgetMs,
-      'On-time controlled refresh did not qualify',
+      isDeepStrictEqual(result.lateRefresh.execution, result.refresh.execution) &&
+        result.lateRefresh.projection.verdict === 'unresolved' &&
+        result.lateRefresh.projection.reason === 'property-timeout' &&
+        result.lateRefresh.elapsedMs <= refreshBudgetMs,
+      'Deadline did not preserve execution and report an unresolved projection',
+    );
+    const reported = structuredClone(result.lateRefresh);
+
+    stage('discard-late-protected-reply');
+    const wait = new AbortController();
+    try {
+      const dropped = await Promise.race([
+        late.promise,
+        child.exited.then(() => null),
+        delay(lateReplyTimeoutMs, null, { signal: wait.signal }),
+      ]);
+      assert(
+        dropped &&
+          dropped.arrivedAt - began > refreshBudgetMs &&
+          delayedRequest &&
+          matchesPropertyReply(delayedRequest, dropped.reply) &&
+          isDeepStrictEqual(dropped.reply.snapshot, expectedSnapshot),
+        'A matching protected reply was not discarded after the host deadline',
+      );
+      result.lateReply = {
+        elapsedMs: Math.ceil(dropped.arrivedAt - began),
+        verdict: 'discarded',
+      };
+    } finally {
+      wait.abort();
+    }
+
+    stage('fresh-same-attempt-refresh');
+    result.recoveryRefresh = await refresh((request, timeoutMs, signal) => {
+      assert(
+        request.refreshId !== delayedRequest.refreshId &&
+          request.attemptId === delayedRequest.attemptId &&
+          request.property === delayedRequest.property,
+        'Recovery must request fresh evidence for the original attempt and property',
+      );
+      return readProperty(request, timeoutMs, signal);
+    });
+    assertVerified(
+      result.recoveryRefresh,
+      'Fresh same-attempt refresh did not qualify',
+    );
+    assert(
+      isDeepStrictEqual(result.lateRefresh, reported),
+      'Late reply changed a previously reported result',
     );
   } finally {
-    assert.equal(
-      await child.shutdown(),
-      0,
-      'Private browser runner did not exit cleanly',
-    );
+    try {
+      exitCode = await child.shutdown();
+    } catch {
+      exitCode = null;
+    }
   }
+  assert.equal(exitCode, 0, 'Private browser runner did not exit cleanly');
 }
