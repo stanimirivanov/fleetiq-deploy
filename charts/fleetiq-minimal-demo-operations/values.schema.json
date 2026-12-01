@@ -70,7 +70,8 @@
   },
   "dependencies": {
     "registeredTargetHandoff": ["observer", "launchWindowSeconds"],
-    "launchWindowSeconds": ["registeredTargetHandoff"]
+    "observer": ["registeredTargetHandoff", "launchWindowSeconds"],
+    "launchWindowSeconds": ["registeredTargetHandoff", "observer"]
   },
   "allOf": [
     {

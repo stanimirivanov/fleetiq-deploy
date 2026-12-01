@@ -35,8 +35,8 @@ target/tools/manifests/helm template demo-rebuild-01 charts/fleetiq-minimal-demo
 ```
 
 For registered preparation, use the reviewed provider revision
-`90d3c3136f2077433ea75bd4868db5c35bf156a4`. Add these inputs to the same
-carrier render. `TARGET_HANDOFF` is the private `substrate-qualification.json`
+`90d3c3136f2077433ea75bd4868db5c35bf156a4`. Supply all three inputs in the
+same carrier render. `TARGET_HANDOFF` is the private `substrate-qualification.json`
 from the verified disposable registration. `OBSERVER_JSON` is the reviewed
 Kubernetes observer subject with an exact User name or a ServiceAccount name
 and namespace. The fixture uses a 120-second launch window.

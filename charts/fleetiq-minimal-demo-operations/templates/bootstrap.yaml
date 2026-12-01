@@ -64,10 +64,7 @@ data:
       "volumes" (list (dict "name" "database-ca" "configMap" (dict "name" "workload-database-ca")))
       "containers" (list $container) }}
     {{- $operation := dict "name" .Release.Name "namespace" .Release.Namespace "deadlineSeconds" 300 "podSpec" $pod }}
-    {{- if and $rebuild (hasKey .Values "observer") }}
-    {{- $_ := set $operation "observer" .Values.observer }}
-    {{- end }}
-    {{- if hasKey .Values "registeredTargetHandoff" }}
+    {{- if and $rebuild (hasKey .Values "registeredTargetHandoff") }}
     {{- $handoff := mustFromJson .Values.registeredTargetHandoff }}
     {{- if not (and (kindIs "map" $handoff) (eq (get $handoff "profile") "kind-recovery-qualification") (eq (get $handoff "outcome") "qualified")) }}
     {{- fail "Select the qualified provider recovery target handoff" }}
@@ -86,6 +83,7 @@ data:
     {{- end }}
     {{- end }}
     {{- $_ := set $operation "target" $target }}
+    {{- $_ := set $operation "observer" .Values.observer }}
     {{- $_ := set $operation "launchWindowSeconds" .Values.launchWindowSeconds }}
     {{- end }}
     {{- $operation | toPrettyJson | nindent 4 }}

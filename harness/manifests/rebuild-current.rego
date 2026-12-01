@@ -12,17 +12,21 @@ valid_carrier if {
 	carrier := input.carrier[0]
 	carrier.kind == "ConfigMap"
 	carrier.metadata == {"name": input.approved.name, "namespace": input.approved.namespace}
+	object.keys(carrier.data) == {"operation.json"}
+	object.get(carrier, "binaryData", {}) == {}
 	raw := carrier.data["operation.json"]
 	json.is_valid(raw)
 	operation := json.unmarshal(raw)
-	object.remove(operation, {"podSpec"}) == {
+	launch_gate := {key: value |
+		some key in {"target", "observer", "launchWindowSeconds"}
+		value := input.approved[key]
+	}
+	count(launch_gate) in {0, 3}
+	object.remove(operation, {"podSpec"}) == object.union({
 		"name": input.approved.name,
 		"namespace": input.approved.namespace,
 		"deadlineSeconds": 300,
-		"target": input.approved.target,
-		"observer": input.approved.observer,
-		"launchWindowSeconds": input.approved.launchWindowSeconds,
-	}
+	}, launch_gate)
 	pod := operation.podSpec
 	not "initContainers" in object.keys(pod)
 	pod.securityContext == {"runAsUser": 10001, "runAsGroup": 10001}

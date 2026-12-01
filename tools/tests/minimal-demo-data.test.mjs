@@ -236,7 +236,12 @@ function withRegisteredHandoff(contents, render) {
 }
 
 test('the rebuild carrier binds only the registered target and reviewed launch gate', () => {
-  const [unregistered] = documents(tools.helm(registeredRebuildArgs));
+  const plainRender = tools.helm(registeredRebuildArgs);
+  const [unregistered] = documents(plainRender);
+  assert.equal(
+    tools.helm([...registeredRebuildArgs, '--skip-schema-validation', ...observerArgs]),
+    plainRender,
+  );
   const rendered = withRegisteredHandoff(JSON.stringify(registeredReceipt), (handoff) =>
     tools.helm([
       ...registeredRebuildArgs,
@@ -246,6 +251,8 @@ test('the rebuild carrier binds only the registered target and reviewed launch g
     ]),
   );
   const [carrier] = documents(rendered);
+  assert.deepEqual(Object.keys(carrier.data), ['operation.json']);
+  assert.equal(carrier.binaryData, undefined);
   assert.deepEqual(JSON.parse(carrier.data['operation.json']), {
     ...JSON.parse(unregistered.data['operation.json']),
     target: registeredTarget,
@@ -305,6 +312,8 @@ test('registered rebuild refuses invalid target handoffs and incomplete launch g
         'observer={"kind":"Group","name":"deployment"}',
         ...launchWindowArgs,
       ],
+      observerArgs,
+      launchWindowArgs,
       [...observerArgs, ...launchWindowArgs],
     ]) {
       assert.throws(
@@ -327,26 +336,70 @@ test('registered rebuild refuses invalid target handoffs and incomplete launch g
   });
 });
 
-test('demo manifest qualification rejects losing or replacing a reviewed registered UID', () => {
-  for (const uid of [undefined, '7aeac85f-c5ec-40b3-a311-004689dd2d7a']) {
-    const alteredTarget = {
+function checkAlteredRebuildCarrier(mutate, { registered = true } = {}) {
+  return checkMinimalDemoData(
+    {
       ...tools,
       helm(args) {
         const output = tools.helm(args);
-        if (!args.includes('operation=rebuild-current')) return output;
+        if (
+          !args.includes('operation=rebuild-current') ||
+          args.some((arg) => arg.startsWith('registeredTargetHandoff=')) !== registered
+        )
+          return output;
         const [carrier] = documents(output);
-        const operation = JSON.parse(carrier.data['operation.json']);
-        operation.target = { ...operation.target, kubeSystemUid: uid };
-        carrier.data['operation.json'] = JSON.stringify(operation);
+        mutate(carrier);
         return stringify(carrier);
       },
-    };
+    },
+    'qual-fleet',
+  );
+}
+
+for (const [field, replacement] of [
+  ['registration', 'qualification/other-recovery'],
+  ['clusterName', 'other-recovery'],
+  ['kubeSystemUid', '7aeac85f-c5ec-40b3-a311-004689dd2d7a'],
+  ['observer', { kind: 'User', name: 'other-observer@example.test' }],
+  ['launchWindowSeconds', 121],
+]) {
+  test(`demo manifest qualification rejects losing or replacing registered ${field}`, () => {
+    for (const value of [undefined, replacement]) {
+      assert.throws(
+        () =>
+          checkAlteredRebuildCarrier((carrier) => {
+            const operation = JSON.parse(carrier.data['operation.json']);
+            const gate = Object.hasOwn(registeredTarget, field)
+              ? operation.target
+              : operation;
+            gate[field] = value;
+            carrier.data['operation.json'] = JSON.stringify(operation);
+          }),
+        /conftest test/u,
+      );
+    }
+  });
+}
+
+for (const storage of ['data', 'binaryData']) {
+  test(`demo manifest qualification rejects a parallel receipt in carrier ${storage}`, () => {
+    const privateReceipt = JSON.stringify(registeredReceipt);
+    const value =
+      storage === 'data'
+        ? privateReceipt
+        : Buffer.from(privateReceipt).toString('base64');
     assert.throws(
-      () => checkMinimalDemoData(alteredTarget, 'qual-fleet'),
+      () =>
+        checkAlteredRebuildCarrier((carrier) => {
+          carrier[storage] = {
+            ...carrier[storage],
+            'substrate-qualification.json': value,
+          };
+        }),
       /conftest test/u,
     );
-  }
-});
+  });
+}
 
 test('demo manifest qualification requires both rebuild policy results', () => {
   const report = {
@@ -371,24 +424,23 @@ test('demo manifest qualification requires both rebuild policy results', () => {
   }
 });
 
-test('demo manifest qualification rejects a rebuild carrier without its CA mount', () => {
-  const missingMount = {
-    ...tools,
-    helm(args) {
-      const output = tools.helm(args);
-      if (!args.includes('operation=rebuild-current')) return output;
-      const [carrier] = documents(output);
-      const operation = JSON.parse(carrier.data['operation.json']);
-      delete operation.podSpec.containers[0].volumeMounts;
-      carrier.data['operation.json'] = JSON.stringify(operation);
-      return stringify(carrier);
-    },
-  };
-  assert.throws(
-    () => checkMinimalDemoData(missingMount, 'qual-fleet'),
-    /conftest test/u,
-  );
-});
+for (const registered of [false, true]) {
+  const carrierKind = registered ? 'a registered' : 'an unregistered';
+  test(`demo manifest qualification rejects ${carrierKind} rebuild carrier without its CA mount`, () => {
+    assert.throws(
+      () =>
+        checkAlteredRebuildCarrier(
+          (carrier) => {
+            const operation = JSON.parse(carrier.data['operation.json']);
+            delete operation.podSpec.containers[0].volumeMounts;
+            carrier.data['operation.json'] = JSON.stringify(operation);
+          },
+          { registered },
+        ),
+      /conftest test/u,
+    );
+  });
+}
 
 test('rebuild refuses malformed inputs and a mismatched reviewed backend digest', () => {
   const tenant = ['--set-literal', 'tenant=qual-pilot/tenant-01'];
