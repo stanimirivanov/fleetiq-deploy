@@ -239,18 +239,47 @@ function checkRebuildPilot(tools, render, chart, namespace, backendBytes, image)
   const name = 'demo-rebuild-01';
   const tenant = 'qual-pilot/tenant-01';
   const backendDigest = `sha256:${digest(backendBytes)}`;
-  const carrier = render(
-    chart,
-    name,
-    '--set-string',
-    'operation=rebuild-current',
-    '--set-literal',
-    `tenant=${tenant}`,
-    '--set-string',
-    `backendDigest=${backendDigest}`,
-    '--set-file',
-    `backend=${selectionPath}`,
-  );
+  const target = {
+    registration: 'qualification/fleetiq-recovery',
+    clusterName: 'fleetiq-recovery',
+    kubeSystemUid: '5bea20f1-c9e2-459b-9980-dd3c0021bcce',
+  };
+  const observer = { kind: 'User', name: 'deployment-observer@example.test' };
+  const launchWindowSeconds = 120;
+  const directory = mkdtempSync(resolve(tmpdir(), 'fleetiq-rebuild-handoff-'));
+  let carrier;
+  try {
+    const receipt = resolve(directory, 'substrate-qualification.json');
+    writeFileSync(
+      receipt,
+      JSON.stringify({
+        profile: 'kind-recovery-qualification',
+        outcome: 'qualified',
+        target,
+      }),
+      { mode: 0o600 },
+    );
+    carrier = render(
+      chart,
+      name,
+      '--set-string',
+      'operation=rebuild-current',
+      '--set-literal',
+      `tenant=${tenant}`,
+      '--set-string',
+      `backendDigest=${backendDigest}`,
+      '--set-file',
+      `backend=${selectionPath}`,
+      '--set-file',
+      `registeredTargetHandoff=${receipt}`,
+      '--set-json',
+      `observer=${JSON.stringify(observer)}`,
+      '--set',
+      `launchWindowSeconds=${launchWindowSeconds}`,
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
   const attempt = 'demo-launch-abcdef0123456789abcdef01';
   const routes = render(
     chart,
@@ -281,7 +310,16 @@ function checkRebuildPilot(tools, render, chart, namespace, backendBytes, image)
     ],
     {
       input: JSON.stringify({
-        approved: { name, namespace, image, tenant, attempt },
+        approved: {
+          name,
+          namespace,
+          image,
+          tenant,
+          attempt,
+          target,
+          observer,
+          launchWindowSeconds,
+        },
         carrier,
         routes,
       }),

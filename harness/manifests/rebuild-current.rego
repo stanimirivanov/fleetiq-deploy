@@ -15,9 +15,14 @@ valid_carrier if {
 	raw := carrier.data["operation.json"]
 	json.is_valid(raw)
 	operation := json.unmarshal(raw)
-	operation.name == input.approved.name
-	operation.namespace == input.approved.namespace
-	operation.deadlineSeconds == 300
+	object.remove(operation, {"podSpec"}) == {
+		"name": input.approved.name,
+		"namespace": input.approved.namespace,
+		"deadlineSeconds": 300,
+		"target": input.approved.target,
+		"observer": input.approved.observer,
+		"launchWindowSeconds": input.approved.launchWindowSeconds,
+	}
 	pod := operation.podSpec
 	not "initContainers" in object.keys(pod)
 	pod.securityContext == {"runAsUser": 10001, "runAsGroup": 10001}

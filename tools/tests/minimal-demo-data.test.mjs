@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { stringify } from 'yaml';
@@ -200,6 +201,152 @@ const rebuildArgs = [
   '--set-file',
   `backend=${pin}`,
 ];
+
+const registeredTarget = {
+  registration: 'qualification/fleetiq-recovery',
+  clusterName: 'fleetiq-recovery',
+  kubeSystemUid: '5bea20f1-c9e2-459b-9980-dd3c0021bcce',
+};
+const registeredReceipt = {
+  profile: 'kind-recovery-qualification',
+  outcome: 'qualified',
+  target: registeredTarget,
+  privateAccess: { kubeconfigPath: '/private/fixture-kubeconfig' },
+};
+const registeredObserver = { kind: 'User', name: 'deployment-observer@example.test' };
+const registeredRebuildArgs = [
+  ...rebuildArgs,
+  '--set-string',
+  rebuildDigest,
+  '--set-literal',
+  'tenant=proof-rebuild',
+];
+const observerArgs = ['--set-json', `observer=${JSON.stringify(registeredObserver)}`];
+const launchWindowArgs = ['--set', 'launchWindowSeconds=120'];
+
+function withRegisteredHandoff(contents, render) {
+  const directory = mkdtempSync(resolve(tmpdir(), 'fleetiq-test-rebuild-handoff-'));
+  try {
+    const receipt = resolve(directory, 'substrate-qualification.json');
+    writeFileSync(receipt, contents, { mode: 0o600 });
+    return render(['--set-file', `registeredTargetHandoff=${receipt}`]);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+test('the rebuild carrier binds only the registered target and reviewed launch gate', () => {
+  const [unregistered] = documents(tools.helm(registeredRebuildArgs));
+  const rendered = withRegisteredHandoff(JSON.stringify(registeredReceipt), (handoff) =>
+    tools.helm([
+      ...registeredRebuildArgs,
+      ...observerArgs,
+      ...launchWindowArgs,
+      ...handoff,
+    ]),
+  );
+  const [carrier] = documents(rendered);
+  assert.deepEqual(JSON.parse(carrier.data['operation.json']), {
+    ...JSON.parse(unregistered.data['operation.json']),
+    target: registeredTarget,
+    observer: registeredObserver,
+    launchWindowSeconds: 120,
+  });
+  assert.doesNotMatch(rendered, /fixture-kubeconfig/u);
+});
+
+test('registered rebuild refuses invalid target handoffs and incomplete launch gate inputs', () => {
+  for (const receipt of [
+    '{',
+    JSON.stringify({ ...registeredReceipt, outcome: 'running' }),
+    JSON.stringify({ ...registeredReceipt, profile: 'kind-baseline' }),
+    JSON.stringify({ ...registeredReceipt, target: ['not-an-object'] }),
+    JSON.stringify({
+      ...registeredReceipt,
+      target: { ...registeredTarget, context: 'kind' },
+    }),
+    JSON.stringify({
+      ...registeredReceipt,
+      target: { ...registeredTarget, registration: 'wrong' },
+    }),
+    JSON.stringify({
+      ...registeredReceipt,
+      target: { ...registeredTarget, clusterName: 'kind/other' },
+    }),
+    JSON.stringify({
+      ...registeredReceipt,
+      target: { ...registeredTarget, kubeSystemUid: '' },
+    }),
+  ]) {
+    assert.throws(
+      () =>
+        withRegisteredHandoff(receipt, (handoff) =>
+          tools.helm([
+            ...registeredRebuildArgs,
+            ...observerArgs,
+            ...launchWindowArgs,
+            ...handoff,
+          ]),
+        ),
+      /helm template/u,
+    );
+  }
+  withRegisteredHandoff(JSON.stringify(registeredReceipt), (handoff) => {
+    for (const options of [
+      handoff,
+      [...handoff, ...observerArgs],
+      [...handoff, ...launchWindowArgs],
+      [...handoff, ...observerArgs, '--set', 'launchWindowSeconds=901'],
+      [...handoff, ...observerArgs, '--set', 'launchWindowSeconds=0'],
+      [...handoff, ...observerArgs, '--set-json', 'launchWindowSeconds=1.5'],
+      [
+        ...handoff,
+        '--set-json',
+        'observer={"kind":"Group","name":"deployment"}',
+        ...launchWindowArgs,
+      ],
+      [...observerArgs, ...launchWindowArgs],
+    ]) {
+      assert.throws(
+        () => tools.helm([...registeredRebuildArgs, ...options]),
+        /helm template/u,
+      );
+    }
+    assert.throws(
+      () =>
+        tools.helm([
+          ...rebuildArgs,
+          '--set-string',
+          'operation=bootstrap',
+          ...observerArgs,
+          ...launchWindowArgs,
+          ...handoff,
+        ]),
+      /helm template/u,
+    );
+  });
+});
+
+test('demo manifest qualification rejects losing or replacing a reviewed registered UID', () => {
+  for (const uid of [undefined, '7aeac85f-c5ec-40b3-a311-004689dd2d7a']) {
+    const alteredTarget = {
+      ...tools,
+      helm(args) {
+        const output = tools.helm(args);
+        if (!args.includes('operation=rebuild-current')) return output;
+        const [carrier] = documents(output);
+        const operation = JSON.parse(carrier.data['operation.json']);
+        operation.target = { ...operation.target, kubeSystemUid: uid };
+        carrier.data['operation.json'] = JSON.stringify(operation);
+        return stringify(carrier);
+      },
+    };
+    assert.throws(
+      () => checkMinimalDemoData(alteredTarget, 'qual-fleet'),
+      /conftest test/u,
+    );
+  }
+});
 
 test('demo manifest qualification requires both rebuild policy results', () => {
   const report = {
