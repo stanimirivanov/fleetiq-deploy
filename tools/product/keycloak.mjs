@@ -11,10 +11,17 @@ import {
 import {
   expectedBaseline,
   expectedSnapshot,
+  matchesPropertyReply,
   refreshBudgetMs,
   refreshCurrent,
 } from './keycloak-refresh.mjs';
 import { queryLifecycleSql, seedLifecycleObservation } from './lifecycle.mjs';
+
+const baselineTimeoutMs = 90000;
+const advanceTimeoutMs = 120000;
+const lateReplyTimeoutMs = 20000;
+const browserLifetimeMs =
+  baselineTimeoutMs + advanceTimeoutMs + 3 * refreshBudgetMs + lateReplyTimeoutMs;
 
 function privateBrowser(child, discard) {
   const lines = createInterface({ input: child.output, crlfDelay: Infinity });
@@ -127,20 +134,21 @@ export async function qualifyKeycloakScenario({
   await prepareSnapshots(compose, owned);
   stage('authorized-browser-baseline');
   const attemptId = randomUUID();
-  const child = startBrowser();
-  const late = Promise.withResolvers();
-  const readProperty = privateBrowser(child, (reply) => {
-    late.resolve({ reply, arrivedAt: performance.now() });
-  });
+  const child = startBrowser({ timeout: browserLifetimeMs });
+  let exitCode;
   try {
+    const late = Promise.withResolvers();
+    const readProperty = privateBrowser(child, (reply) => {
+      late.resolve({ reply, arrivedAt: performance.now() });
+    });
     const before = { refreshId: randomUUID(), attemptId, property: propertyPath };
     const baseline = await readProperty(
       before,
       refreshBudgetMs,
-      AbortSignal.timeout(90000),
+      AbortSignal.timeout(baselineTimeoutMs),
     );
     assert(
-      baseline && Object.keys(before).every((key) => baseline[key] === before[key]),
+      matchesPropertyReply(before, baseline),
       'Authorized browser baseline did not arrive',
     );
     assert(
@@ -162,7 +170,7 @@ export async function qualifyKeycloakScenario({
         'backend',
         'rebuild-current',
       ],
-      { timeout: 120000 },
+      { timeout: advanceTimeoutMs },
     );
     const refresh = (read = readProperty) =>
       refreshCurrent({
@@ -209,16 +217,13 @@ export async function qualifyKeycloakScenario({
       const dropped = await Promise.race([
         late.promise,
         child.exited.then(() => null),
-        delay(20000, null, { signal: wait.signal }),
+        delay(lateReplyTimeoutMs, null, { signal: wait.signal }),
       ]);
       assert(
         dropped &&
           dropped.arrivedAt - began > refreshBudgetMs &&
           delayedRequest &&
-          dropped.reply &&
-          Object.keys(delayedRequest).every(
-            (key) => dropped.reply[key] === delayedRequest[key],
-          ) &&
+          matchesPropertyReply(delayedRequest, dropped.reply) &&
           isDeepStrictEqual(dropped.reply.snapshot, expectedSnapshot),
         'A matching protected reply was not discarded after the host deadline',
       );
@@ -249,10 +254,11 @@ export async function qualifyKeycloakScenario({
       'Late reply changed a previously reported result',
     );
   } finally {
-    assert.equal(
-      await child.shutdown(),
-      0,
-      'Private browser runner did not exit cleanly',
-    );
+    try {
+      exitCode = await child.shutdown();
+    } catch {
+      exitCode = null;
+    }
   }
+  assert.equal(exitCode, 0, 'Private browser runner did not exit cleanly');
 }

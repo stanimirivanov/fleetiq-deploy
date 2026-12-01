@@ -280,11 +280,14 @@ The fixture captures a baseline for the exact synthetic property in that
 session. It advances the disposable projection before the timed refresh. The
 read-only refresh checks controlled terminal-Job evidence first, then requests
 a fresh protected GET through the runner's private I/O and the original
-browser session. The fixture then holds a successful protected reply until
-after the 15-second host deadline before sending it over the private pipe. The host reports the verified
-execution and unresolved projection with a timeout reason. After observing the
-correlated late reply and discarding it, the host requests a fresh protected GET
-for the original attempt and exact property through the same browser session.
+browser session. The host passes the browser the time remaining before the
+14.5-second evidence cutoff. The final 500 ms of the 15-second host budget are
+reserved for returning the verdict. The fixture holds a successful protected
+reply until after the host deadline before sending it over the private pipe.
+The host reports verified execution and an unresolved projection with a timeout
+reason. After discarding the correlated late reply, the host requests a fresh
+protected GET for the original attempt and exact property through the same
+browser session.
 Routine PR tests exercise deadline expiry and reject replies for stale refreshes,
 different attempts and different properties.
 
