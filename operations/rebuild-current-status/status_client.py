@@ -17,7 +17,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 BINDING_KEYS = {"version", "target", "kubeSystemUid", "attemptDigest"}
-PREPARATION_KEYS = BINDING_KEYS | {"preparation", "serviceAccount", "audience", "expiresAt"}
+PREPARATION_KEYS = BINDING_KEYS | {"preparation", "serviceAccount", "audience", "expiresAt", "job"}
+JOB_KEYS = {"namespace", "name", "uid", "cutoff"}
 MAX_LINE = 8192
 MAX_JOB = 256 * 1024
 SERVICE = "fleetiq-rebuild-current-status.service"
@@ -165,6 +166,7 @@ class StatusClient:
         self.config = config
         self.binding = {key: config[key] for key in BINDING_KEYS}
         self.preparation = {key: config[key] for key in PREPARATION_KEYS}
+        self.preparation["job"] = {key: config["job"][key] for key in JOB_KEYS}
         self.invocation = invocation
         self.receipt = receipt
         self.cluster_uid = cluster_uid
@@ -383,8 +385,17 @@ def private_process():
         raise OSError("could not disable process memory dumps")
 
 
+def validate_job_binding(job, expires):
+    if (
+        not isinstance(job, dict) or set(job) != JOB_KEYS
+        or not all(matches(NAME, job[key]) for key in ("namespace", "name"))
+        or not matches(UID, job["uid"]) or not utc(job["cutoff"]) < utc(expires)
+    ):
+        raise Refused("invalid original Job binding")
+
+
 def validate_config(config):
-    if set(config) != PREPARATION_KEYS | {"operatorUid", "issuerUid", "job"}:
+    if set(config) != PREPARATION_KEYS | {"operatorUid", "issuerUid"}:
         raise Refused("invalid client configuration")
     process_uids = (config["operatorUid"], config["issuerUid"], os.geteuid())
     job, account = config["job"], config["serviceAccount"]
@@ -399,20 +410,16 @@ def validate_config(config):
         or not isinstance(account, dict) or set(account) != {"namespace", "name", "uid"}
         or not all(matches(NAME, account[key]) for key in ("namespace", "name"))
         or not matches(UID, account["uid"])
-        or not isinstance(job, dict) or set(job) != {"namespace", "name", "uid", "cutoff", "evidence"}
-        or not all(matches(NAME, job[key]) for key in ("namespace", "name"))
-        or not matches(UID, job["uid"])
+        or not isinstance(job, dict) or set(job) != JOB_KEYS | {"evidence"}
     ):
         raise Refused("invalid client binding")
+    validate_job_binding({key: job[key] for key in JOB_KEYS}, config["expiresAt"])
     evidence = Path(job["evidence"])
-    if (
-        evidence.anchor != "/" or str(evidence) != job["evidence"] or ".." in evidence.parts
-        or not utc(job["cutoff"]) < utc(config["expiresAt"])
-    ):
+    if evidence.anchor != "/" or str(evidence) != job["evidence"] or ".." in evidence.parts:
         raise Refused("invalid job evidence")
 
 
-def kubectl_json(config, arguments, deadline, *, body=None):
+def kubectl_output(config, arguments, deadline, *, body=None):
     limit = remaining(deadline)
     response = subprocess.run(
         [
@@ -426,7 +433,11 @@ def kubectl_json(config, arguments, deadline, *, body=None):
     )
     if len(response.stdout) > MAX_JOB:
         raise Refused("unexpected Kubernetes response size")
-    return decode(response.stdout)
+    return response.stdout
+
+
+def kubectl_json(config, arguments, deadline, *, body=None):
+    return decode(kubectl_output(config, arguments, deadline, body=body))
 
 
 def live_cluster_uid(kubeconfig, deadline):

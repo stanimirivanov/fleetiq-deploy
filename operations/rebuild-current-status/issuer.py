@@ -5,12 +5,14 @@ operator command and none of these interfaces writes a credential to disk.
 """
 
 import fcntl
+import json
 import os
 import socket
 import stat
 import subprocess
 import tempfile
 import time
+from copy import deepcopy
 from datetime import timedelta
 from pathlib import Path
 
@@ -27,6 +29,7 @@ from status_client import (
     Refused,
     encode,
     kubectl_json,
+    kubectl_output,
     live_cluster_uid,
     matches,
     message,
@@ -35,11 +38,14 @@ from status_client import (
     remaining,
     timestamp,
     utc,
+    validate_job_binding,
     verdict,
 )
 
 ISSUER_SOCKET = Path("/run/fleetiq-rebuild-current-issuer.sock")
-RETIREMENT_CHECKS = {"clientStopped", "issuerDenied", "witnessRejectedBeforeExpiry"}
+RETIREMENT_CHECKS = {"clientStopped", "issuerDenied", "boundSecretRemoved", "witnessRejectedBeforeExpiry"}
+AUTHENTICATION_API = "authentication.k8s.io/v1"
+WITNESS_PROOF_KEYS = {"preparation", "boundSecret", "checkedAt", "credentialRejected", "boundSecretRemoved"}
 
 
 def systemd_recipient(deadline):
@@ -58,31 +64,102 @@ def systemd_recipient(deadline):
     return pid, invocation
 
 
+def _verify_witness_target(kubeconfig, preparation, deadline):
+    if live_cluster_uid(kubeconfig, deadline) != preparation["kubeSystemUid"]:
+        raise Refused("witness is connected to another Kubernetes target")
+
+
+def _review_credential(kubeconfig, preparation, credential, audience, deadline, *, bound_secret=None):
+    spec = {"token": credential, "audiences": [audience]}
+    response = kubectl_json(
+        kubeconfig, ["create", "--raw", "/apis/authentication.k8s.io/v1/tokenreviews", "-f", "-"],
+        deadline, body={"apiVersion": AUTHENTICATION_API, "kind": "TokenReview", "spec": spec},
+    )
+    review = response.get("status")
+    if (
+        response.get("apiVersion") != AUTHENTICATION_API or response.get("kind") != "TokenReview"
+        or response.get("spec") != spec or not isinstance(review, dict)
+    ):
+        raise Refused("invalid witness response")
+    user = review.get("user", {})
+    if review.get("authenticated") is True:
+        account = preparation["serviceAccount"]
+        if (
+            audience != preparation["audience"] or not isinstance(user, dict)
+            or user.get("uid") != account["uid"]
+            or user.get("username") != f'system:serviceaccount:{account["namespace"]}:{account["name"]}'
+            or review.get("audiences") != [audience] or review.get("error")
+        ):
+            raise Refused("witness authenticated an unexpected identity or audience")
+        return True
+    if review.get("authenticated", False) is not False or user != {} or review.get("audiences", []) != []:
+        raise Refused("ambiguous witness rejection")
+    error = review.get("error")
+    if review.get("authenticated") is False and not error:
+        return False
+    # Kubernetes omits authenticated=false from JSON. An error must identify
+    # the scoped audience or bound-Secret claim failure we expect from v1.35.
+    if audience != preparation["audience"]:
+        expected = json.dumps([preparation["audience"]], ensure_ascii=False)
+        requested = json.dumps([audience], ensure_ascii=False)
+        if error == f"token audiences {expected} is invalid for the target audiences {requested}":
+            return False
+    if bound_secret is not None and (
+        error == "service account token has been invalidated"
+        or isinstance(error, str) and error.endswith(
+            f') does not match service account secret ref claim ({bound_secret["uid"]})'
+        ) and error.startswith("secret UID (")
+    ):
+        return False
+    raise Refused("witness did not return an authoritative rejection")
+
+
 def review_credential(kubeconfig, preparation, credential, audience):
     """Run under the independent witness's Kubernetes authority."""
-    status = kubectl_json(
-        kubeconfig, ["create", "--raw", "/apis/authentication.k8s.io/v1/tokenreviews", "-f", "-"],
-        time.monotonic() + 5,
-        body={
-            "apiVersion": "authentication.k8s.io/v1", "kind": "TokenReview",
-            "spec": {"token": credential, "audiences": [audience]},
-        },
+    deadline = time.monotonic() + 5
+    _verify_witness_target(kubeconfig, preparation, deadline)
+    return _review_credential(kubeconfig, preparation, credential, audience, deadline)
+
+
+def _bound_secret_removed(kubeconfig, preparation, bound_secret, deadline):
+    namespace = preparation["serviceAccount"]["namespace"]
+    name = bound_secret["name"]
+    raw = kubectl_output(
+        kubeconfig, [
+            "get", "secret", name, "-n", namespace, "--ignore-not-found",
+            '-o=jsonpath={.kind}{"/"}{.metadata.namespace}{"/"}{.metadata.name}{"/"}{.metadata.uid}',
+        ],
+        deadline,
     )
-    if status.get("kind") != "TokenReview" or not isinstance(status.get("status"), dict):
-        raise Refused("invalid witness response")
-    review = status["status"]
-    if review.get("authenticated", False) is False:
-        return False
-    account = preparation["serviceAccount"]
-    user = review.get("user", {})
-    if (
-        review.get("authenticated") is not True or audience != preparation["audience"]
-        or user.get("uid") != account["uid"]
-        or user.get("username") != f'system:serviceaccount:{account["namespace"]}:{account["name"]}'
-        or review.get("audiences") != [audience]
-    ):
-        raise Refused("witness authenticated an unexpected identity or audience")
-    return True
+    if raw == b"":
+        # kubectl suppresses output only for the exact object's NotFound.
+        return True
+    if raw.startswith(prefix := f"Secret/{namespace}/{name}/".encode()):
+        uid = raw[len(prefix):].decode("ascii")
+        if matches(UID, uid):
+            return uid != bound_secret["uid"]
+    raise Refused("unexpected bound Secret metadata")
+
+
+def review_revocation(kubeconfig, preparation, bound_secret, credential):
+    """Return credential-free evidence under the standalone witness identity."""
+    deadline = time.monotonic() + 5
+    _verify_witness_target(kubeconfig, preparation, deadline)
+    rejected = removed = False
+    try:
+        rejected = not _review_credential(
+            kubeconfig, preparation, credential, preparation["audience"], deadline, bound_secret=bound_secret,
+        )
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        pass
+    try:
+        removed = _bound_secret_removed(kubeconfig, preparation, bound_secret, time.monotonic() + 5)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        pass
+    return {
+        "preparation": preparation, "boundSecret": bound_secret, "checkedAt": timestamp(),
+        "credentialRejected": rejected, "boundSecretRemoved": removed,
+    }
 
 
 class Issuer:
@@ -97,10 +174,11 @@ class Issuer:
             or not matches(NAME, bound_secret["name"]) or not matches(UID, bound_secret["uid"])
         ):
             raise Refused("invalid issuer preparation")
-        self.preparation = preparation
+        validate_job_binding(preparation["job"], preparation["expiresAt"])
+        self.preparation = deepcopy(preparation)
         self.recipient_uid = recipient_uid
         self.kubeconfig = kubeconfig
-        self.bound_secret = bound_secret
+        self.bound_secret = dict(bound_secret)
         self.journal = Path(journal)
         self.socket_path = socket_path
         self.expiry_seconds = expiry_seconds
@@ -207,7 +285,7 @@ class Issuer:
         if previous is not None:
             retirement = previous.get("retirement", {})
             if (
-                any(previous.get(key) != self.preparation[key] for key in BINDING_KEYS)
+                any(previous.get(key) != self.preparation[key] for key in BINDING_KEYS | {"job"})
                 or previous.get("preparation") == self.preparation["preparation"]
                 or any(retirement.get(check) is not True for check in RETIREMENT_CHECKS)
                 or retirement.get("verified") is not True
@@ -283,6 +361,7 @@ class Issuer:
             deadline,
             body={
                 "apiVersion": "authentication.k8s.io/v1", "kind": "TokenRequest",
+                "metadata": {"uid": account["uid"]},
                 "spec": {
                     "audiences": [self.preparation["audience"]],
                     "expirationSeconds": self.expiry_seconds,
@@ -359,7 +438,7 @@ class Issuer:
         return False
 
     def retire(
-        self, *, stop, withdraw, delete_bound_secret, verify_stopped, verify_denied, verify_rejected,
+        self, *, stop, withdraw, delete_bound_secret, verify_stopped, verify_denied, verify_revocation,
     ):
         """Run independent revocations and hold renewal until all checks pass."""
         if self.evidence is None or self.lock is None:
@@ -368,7 +447,7 @@ class Issuer:
         def attempt(action, *, check=False):
             try:
                 result = action()
-                return result is True if check else True
+                return result is True or (result is None and not check)
             except Exception:
                 # The Operations action owns its diagnostic logs. The
                 # credential audit records only whether this step worked.
@@ -381,16 +460,34 @@ class Issuer:
         }
         client_stopped = attempt(verify_stopped, check=True)
         issuer_denied = attempt(verify_denied, check=True)
-        rejected = self.evidence.get("retirement", {}).get("witnessRejectedAt")
+        previous = self.evidence.get("retirement", {})
+        rejected = previous.get("witnessRejectedAt")
+        secret_removed = previous.get("boundSecretRemoved") is True
         expires = self.evidence.get("credentialExpiresAt")
-        if rejected is None and expires is not None and now() < utc(expires):
-            if attempt(verify_rejected, check=True) and now() < utc(expires):
-                rejected = timestamp()
+        if (
+            (rejected is None or not secret_removed) and self.credential is not None
+            and expires is not None and (started := now()) < utc(expires)
+        ):
+            try:
+                proof = verify_revocation(self.credential)
+                if (
+                    isinstance(proof, dict) and set(proof) == WITNESS_PROOF_KEYS
+                    and proof["preparation"] == self.preparation and proof["boundSecret"] == self.bound_secret
+                    and started <= utc(proof["checkedAt"]) <= now()
+                ):
+                    secret_removed |= proof["boundSecretRemoved"] is True
+                    if rejected is None and proof["credentialRejected"] is True and now() < utc(expires):
+                        rejected = proof["checkedAt"]
+            except Exception:
+                # Unavailable or inconsistent evidence cannot certify retirement.
+                pass
         retirement = {
             **{key: self.preparation[key] for key in BINDING_KEYS},
             **actions, "clientStopped": client_stopped, "issuerDenied": issuer_denied,
-            "witnessRejectedAt": rejected, "witnessRejectedBeforeExpiry": rejected is not None,
-            "verified": client_stopped and issuer_denied and rejected is not None,
+            "boundSecretRemoved": secret_removed, "witnessRejectedAt": rejected,
+            "witnessRejectedBeforeExpiry": rejected is not None,
+            "verified": all(actions.values()) and client_stopped and issuer_denied
+            and secret_removed and rejected is not None,
         }
         self._record(retirement=retirement)
         if retirement["verified"]:

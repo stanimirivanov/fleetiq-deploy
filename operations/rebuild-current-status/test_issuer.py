@@ -15,6 +15,17 @@ from test_status_client import PREPARATION
 
 
 class IssuerTests(unittest.TestCase):
+    def test_witness_checks_cluster_identity_before_submitting_credential(self):
+        def api(_kubeconfig, arguments, _deadline, *, body=None):
+            self.assertEqual(arguments, ["get", "namespace", "kube-system", "-o", "json"])
+            self.assertIsNone(body)
+            return {"kind": "Namespace", "metadata": {"name": "kube-system", "uid": "another-cluster"}}
+
+        with patch("status_client.kubectl_json", side_effect=api), patch("issuer.kubectl_json") as create:
+            with self.assertRaises(Refused):
+                review_credential("witness-auth", PREPARATION, "fixture.Aw.FA", PREPARATION["audience"])
+            create.assert_not_called()
+
     def test_one_token_request_and_delivery_then_independent_retirement(self):
         with tempfile.TemporaryDirectory() as directory:
             self.exercise(Path(directory))
@@ -39,6 +50,7 @@ class IssuerTests(unittest.TestCase):
         secret = {"name": "binding", "uid": "secret-uid"}
         kubernetes_grant = True
         bound_secret_present = True
+        rejection = {"error": "service account token has been invalidated", "user": {}}
 
         def api(kubeconfig, arguments, _deadline, *, body=None):
             if arguments == ["get", "namespace", "kube-system", "-o", "json"]:
@@ -56,7 +68,9 @@ class IssuerTests(unittest.TestCase):
                     bound_secret_present and body["spec"]["audiences"] == [preparation["audience"]]
                     and body["spec"]["token"] == synthetic
                 )
-                return {"kind": "TokenReview", "status": {
+                return {
+                    "apiVersion": "authentication.k8s.io/v1", "kind": "TokenReview", "spec": body["spec"],
+                    "status": {
                     "authenticated": accepted,
                     **({
                         "user": {
@@ -64,8 +78,15 @@ class IssuerTests(unittest.TestCase):
                         },
                         "audiences": [preparation["audience"]],
                     } if accepted else {}),
-                }}
+                    } if bound_secret_present else rejection,
+                }
             self.fail(f"unexpected API command {arguments}")
+
+        def secret_lookup(kubeconfig, arguments, _deadline):
+            self.assertEqual(kubeconfig, "witness-auth")
+            self.assertEqual(arguments[:5], ["get", "secret", "binding", "-n", "proof"])
+            self.assertIn("--ignore-not-found", arguments)
+            return b"Secret/proof/binding/secret-uid" if bound_secret_present else b""
 
         with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as listener:
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
@@ -87,6 +108,7 @@ class IssuerTests(unittest.TestCase):
             with (
                 patch("issuer.systemd_recipient", return_value=(os.getpid(), "c" * 32)),
                 patch("issuer.kubectl_json", side_effect=api),
+                patch("issuer.kubectl_output", create=True, side_effect=secret_lookup),
                 patch("issuer.live_cluster_uid", return_value="proof-cluster"),
                 Issuer(preparation, **params) as issuer,
             ):
@@ -99,6 +121,7 @@ class IssuerTests(unittest.TestCase):
                 self.assertIsNone(issuer.deliver(lose_ack=True))
                 self.assertTrue(issuer.confirm())
                 self.assertEqual(len(request_log), 1)
+                self.assertEqual(request_log[0][1]["metadata"]["uid"], "status-sa-uid")
                 self.assertEqual(
                     request_log[0][1]["spec"]["boundObjectRef"],
                     {"apiVersion": "v1", "kind": "Secret", **secret},
@@ -119,21 +142,42 @@ class IssuerTests(unittest.TestCase):
                     nonlocal bound_secret_present
                     bound_secret_present = False
 
+                def witness(original):
+                    self.assertEqual(original, synthetic)
+                    from issuer import review_revocation
+
+                    return review_revocation("witness-auth", preparation, secret, original)
+
                 checks = {
-                    "verify_stopped": lambda: False,
+                    "verify_stopped": lambda: True,
                     "verify_denied": lambda: not kubernetes_grant,
-                    "verify_rejected": lambda: not review_credential(
-                        "witness-auth", preparation, credential, preparation["audience"],
-                    ),
+                    "verify_revocation": witness,
                 }
-                result = issuer.retire(stop=fail_stop, withdraw=withdraw, delete_bound_secret=delete, **checks)
+                actions = {"stop": fail_stop, "withdraw": withdraw, "delete_bound_secret": lambda: False}
+                result = issuer.retire(**actions, **checks)
                 self.assertFalse(result["verified"])
-                self.assertFalse(result["clientStopped"])
+                self.assertFalse(result["boundSecretDeletionCompleted"])
+                self.assertFalse(result["boundSecretRemoved"])
+                self.assertFalse(result["witnessRejectedBeforeExpiry"])
+
+                actions["delete_bound_secret"] = delete
+                native_rejection = rejection
+                for rejection in ({}, {"error": "request timed out", "user": {}}):
+                    result = issuer.retire(**actions, **checks)
+                    self.assertTrue(result["boundSecretRemoved"])
+                    self.assertFalse(result["witnessRejectedBeforeExpiry"])
+                    self.assertFalse(result["verified"])
+                rejection = native_rejection
+                result = issuer.retire(**actions, **checks)
                 self.assertTrue(result["issuerDenied"])
                 self.assertTrue(result["witnessRejectedBeforeExpiry"])
-                self.assertEqual(len(review_log), 3)
+                self.assertFalse(result["verified"])
+                self.assertTrue(all(call == [preparation["audience"]] for call in review_log[2:]))
                 with self.assertRaises(Refused):
                     issuer.issue()
+            with Issuer({**preparation, "preparation": "d" * 64}, **params) as replacement:
+                with self.assertRaisesRegex(Refused, "verified retirement"):
+                    replacement.prepare()
             with Issuer(preparation, **params) as resumed:
                 resumed.resume()
                 self.assertEqual(resumed.evidence["recipient"], metadata)
@@ -142,8 +186,16 @@ class IssuerTests(unittest.TestCase):
                     resumed.deliver()
                 with self.assertRaises(Refused):
                     resumed.issue()
+                retirement = resumed.retire(**{**actions, "stop": lambda: True}, **checks)
+                self.assertTrue(retirement["verified"])
+            for change in ({"uid": "replacement-job"}, {"cutoff": "2026-12-01T09:04:00Z"}):
+                replacement_job = {**preparation["job"], **change}
+                with Issuer({**preparation, "job": replacement_job}, **params) as replacement:
+                    with self.assertRaisesRegex(Refused, "original preparation"):
+                        replacement.resume()
+                renewal = {**preparation, "preparation": "d" * 64, "job": replacement_job}
+                with Issuer(renewal, **params) as replacement:
+                    with self.assertRaisesRegex(Refused, "verified retirement"):
+                        replacement.prepare()
             worker.join(4)
             self.assertFalse(worker.is_alive())
-            with self.assertRaises(Refused):
-                with Issuer({**preparation, "preparation": "d" * 64}, **params) as replacement:
-                    replacement.prepare()

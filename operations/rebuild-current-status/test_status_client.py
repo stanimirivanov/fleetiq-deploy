@@ -20,12 +20,19 @@ BINDING = {
     "kubeSystemUid": "proof-cluster",
     "attemptDigest": "a" * 64,
 }
+JOB_BINDING = {
+    "namespace": "proof",
+    "name": "rebuild-current",
+    "uid": "proof-job",
+    "cutoff": "2026-12-01T09:02:00Z",
+}
 PREPARATION = {
     **BINDING,
     "preparation": "b" * 64,
     "serviceAccount": {"namespace": "proof", "name": "status", "uid": "status-sa-uid"},
     "audience": "fleetiq-custody-proof",
     "expiresAt": "2099-12-01T10:00:00Z",
+    "job": JOB_BINDING,
 }
 NATIVE_JOB = {
     "apiVersion": "batch/v1",
@@ -53,13 +60,7 @@ class StatusClientTests(unittest.TestCase):
             **PREPARATION,
             "operatorUid": os.getuid(),
             "issuerUid": os.getuid(),
-            "job": {
-                "namespace": "proof",
-                "name": "rebuild-current",
-                "uid": "proof-job",
-                "cutoff": "2026-12-01T09:02:00Z",
-                "evidence": str(evidence),
-            },
+            "job": {**JOB_BINDING, "evidence": str(evidence)},
         }
         self.status = StatusClient(
             self.config, "c" * 32, self.receipt,
@@ -132,6 +133,11 @@ class StatusClientTests(unittest.TestCase):
             self.assertEqual(self.send(issuer, prepare), expected)
             self.send(issuer, delivery, lose_ack=True)
 
+        for wrong_job in ({**JOB_BINDING, "uid": "replacement"}, {**JOB_BINDING, "cutoff": "2099-12-01T09:00:00Z"}):
+            target = {**PREPARATION, "job": wrong_job}
+            self.assertEqual(self.delivery({**target, "verb": "confirm", "invocation": invocation})["state"], "refused")
+        self.assertEqual(self.delivery({**PREPARATION, "verb": "prepare"})["state"], "refused")
+        self.assertEqual(self.delivery({**prepare, "job": {**JOB_BINDING, "uid": "other"}})["state"], "refused")
         confirmation = self.delivery({**PREPARATION, "verb": "confirm", "invocation": invocation})
         self.assertEqual(confirmation, {
             **PREPARATION, "invocation": invocation,
