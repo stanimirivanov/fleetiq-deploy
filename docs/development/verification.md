@@ -280,9 +280,18 @@ The fixture captures a baseline for the exact synthetic property in that
 session. It advances the disposable projection before the timed refresh. The
 read-only refresh checks controlled terminal-Job evidence first, then requests
 a fresh protected GET through the runner's private I/O and the original
-browser session. Verification evidence records the full host refresh duration,
-separate execution and projection verdicts, and owned cleanup. Public phase
-files carry markers. The session, credentials and snapshot stay private.
+browser session. The fixture then holds a successful protected reply until
+after the 15-second host deadline before sending it over the private pipe. The host reports the verified
+execution and unresolved projection with a timeout reason. After observing the
+correlated late reply and discarding it, the host requests a fresh protected GET
+for the original attempt and exact property through the same browser session.
+Routine PR tests exercise deadline expiry and reject replies for stale refreshes,
+different attempts and different properties.
+
+Verification evidence records the full host durations and separate verdicts for
+the on-time, timed-out and recovery refreshes, the elapsed time until the host
+discarded the late reply, and owned cleanup. Public phase files carry markers.
+The session, credentials and snapshot stay private.
 
 This Compose result qualifies the browser transport through Playwright and
 the host refresh budget with controlled Job evidence. The routine operator

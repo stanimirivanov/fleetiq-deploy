@@ -3,6 +3,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { propertyPath } from '../../local/qualification/product/keycloak-contract.mjs';
 
 export const refreshBudgetMs = 15000;
+// Leave time within the host budget to return the timeout verdict.
+const evidenceCutoffMs = refreshBudgetMs - 100;
 export const expectedBaseline = {
   generation: '1',
   revision: '0',
@@ -10,7 +12,7 @@ export const expectedBaseline = {
   pending: true,
   winner: null,
 };
-const expectedSnapshot = {
+export const expectedSnapshot = {
   generation: '2',
   revision: '1',
   processedCount: '2',
@@ -40,9 +42,9 @@ export async function refreshCurrent({
   const started = now();
   const elapsed = () => now() - started;
   const controller = new AbortController();
-  const expiry = setTimeout(() => controller.abort(), refreshBudgetMs);
+  const expiry = setTimeout(() => controller.abort(), evidenceCutoffMs);
   const timedOut = (duration = elapsed()) =>
-    controller.signal.aborted || duration >= refreshBudgetMs;
+    controller.signal.aborted || duration >= evidenceCutoffMs;
   const expired = new Promise((resolve) =>
     controller.signal.addEventListener('abort', () => resolve(null), { once: true }),
   );
