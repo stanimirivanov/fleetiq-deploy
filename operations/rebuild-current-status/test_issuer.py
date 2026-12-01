@@ -6,10 +6,11 @@ import socket
 import tempfile
 import threading
 import unittest
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from issuer import Issuer, Refused, review_credential
+from issuer import Issuer, Refused, review_credential, review_revocation
 from status_client import StatusClient
 from test_status_client import PREPARATION
 
@@ -32,8 +33,6 @@ class IssuerTests(unittest.TestCase):
 
     def exercise(self, directory):
         preparation = copy.deepcopy(PREPARATION)
-        from datetime import UTC, datetime, timedelta
-
         expires = (datetime.now(UTC) + timedelta(seconds=610)).isoformat().replace("+00:00", "Z")
         preparation["expiresAt"] = expires
         socket_path = directory / "issuer.sock"
@@ -50,7 +49,9 @@ class IssuerTests(unittest.TestCase):
         secret = {"name": "binding", "uid": "secret-uid"}
         kubernetes_grant = True
         bound_secret_present = True
-        rejection = {"error": "service account token has been invalidated", "user": {}}
+        rejection = {
+            "error": "[invalid bearer token, service account token has been invalidated]", "user": {},
+        }
 
         def api(kubeconfig, arguments, _deadline, *, body=None):
             if arguments == ["get", "namespace", "kube-system", "-o", "json"]:
@@ -68,17 +69,23 @@ class IssuerTests(unittest.TestCase):
                     bound_secret_present and body["spec"]["audiences"] == [preparation["audience"]]
                     and body["spec"]["token"] == synthetic
                 )
+                if not bound_secret_present:
+                    status = rejection
+                elif accepted:
+                    status = {
+                        "authenticated": True,
+                        "user": {"username": "system:serviceaccount:proof:status", "uid": "status-sa-uid"},
+                        "audiences": ["fleetiq-custody-proof"],
+                    }
+                else:
+                    status = {
+                        "user": {},
+                        "error": '[invalid bearer token, token audiences ["fleetiq-custody-proof"] '
+                        'is invalid for the target audiences ["other-audience"]]',
+                    }
                 return {
                     "apiVersion": "authentication.k8s.io/v1", "kind": "TokenReview", "spec": body["spec"],
-                    "status": {
-                    "authenticated": accepted,
-                    **({
-                        "user": {
-                            "username": "system:serviceaccount:proof:status", "uid": "status-sa-uid",
-                        },
-                        "audiences": [preparation["audience"]],
-                    } if accepted else {}),
-                    } if bound_secret_present else rejection,
+                    "status": status,
                 }
             self.fail(f"unexpected API command {arguments}")
 
@@ -108,7 +115,7 @@ class IssuerTests(unittest.TestCase):
             with (
                 patch("issuer.systemd_recipient", return_value=(os.getpid(), "c" * 32)),
                 patch("issuer.kubectl_json", side_effect=api),
-                patch("issuer.kubectl_output", create=True, side_effect=secret_lookup),
+                patch("issuer.kubectl_output", side_effect=secret_lookup),
                 patch("issuer.live_cluster_uid", return_value="proof-cluster"),
                 Issuer(preparation, **params) as issuer,
             ):
@@ -144,8 +151,6 @@ class IssuerTests(unittest.TestCase):
 
                 def witness(original):
                     self.assertEqual(original, synthetic)
-                    from issuer import review_revocation
-
                     return review_revocation("witness-auth", preparation, secret, original)
 
                 checks = {
@@ -162,7 +167,12 @@ class IssuerTests(unittest.TestCase):
 
                 actions["delete_bound_secret"] = delete
                 native_rejection = rejection
-                for rejection in ({}, {"error": "request timed out", "user": {}}):
+                for rejection in (
+                    {},
+                    {"error": "request timed out", "user": {}},
+                    {"authenticated": False, "error": {}},
+                    {"error": "[invalid bearer token, service account token has been invalidated, timed out]"},
+                ):
                     result = issuer.retire(**actions, **checks)
                     self.assertTrue(result["boundSecretRemoved"])
                     self.assertFalse(result["witnessRejectedBeforeExpiry"])

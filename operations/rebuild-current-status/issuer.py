@@ -47,6 +47,7 @@ ISSUER_SOCKET = Path("/run/fleetiq-rebuild-current-issuer.sock")
 RETIREMENT_CHECKS = {"clientStopped", "issuerDenied", "boundSecretRemoved", "witnessRejectedBeforeExpiry"}
 AUTHENTICATION_API = "authentication.k8s.io/v1"
 WITNESS_PROOF_KEYS = {"preparation", "boundSecret", "checkedAt", "credentialRejected", "boundSecretRemoved"}
+BEARER_ERROR_PREFIX = "[invalid bearer token, "
 
 
 def systemd_recipient(deadline):
@@ -83,35 +84,41 @@ def _review_credential(kubeconfig, preparation, credential, audience, deadline, 
     ):
         raise Refused("invalid witness response")
     user = review.get("user", {})
+    error = review.get("error", "")
+    if not isinstance(error, str):
+        raise Refused("invalid witness status error")
     if review.get("authenticated") is True:
         account = preparation["serviceAccount"]
         if (
             audience != preparation["audience"] or not isinstance(user, dict)
             or user.get("uid") != account["uid"]
             or user.get("username") != f'system:serviceaccount:{account["namespace"]}:{account["name"]}'
-            or review.get("audiences") != [audience] or review.get("error")
+            or review.get("audiences") != [audience] or error
         ):
             raise Refused("witness authenticated an unexpected identity or audience")
         return True
     if review.get("authenticated", False) is not False or user != {} or review.get("audiences", []) != []:
         raise Refused("ambiguous witness rejection")
-    error = review.get("error")
     if review.get("authenticated") is False and not error:
         return False
-    # Kubernetes omits authenticated=false from JSON. An error must identify
-    # the scoped audience or bound-Secret claim failure we expect from v1.35.
+    # Kubernetes omits authenticated=false from JSON. The authenticator chain
+    # can aggregate a generic bearer error with the precise claim failure.
+    if error.startswith(BEARER_ERROR_PREFIX) and error.endswith("]"):
+        error = error[len(BEARER_ERROR_PREFIX):-1]
     if audience != preparation["audience"]:
         expected = json.dumps([preparation["audience"]], ensure_ascii=False)
         requested = json.dumps([audience], ensure_ascii=False)
         if error == f"token audiences {expected} is invalid for the target audiences {requested}":
             return False
-    if bound_secret is not None and (
-        error == "service account token has been invalidated"
-        or isinstance(error, str) and error.endswith(
-            f') does not match service account secret ref claim ({bound_secret["uid"]})'
-        ) and error.startswith("secret UID (")
-    ):
-        return False
+    if bound_secret is not None:
+        if error == "service account token has been invalidated":
+            return False
+        prefix = "secret UID ("
+        suffix = f') does not match service account secret ref claim ({bound_secret["uid"]})'
+        if error.startswith(prefix) and error.endswith(suffix):
+            replaced_uid = error[len(prefix):-len(suffix)]
+            if matches(UID, replaced_uid) and replaced_uid != bound_secret["uid"]:
+                return False
     raise Refused("witness did not return an authoritative rejection")
 
 
