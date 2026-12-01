@@ -63,5 +63,28 @@ data:
       "securityContext" (dict "runAsUser" 10001 "runAsGroup" 10001)
       "volumes" (list (dict "name" "database-ca" "configMap" (dict "name" "workload-database-ca")))
       "containers" (list $container) }}
-    {{- dict "name" .Release.Name "namespace" .Release.Namespace "deadlineSeconds" 300 "podSpec" $pod | toPrettyJson | nindent 4 }}
+    {{- $operation := dict "name" .Release.Name "namespace" .Release.Namespace "deadlineSeconds" 300 "podSpec" $pod }}
+    {{- if and $rebuild (hasKey .Values "registeredTargetHandoff") }}
+    {{- $handoff := mustFromJson .Values.registeredTargetHandoff }}
+    {{- if not (and (kindIs "map" $handoff) (eq (get $handoff "profile") "kind-recovery-qualification") (eq (get $handoff "outcome") "qualified")) }}
+    {{- fail "Select the qualified provider recovery target handoff" }}
+    {{- end }}
+    {{- $target := get $handoff "target" }}
+    {{- if not (and (kindIs "map" $target) (eq (join "," (sortAlpha (keys $target))) "clusterName,kubeSystemUid,registration")) }}
+    {{- fail "Select the exact registered identity from the provider handoff" }}
+    {{- end }}
+    {{- range $field, $pattern := dict
+      "registration" "^[a-z0-9]+(-[a-z0-9]+)*/[a-z0-9]+(-[a-z0-9]+)*$"
+      "clusterName" "^[a-z]([a-z0-9-]{0,47}[a-z0-9])?$"
+      "kubeSystemUid" "^[a-zA-Z0-9][a-zA-Z0-9-]*$" }}
+    {{- $value := get $target $field }}
+    {{- if not (and (kindIs "string" $value) (regexMatch $pattern $value)) }}
+    {{- fail (printf "Invalid registered handoff target field %s" $field) }}
+    {{- end }}
+    {{- end }}
+    {{- $_ := set $operation "target" $target }}
+    {{- $_ := set $operation "observer" .Values.observer }}
+    {{- $_ := set $operation "launchWindowSeconds" .Values.launchWindowSeconds }}
+    {{- end }}
+    {{- $operation | toPrettyJson | nindent 4 }}
 {{- end }}

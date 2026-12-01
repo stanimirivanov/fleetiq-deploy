@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { stringify } from 'yaml';
@@ -201,6 +202,205 @@ const rebuildArgs = [
   `backend=${pin}`,
 ];
 
+const registeredTarget = {
+  registration: 'qualification/fleetiq-recovery',
+  clusterName: 'fleetiq-recovery',
+  kubeSystemUid: '5bea20f1-c9e2-459b-9980-dd3c0021bcce',
+};
+const registeredReceipt = {
+  profile: 'kind-recovery-qualification',
+  outcome: 'qualified',
+  target: registeredTarget,
+  privateAccess: { kubeconfigPath: '/private/fixture-kubeconfig' },
+};
+const registeredObserver = { kind: 'User', name: 'deployment-observer@example.test' };
+const registeredRebuildArgs = [
+  ...rebuildArgs,
+  '--set-string',
+  rebuildDigest,
+  '--set-literal',
+  'tenant=proof-rebuild',
+];
+const observerArgs = ['--set-json', `observer=${JSON.stringify(registeredObserver)}`];
+const launchWindowArgs = ['--set', 'launchWindowSeconds=120'];
+
+function withRegisteredHandoff(contents, render) {
+  const directory = mkdtempSync(resolve(tmpdir(), 'fleetiq-test-rebuild-handoff-'));
+  try {
+    const receipt = resolve(directory, 'substrate-qualification.json');
+    writeFileSync(receipt, contents, { mode: 0o600 });
+    return render(['--set-file', `registeredTargetHandoff=${receipt}`]);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+test('the rebuild carrier binds only the registered target and reviewed launch gate', () => {
+  const plainRender = tools.helm(registeredRebuildArgs);
+  const [unregistered] = documents(plainRender);
+  assert.equal(
+    tools.helm([...registeredRebuildArgs, '--skip-schema-validation', ...observerArgs]),
+    plainRender,
+  );
+  const rendered = withRegisteredHandoff(JSON.stringify(registeredReceipt), (handoff) =>
+    tools.helm([
+      ...registeredRebuildArgs,
+      ...observerArgs,
+      ...launchWindowArgs,
+      ...handoff,
+    ]),
+  );
+  const [carrier] = documents(rendered);
+  assert.deepEqual(Object.keys(carrier.data), ['operation.json']);
+  assert.equal(carrier.binaryData, undefined);
+  assert.deepEqual(JSON.parse(carrier.data['operation.json']), {
+    ...JSON.parse(unregistered.data['operation.json']),
+    target: registeredTarget,
+    observer: registeredObserver,
+    launchWindowSeconds: 120,
+  });
+  assert.doesNotMatch(rendered, /fixture-kubeconfig/u);
+});
+
+test('registered rebuild refuses invalid target handoffs and incomplete launch gate inputs', () => {
+  for (const receipt of [
+    '{',
+    JSON.stringify({ ...registeredReceipt, outcome: 'running' }),
+    JSON.stringify({ ...registeredReceipt, profile: 'kind-baseline' }),
+    JSON.stringify({ ...registeredReceipt, target: ['not-an-object'] }),
+    JSON.stringify({
+      ...registeredReceipt,
+      target: { ...registeredTarget, context: 'kind' },
+    }),
+    JSON.stringify({
+      ...registeredReceipt,
+      target: { ...registeredTarget, registration: 'wrong' },
+    }),
+    JSON.stringify({
+      ...registeredReceipt,
+      target: { ...registeredTarget, clusterName: 'kind/other' },
+    }),
+    JSON.stringify({
+      ...registeredReceipt,
+      target: { ...registeredTarget, kubeSystemUid: '' },
+    }),
+  ]) {
+    assert.throws(
+      () =>
+        withRegisteredHandoff(receipt, (handoff) =>
+          tools.helm([
+            ...registeredRebuildArgs,
+            ...observerArgs,
+            ...launchWindowArgs,
+            ...handoff,
+          ]),
+        ),
+      /helm template/u,
+    );
+  }
+  withRegisteredHandoff(JSON.stringify(registeredReceipt), (handoff) => {
+    for (const options of [
+      handoff,
+      [...handoff, ...observerArgs],
+      [...handoff, ...launchWindowArgs],
+      [...handoff, ...observerArgs, '--set', 'launchWindowSeconds=901'],
+      [...handoff, ...observerArgs, '--set', 'launchWindowSeconds=0'],
+      [...handoff, ...observerArgs, '--set-json', 'launchWindowSeconds=1.5'],
+      [
+        ...handoff,
+        '--set-json',
+        'observer={"kind":"Group","name":"deployment"}',
+        ...launchWindowArgs,
+      ],
+      observerArgs,
+      launchWindowArgs,
+      [...observerArgs, ...launchWindowArgs],
+    ]) {
+      assert.throws(
+        () => tools.helm([...registeredRebuildArgs, ...options]),
+        /helm template/u,
+      );
+    }
+    assert.throws(
+      () =>
+        tools.helm([
+          ...rebuildArgs,
+          '--set-string',
+          'operation=bootstrap',
+          ...observerArgs,
+          ...launchWindowArgs,
+          ...handoff,
+        ]),
+      /helm template/u,
+    );
+  });
+});
+
+function checkAlteredRebuildCarrier(mutate, { registered = true } = {}) {
+  return checkMinimalDemoData(
+    {
+      ...tools,
+      helm(args) {
+        const output = tools.helm(args);
+        if (
+          !args.includes('operation=rebuild-current') ||
+          args.some((arg) => arg.startsWith('registeredTargetHandoff=')) !== registered
+        )
+          return output;
+        const [carrier] = documents(output);
+        mutate(carrier);
+        return stringify(carrier);
+      },
+    },
+    'qual-fleet',
+  );
+}
+
+for (const [field, replacement] of [
+  ['registration', 'qualification/other-recovery'],
+  ['clusterName', 'other-recovery'],
+  ['kubeSystemUid', '7aeac85f-c5ec-40b3-a311-004689dd2d7a'],
+  ['observer', { kind: 'User', name: 'other-observer@example.test' }],
+  ['launchWindowSeconds', 121],
+]) {
+  test(`demo manifest qualification rejects losing or replacing registered ${field}`, () => {
+    for (const value of [undefined, replacement]) {
+      assert.throws(
+        () =>
+          checkAlteredRebuildCarrier((carrier) => {
+            const operation = JSON.parse(carrier.data['operation.json']);
+            const gate = Object.hasOwn(registeredTarget, field)
+              ? operation.target
+              : operation;
+            gate[field] = value;
+            carrier.data['operation.json'] = JSON.stringify(operation);
+          }),
+        /conftest test/u,
+      );
+    }
+  });
+}
+
+for (const storage of ['data', 'binaryData']) {
+  test(`demo manifest qualification rejects a parallel receipt in carrier ${storage}`, () => {
+    const privateReceipt = JSON.stringify(registeredReceipt);
+    const value =
+      storage === 'data'
+        ? privateReceipt
+        : Buffer.from(privateReceipt).toString('base64');
+    assert.throws(
+      () =>
+        checkAlteredRebuildCarrier((carrier) => {
+          carrier[storage] = {
+            ...carrier[storage],
+            'substrate-qualification.json': value,
+          };
+        }),
+      /conftest test/u,
+    );
+  });
+}
+
 test('demo manifest qualification requires both rebuild policy results', () => {
   const report = {
     filename: 'minimal-demo-rebuild.json',
@@ -224,24 +424,23 @@ test('demo manifest qualification requires both rebuild policy results', () => {
   }
 });
 
-test('demo manifest qualification rejects a rebuild carrier without its CA mount', () => {
-  const missingMount = {
-    ...tools,
-    helm(args) {
-      const output = tools.helm(args);
-      if (!args.includes('operation=rebuild-current')) return output;
-      const [carrier] = documents(output);
-      const operation = JSON.parse(carrier.data['operation.json']);
-      delete operation.podSpec.containers[0].volumeMounts;
-      carrier.data['operation.json'] = JSON.stringify(operation);
-      return stringify(carrier);
-    },
-  };
-  assert.throws(
-    () => checkMinimalDemoData(missingMount, 'qual-fleet'),
-    /conftest test/u,
-  );
-});
+for (const registered of [false, true]) {
+  const carrierKind = registered ? 'a registered' : 'an unregistered';
+  test(`demo manifest qualification rejects ${carrierKind} rebuild carrier without its CA mount`, () => {
+    assert.throws(
+      () =>
+        checkAlteredRebuildCarrier(
+          (carrier) => {
+            const operation = JSON.parse(carrier.data['operation.json']);
+            delete operation.podSpec.containers[0].volumeMounts;
+            carrier.data['operation.json'] = JSON.stringify(operation);
+          },
+          { registered },
+        ),
+      /conftest test/u,
+    );
+  });
+}
 
 test('rebuild refuses malformed inputs and a mismatched reviewed backend digest', () => {
   const tenant = ['--set-literal', 'tenant=qual-pilot/tenant-01'];

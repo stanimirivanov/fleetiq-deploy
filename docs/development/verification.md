@@ -61,12 +61,13 @@ failures, check the rendered example against the checked-in SQL, immutable
 ConfigMaps, and reviewed step order in that same guide.
 
 The same manifest gate runs the [rebuild carrier and route policy](../../harness/manifests/rebuild-current.rego)
-with pinned Conftest. It evaluates the strictly parsed Helm output and approved
-fixture inputs together. A pass requires both the carrier and paired Cilium
-policy checks. The gate also renders and checks the two opt-in database phases
-for exact roles and HBA admission. The owner execution fixture composes both
-versioned templates with immutable reviewed inputs and SQL. It checks their
-single psql entrypoints, bounded Workflow and Pod deadlines, leaf mutexes,
+with pinned Conftest. It checks both the plain and registered Helm carriers
+against their approved inputs and paired Cilium policies. Each carrier holds
+only `operation.json`. The registered fixture checks the target identity,
+observer and launch window together. The gate also checks the two opt-in
+database phases for exact roles and HBA admission. The owner execution fixture
+composes both versioned templates with immutable reviewed inputs and SQL. It
+checks their single psql entrypoints, bounded Workflow and Pod deadlines, leaf mutexes,
 reviewed SQL projections and relative includes, and paired exact-attempt routes.
 Native rejection fixtures cover unstaged inputs, wrong batches, unreviewed SQL
 mounts, Workflow-level mutexes, additional execution and invalid route selections. Kubeconform validates each

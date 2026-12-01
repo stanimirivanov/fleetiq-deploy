@@ -239,18 +239,53 @@ function checkRebuildPilot(tools, render, chart, namespace, backendBytes, image)
   const name = 'demo-rebuild-01';
   const tenant = 'qual-pilot/tenant-01';
   const backendDigest = `sha256:${digest(backendBytes)}`;
-  const carrier = render(
-    chart,
-    name,
-    '--set-string',
-    'operation=rebuild-current',
-    '--set-literal',
-    `tenant=${tenant}`,
-    '--set-string',
-    `backendDigest=${backendDigest}`,
-    '--set-file',
-    `backend=${selectionPath}`,
-  );
+  const renderCarrier = (...options) =>
+    render(
+      chart,
+      name,
+      '--set-string',
+      'operation=rebuild-current',
+      '--set-literal',
+      `tenant=${tenant}`,
+      '--set-string',
+      `backendDigest=${backendDigest}`,
+      '--set-file',
+      `backend=${selectionPath}`,
+      ...options,
+    );
+  const carrier = renderCarrier();
+
+  const target = {
+    registration: 'qualification/fleetiq-recovery',
+    clusterName: 'fleetiq-recovery',
+    kubeSystemUid: '5bea20f1-c9e2-459b-9980-dd3c0021bcce',
+  };
+  const observer = { kind: 'User', name: 'deployment-observer@example.test' };
+  const launchWindowSeconds = 120;
+  const directory = mkdtempSync(resolve(tmpdir(), 'fleetiq-rebuild-handoff-'));
+  let registeredCarrier;
+  try {
+    const receipt = resolve(directory, 'substrate-qualification.json');
+    writeFileSync(
+      receipt,
+      JSON.stringify({
+        profile: 'kind-recovery-qualification',
+        outcome: 'qualified',
+        target,
+      }),
+      { mode: 0o600 },
+    );
+    registeredCarrier = renderCarrier(
+      '--set-file',
+      `registeredTargetHandoff=${receipt}`,
+      '--set-json',
+      `observer=${JSON.stringify(observer)}`,
+      '--set',
+      `launchWindowSeconds=${launchWindowSeconds}`,
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
   const attempt = 'demo-launch-abcdef0123456789abcdef01';
   const routes = render(
     chart,
@@ -260,6 +295,18 @@ function checkRebuildPilot(tools, render, chart, namespace, backendBytes, image)
     '--set-string',
     `attempt=${attempt}`,
   );
+  const approved = { name, namespace, image, tenant, attempt };
+  checkRebuildPolicy(tools, approved, carrier, routes);
+  checkRebuildPolicy(
+    tools,
+    { ...approved, target, observer, launchWindowSeconds },
+    registeredCarrier,
+    routes,
+  );
+  return [...carrier, ...registeredCarrier, ...routes];
+}
+
+function checkRebuildPolicy(tools, approved, carrier, routes) {
   const filename = 'minimal-demo-rebuild.json';
   const output = tools.conftest(
     [
@@ -279,13 +326,7 @@ function checkRebuildPilot(tools, render, chart, namespace, backendBytes, image)
       filename,
       '-',
     ],
-    {
-      input: JSON.stringify({
-        approved: { name, namespace, image, tenant, attempt },
-        carrier,
-        routes,
-      }),
-    },
+    { input: JSON.stringify({ approved, carrier, routes }) },
   );
   const reports = JSON.parse(output);
   assert(
@@ -299,7 +340,6 @@ function checkRebuildPilot(tools, render, chart, namespace, backendBytes, image)
       !reports[0].exceptions?.length,
     'Rebuild policy did not pass both required checks',
   );
-  return [...carrier, ...routes];
 }
 
 export function checkMinimalDemoData(tools, consumer) {
