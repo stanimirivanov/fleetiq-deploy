@@ -1,0 +1,149 @@
+"""Verify issuer side effects at the Unix socket and Kubernetes boundaries."""
+
+import copy
+import os
+import socket
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from issuer import Issuer, Refused, review_credential
+from status_client import StatusClient
+from test_status_client import PREPARATION
+
+
+class IssuerTests(unittest.TestCase):
+    def test_one_token_request_and_delivery_then_independent_retirement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.exercise(Path(directory))
+
+    def exercise(self, directory):
+        preparation = copy.deepcopy(PREPARATION)
+        from datetime import UTC, datetime, timedelta
+
+        expires = (datetime.now(UTC) + timedelta(seconds=610)).isoformat().replace("+00:00", "Z")
+        preparation["expiresAt"] = expires
+        socket_path = directory / "issuer.sock"
+        journal = directory / "issuer.json"
+        status = StatusClient(
+            {**preparation, "issuerUid": os.getuid()}, "c" * 32, directory / "unused.json",
+            cluster_uid=lambda _deadline: "proof-cluster",
+        )
+        self.addCleanup(status.close)
+
+        request_log = []
+        review_log = []
+        synthetic = "fixture.Aw.FA"
+        secret = {"name": "binding", "uid": "secret-uid"}
+        kubernetes_grant = True
+        bound_secret_present = True
+
+        def api(kubeconfig, arguments, _deadline, *, body=None):
+            if arguments == ["get", "namespace", "kube-system", "-o", "json"]:
+                return {"kind": "Namespace", "metadata": {"name": "kube-system", "uid": "proof-cluster"}}
+            if kubeconfig == "issuer-auth" and arguments[:2] == ["get", "serviceaccount"]:
+                return {"kind": "ServiceAccount", "metadata": {**preparation["serviceAccount"]}}
+            if kubeconfig == "issuer-auth" and arguments[:2] == ["create", "--raw"]:
+                self.assertTrue(kubernetes_grant)
+                request_log.append((arguments, body))
+                actual = (datetime.now(UTC) + timedelta(seconds=600)).isoformat().replace("+00:00", "Z")
+                return {"status": {"token": synthetic, "expirationTimestamp": actual}}
+            if kubeconfig == "witness-auth" and arguments[:2] == ["create", "--raw"]:
+                review_log.append(body["spec"]["audiences"])
+                accepted = (
+                    bound_secret_present and body["spec"]["audiences"] == [preparation["audience"]]
+                    and body["spec"]["token"] == synthetic
+                )
+                return {"kind": "TokenReview", "status": {
+                    "authenticated": accepted,
+                    **({
+                        "user": {
+                            "username": "system:serviceaccount:proof:status", "uid": "status-sa-uid",
+                        },
+                        "audiences": [preparation["audience"]],
+                    } if accepted else {}),
+                }}
+            self.fail(f"unexpected API command {arguments}")
+
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as listener:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+            listener.bind(str(socket_path))
+            listener.listen()
+            listener.settimeout(4)
+
+            def requests():
+                for _ in range(2):
+                    with listener.accept()[0] as connection:
+                        status.delivery(connection)
+
+            worker = threading.Thread(target=requests, daemon=True)
+            worker.start()
+            params = {
+                "recipient_uid": os.getuid(), "kubeconfig": "issuer-auth",
+                "bound_secret": secret, "journal": journal, "socket_path": socket_path,
+            }
+            with (
+                patch("issuer.systemd_recipient", return_value=(os.getpid(), "c" * 32)),
+                patch("issuer.kubectl_json", side_effect=api),
+                patch("issuer.live_cluster_uid", return_value="proof-cluster"),
+                Issuer(preparation, **params) as issuer,
+            ):
+                self.assertEqual(issuer.prepare(), metadata := {
+                    "pid": os.getpid(), "uid": os.getuid(), "invocation": "c" * 32,
+                })
+                credential = issuer.issue()
+                self.assertTrue(review_credential("witness-auth", preparation, credential, preparation["audience"]))
+                self.assertFalse(review_credential("witness-auth", preparation, credential, "other-audience"))
+                self.assertIsNone(issuer.deliver(lose_ack=True))
+                self.assertTrue(issuer.confirm())
+                self.assertEqual(len(request_log), 1)
+                self.assertEqual(
+                    request_log[0][1]["spec"]["boundObjectRef"],
+                    {"apiVersion": "v1", "kind": "Secret", **secret},
+                )
+                self.assertNotIn(synthetic, journal.read_text())
+                self.assertEqual(issuer.evidence["recipient"], metadata)
+                self.assertEqual(issuer.evidence["issuanceAttempts"], 1)
+                self.assertEqual(issuer.evidence["deliveryAttempts"], 1)
+
+                def fail_stop():
+                    raise OSError("fixture")
+
+                def withdraw():
+                    nonlocal kubernetes_grant
+                    kubernetes_grant = False
+
+                def delete():
+                    nonlocal bound_secret_present
+                    bound_secret_present = False
+
+                checks = {
+                    "verify_stopped": lambda: False,
+                    "verify_denied": lambda: not kubernetes_grant,
+                    "verify_rejected": lambda: not review_credential(
+                        "witness-auth", preparation, credential, preparation["audience"],
+                    ),
+                }
+                result = issuer.retire(stop=fail_stop, withdraw=withdraw, delete_bound_secret=delete, **checks)
+                self.assertFalse(result["verified"])
+                self.assertFalse(result["clientStopped"])
+                self.assertTrue(result["issuerDenied"])
+                self.assertTrue(result["witnessRejectedBeforeExpiry"])
+                self.assertEqual(len(review_log), 3)
+                with self.assertRaises(Refused):
+                    issuer.issue()
+            with Issuer(preparation, **params) as resumed:
+                resumed.resume()
+                self.assertEqual(resumed.evidence["recipient"], metadata)
+                self.assertEqual(resumed.evidence["deliveryAttempts"], 1)
+                with self.assertRaises(Refused):
+                    resumed.deliver()
+                with self.assertRaises(Refused):
+                    resumed.issue()
+            worker.join(4)
+            self.assertFalse(worker.is_alive())
+            with self.assertRaises(Refused):
+                with Issuer({**preparation, "preparation": "d" * 64}, **params) as replacement:
+                    replacement.prepare()
