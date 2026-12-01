@@ -263,3 +263,29 @@ in Inspect. Closed receipts/diagnostic
 shapes reject private fields; public evidence contains fixed checks and numeric
 resource peaks only. Every producer is owner-checked before removal, then the
 parent lifecycle must reset its owned installation and retain unrelated resources.
+
+## Opt-in Keycloak browser qualification
+
+Run `pnpm verify product-keycloak` with the pinned tools and a local Linux
+Docker daemon at the reviewed revision. The disposable Compose product fixture
+uses the digests recorded in the verification evidence for the published
+backend and edge, Keycloak, PostgreSQL and the Playwright base. It creates a
+fresh FleetIQ realm, a confidential client with the exact HTTPS callback, and
+an authorized browser session using the canonical HTTPS issuer and PKCE S256.
+The fixture launches the published distroless backend image using an
+interpreter staged from the pinned PostgreSQL image. The fixture launcher
+reads secrets from scoped private mounts and starts the released executable.
+
+The fixture captures a baseline for the exact synthetic property in that
+session. It advances the disposable projection before the timed refresh. The
+read-only refresh checks controlled terminal-Job evidence first, then requests
+a fresh protected GET through the runner's private I/O and the original
+browser session. Verification evidence records the full host refresh duration,
+separate execution and projection verdicts, and owned cleanup. Public phase
+files carry markers. The session, credentials and snapshot stay private.
+
+This Compose result qualifies the browser transport through Playwright and
+the host refresh budget with controlled Job evidence. The routine operator
+entry point still needs a connection to the operator's ordinary browser.
+The installed writer fence and same-Job causal proof remain in
+[#156](https://github.com/stanimirivanov/fleetiq-deploy/issues/156).

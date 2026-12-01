@@ -14,8 +14,10 @@ for field in access_key secret_key; do
   cp "/state/objects/archive_$field" /state/backend/
 done
 openssl rand -hex 32 > /state/backend/oidc_client_secret
-cp /state/backend/oidc_client_secret /state/issuer/oidc_client_secret
-openssl rand -hex 32 > /state/issuer/cookie-key
+if [[ "${FLEETIQ_PRODUCT_KEYCLOAK:-}" != 1 ]]; then
+  cp /state/backend/oidc_client_secret /state/issuer/oidc_client_secret
+  openssl rand -hex 32 > /state/issuer/cookie-key
+fi
 openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 2 -keyout /state/ca.key -out /state/public/ca.crt -subj /CN=FleetIQ-disposable-qualification-CA >/dev/null 2>&1
 for role in edge issuer; do
   host=fleet.test
@@ -25,6 +27,10 @@ for role in edge issuer; do
   openssl x509 -req -in /state/request -CA /state/public/ca.crt -CAkey /state/ca.key -CAcreateserial -days 2 -sha256 -extfile /state/extensions -out /state/"$role"/tls.crt >/dev/null 2>&1
  done
 rm /state/ca.key /state/public/ca.srl /state/request /state/extensions
+if [[ "${FLEETIQ_PRODUCT_KEYCLOAK:-}" == 1 ]]; then
+  mkdir /state/release-launcher
+  node /fixture/local/qualification/product/keycloak-realm.mjs
+fi
 # These paths are isolated volume subpaths; no consumer mounts the complete state.
 find /state -type d -exec chmod 755 {} +
 find /state -type f -exec chmod 444 {} +

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { lookup } from 'node:dns/promises';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { get } from 'node:https';
 import { expect as baseExpect, chromium } from '@playwright/test';
 import { qualifyAnalyticsAlerts } from './analytics-alerts.mjs';
@@ -11,6 +10,7 @@ import {
   browserUiCause,
   formatBrowserFailure,
 } from './browser-failure.mjs';
+import { trustFixtureCa } from './browser-trust.mjs';
 import { waitPhase, writePhase } from './channel.mjs';
 import { requiredChecks } from './contract.mjs';
 import { qualifyDemoSeed } from './demo-seed.mjs';
@@ -28,30 +28,7 @@ let pageErrors = 0;
 let step = 'trust-store',
   cspBlocked = false;
 try {
-  // Import only this ephemeral CA into this container's fresh NSS database.
-  const nss = '/home/pwuser/.pki/nssdb';
-  mkdirSync(nss, { recursive: true });
-  for (const args of [
-    ['-N', '--empty-password', '-d', `sql:${nss}`],
-    [
-      '-A',
-      '-d',
-      `sql:${nss}`,
-      '-n',
-      'FleetIQ disposable CA',
-      '-t',
-      'C,,',
-      '-i',
-      '/run/public/ca.crt',
-    ],
-  ]) {
-    const result = spawnSync('certutil', args, {
-      timeout: 10000,
-      stdio: 'ignore',
-      shell: false,
-    });
-    assert.equal(result.status, 0, 'Isolated browser trust setup failed');
-  }
+  trustFixtureCa();
   step = 'browser-launch';
   browser = await chromium.launch({
     headless: true,

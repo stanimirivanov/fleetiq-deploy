@@ -17,12 +17,18 @@ import {
 } from '../../local/qualification/product/channel.mjs';
 import { context } from '../installation.mjs';
 import { digest, lock, ownedPath } from '../policy.mjs';
-import { capture, root, run } from '../process.mjs';
+import { capture, root, run, startPrivate } from '../process.mjs';
 import { qualifiedEdge } from '../qualified-edge.mjs';
 import { imageInventory } from '../sources.mjs';
 import { productCompose } from './compose.mjs';
 import { collectServiceDiagnostics, diagnosticSummary } from './diagnostics.mjs';
 import { prepareNormalEdge, prepareProductEdge } from './edge.mjs';
+import { qualifyKeycloakScenario } from './keycloak.mjs';
+import {
+  keycloakImage,
+  keycloakProductCompose,
+  releasedBackend,
+} from './keycloak-compose.mjs';
 import { qualifyLifecycle } from './lifecycle.mjs';
 import { assertResource, completeProduct, inputs, productPolicy } from './policy.mjs';
 
@@ -56,15 +62,26 @@ async function waitForDelivery(observe) {
 }
 
 /** No local live operations are implied by structural validation. CI invokes this explicitly. */
-export async function qualifyProduct(onProgress = () => {}) {
+export function qualifyProduct(onProgress = () => {}) {
+  return runProduct(onProgress, false);
+}
+
+export function qualifyKeycloakProduct(onProgress = () => {}) {
+  return runProduct(onProgress, true);
+}
+
+async function runProduct(onProgress, keycloak) {
   // The driver is portable Node/CLI orchestration; context() verifies the actual
   // local daemon runs Linux containers before any artifact or runtime operation.
   const docker = context(),
-    images = imageInventory(docker);
+    images = keycloak ? { backend: releasedBackend.reference } : imageInventory(docker);
   const daemon = run('docker', ['--context', docker, 'info', '--format', '{{.ID}}']);
   const owner = randomUUID(),
     name = `product-${owner.replaceAll('-', '').slice(0, 16)}`;
-  ownedPath(root, resolve(root, '.local'));
+  const local = resolve(root, '.local');
+  if (keycloak)
+    mkdirSync(ownedPath(root, local, false), { mode: 0o700, recursive: true });
+  ownedPath(root, local);
   const directory = resolve(root, '.local', name);
   mkdirSync(directory, { mode: 0o700 });
   ownedPath(root, directory);
@@ -74,8 +91,23 @@ export async function qualifyProduct(onProgress = () => {}) {
   const file = resolve(directory, 'compose.json');
   const command = (args, options) =>
     run('docker', ['--context', docker, ...args], options);
-  const compose = (args, options) =>
-    command(['compose', '--project-name', name, '--file', file, ...args], options);
+  const composeArgs = ['compose', '--project-name', name, '--file', file];
+  const compose = (args, options) => command([...composeArgs, ...args], options);
+  const startBrowser = () =>
+    startPrivate(
+      'docker',
+      [
+        '--context',
+        docker,
+        ...composeArgs,
+        'run',
+        '--rm',
+        '--no-deps',
+        '-T',
+        'browser',
+      ],
+      { timeout: 240000 },
+    );
   // Probe only TCP readiness, never a fabricated identifier or telemetry record.
   const tcpReady = () => {
     compose(
@@ -143,11 +175,22 @@ export async function qualifyProduct(onProgress = () => {}) {
   const fingerprint = packaging();
   images.normalEdge = images.edge;
   images.edge = prepareProductEdge(docker, directory);
-  prepareNormalEdge(directory);
+  if (!keycloak) prepareNormalEdge(directory);
   const helperName = `fleetiq-product-fixture:${fingerprint.slice(0, 24)}`;
   // Pull verifies remote availability independently of a warm local image cache.
-  command(['pull', lock.images.alertmanager], { timeout: 300000, stdio: 'inherit' });
-  command(['pull', inputs.objectStorage], { timeout: 300000, stdio: 'inherit' });
+  if (keycloak) {
+    for (const image of [keycloakImage, images.backend, lock.images.postgres])
+      command(['pull', image], { timeout: 300000, stdio: 'inherit' });
+    const [published] = JSON.parse(command(['image', 'inspect', images.backend]));
+    assert(published.RepoDigests.includes(releasedBackend.reference));
+    assert.equal(
+      published.Config.Labels['org.opencontainers.image.revision'],
+      releasedBackend.source.revision,
+    );
+  } else {
+    command(['pull', lock.images.alertmanager], { timeout: 300000, stdio: 'inherit' });
+    command(['pull', inputs.objectStorage], { timeout: 300000, stdio: 'inherit' });
+  }
   command(['pull', inputs.browser], { timeout: 300000, stdio: 'inherit' });
   command(
     [
@@ -173,8 +216,9 @@ export async function qualifyProduct(onProgress = () => {}) {
   const [built] = JSON.parse(command(['image', 'inspect', helper]));
   assert.equal(built.Id, helper);
   assert.equal(built.Config.Labels['com.fleetiq.deploy.packaging'], fingerprint);
-  const spec = productCompose({ name, owner, images, helper, control });
-  productPolicy(spec);
+  const product = productCompose({ name, owner, images, helper, control });
+  const spec = keycloak ? keycloakProductCompose(product) : product;
+  productPolicy(spec, keycloak ? { helper, control } : undefined);
   writeFileSync(file, JSON.stringify(spec, null, 2));
   writeFileSync(
     resolve(directory, 'owner.json'),
@@ -186,8 +230,8 @@ export async function qualifyProduct(onProgress = () => {}) {
     }),
   );
   const result = {
-    identity: 'real-disposable-oidc',
-    platform: lock.sources.platform.commit,
+    identity: keycloak ? 'real-disposable-keycloak' : 'real-disposable-oidc',
+    platform: keycloak ? releasedBackend.source.revision : lock.sources.platform.commit,
     ui: qualifiedEdge.revision,
     uiPublication: qualifiedEdge.publication,
     images: {
@@ -202,6 +246,17 @@ export async function qualifyProduct(onProgress = () => {}) {
     databaseReadiness: 'pending',
     stage: 'initialize',
   };
+  if (keycloak) {
+    result.scope = 'compose-qualification-with-controlled-job-evidence';
+    Object.assign(result.images, {
+      issuer: keycloakImage,
+      browser: inputs.browser,
+      postgres: lock.images.postgres,
+    });
+    delete result.images.normalEdge;
+    delete result.workerDefinitions;
+    delete result.databaseReadiness;
+  }
   const progress = () => onProgress(structuredClone(result));
   const stage = (value) => {
     result.stage = value;
@@ -213,6 +268,11 @@ export async function qualifyProduct(onProgress = () => {}) {
     stage('generate-disposable-trust');
     compose(['run', '--rm', '--no-deps', 'init']);
     owned();
+    if (keycloak) {
+      await qualifyKeycloakScenario({ compose, startBrowser, owned, stage, result });
+      stage('complete');
+      return result;
+    }
     stage('prepare-compiled-component');
     compose(['run', '--rm', '--no-deps', 'artifacts']);
     owned();
@@ -438,6 +498,10 @@ export async function qualifyProduct(onProgress = () => {}) {
     console.error(
       `Product services before cleanup: ${diagnosticSummary(result.failureDiagnostics)}`,
     );
+    if (keycloak) {
+      progress();
+      throw new Error(`Keycloak product failed at ${result.stage}. ${error.message}`);
+    }
     const failure = readPhase(control, 'failed');
     if (failure) result.checks = failure.checks;
     progress();

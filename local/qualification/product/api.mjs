@@ -8,7 +8,15 @@ export const packagePath = `${tenant}/protocol-packages/vendor.teltonika/version
 export async function api(
   page,
   path,
-  { method = 'GET', body, status, csrf = true, wasm = false } = {},
+  {
+    method = 'GET',
+    body,
+    status,
+    csrf = true,
+    wasm = false,
+    timeoutMs = 15000,
+    cache,
+  } = {},
 ) {
   assert(path.startsWith('/api/v1/'));
   // The host validates this required digest against the exact raw upload bytes.
@@ -16,7 +24,7 @@ export async function api(
     ? createHash('sha256').update(Uint8Array.from(body)).digest('hex')
     : undefined;
   const result = await page.evaluate(
-    async ({ path, method, body, csrf, wasm, artifactSha256 }) => {
+    async ({ path, method, body, csrf, wasm, artifactSha256, timeoutMs, cache }) => {
       const headers = {};
       if (csrf && method !== 'GET') headers['X-FleetIQ-CSRF'] = '1';
       if (wasm) headers['X-Artifact-Sha256'] = artifactSha256;
@@ -27,7 +35,8 @@ export async function api(
         headers,
         credentials: 'same-origin',
         redirect: 'error',
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(timeoutMs),
+        cache,
         ...(body === undefined
           ? {}
           : { body: wasm ? Uint8Array.from(body) : JSON.stringify(body) }),
@@ -36,7 +45,7 @@ export async function api(
       if (text.length > 1048576) throw new Error('Response budget exceeded');
       return { status: response.status, body: text ? JSON.parse(text) : null };
     },
-    { path, method, body, csrf, wasm, artifactSha256 },
+    { path, method, body, csrf, wasm, artifactSha256, timeoutMs, cache },
   );
   if (
     status !== undefined

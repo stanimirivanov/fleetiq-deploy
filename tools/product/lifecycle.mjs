@@ -26,42 +26,49 @@ async function until(control, condition, label) {
   throw new Error(`Lifecycle fixture timed out waiting for ${label}`);
 }
 
+const psql = [
+  'exec',
+  '-T',
+  'postgres',
+  'psql',
+  '-U',
+  'fleetiq',
+  '-d',
+  'fleetiq',
+  '-v',
+  'ON_ERROR_STOP=1',
+];
+
+export function seedLifecycleObservation(compose, later) {
+  return compose(
+    [
+      ...psql,
+      '-q',
+      '-v',
+      `later=${later}`,
+      '-v',
+      `message=${later ? 'new' : 'old'}`,
+      '-v',
+      `event_ms=${later ? 2000 : 1000}`,
+      '-v',
+      `value=${later ? 222 : 111}`,
+    ],
+    {
+      input: readFileSync(
+        new URL('../../local/qualification/product/lifecycle.sql', import.meta.url),
+        'utf8',
+      ),
+    },
+  );
+}
+
+export function queryLifecycleSql(compose, query) {
+  return compose([...psql, '-Atc', query], { timeout: 10000 });
+}
+
 /** Controls only disposable provider faults and trusted operator inputs. */
 export async function qualifyLifecycle({ compose, control, owned, stage }) {
-  const psql = [
-    'exec',
-    '-T',
-    'postgres',
-    'psql',
-    '-U',
-    'fleetiq',
-    '-d',
-    'fleetiq',
-    '-v',
-    'ON_ERROR_STOP=1',
-  ];
-  const sql = (query) => compose([...psql, '-Atc', query], { timeout: 10000 });
-  const seed = (later) =>
-    compose(
-      [
-        ...psql,
-        '-q',
-        '-v',
-        `later=${later}`,
-        '-v',
-        `message=${later ? 'new' : 'old'}`,
-        '-v',
-        `event_ms=${later ? 2000 : 1000}`,
-        '-v',
-        `value=${later ? 222 : 111}`,
-      ],
-      {
-        input: readFileSync(
-          new URL('../../local/qualification/product/lifecycle.sql', import.meta.url),
-          'utf8',
-        ),
-      },
-    );
+  const sql = (query) => queryLifecycleSql(compose, query);
   const s3 = (args, options) =>
     compose(['run', '--rm', '--no-deps', '-T', 'archive-client', ...args], {
       timeout: 18000,
@@ -140,7 +147,7 @@ export async function qualifyLifecycle({ compose, control, owned, stage }) {
       },
       'signed bucket creation',
     );
-    seed(false);
+    seedLifecycleObservation(compose, false);
     await until(
       control,
       () =>
@@ -212,7 +219,7 @@ export async function qualifyLifecycle({ compose, control, owned, stage }) {
     );
 
     stage('lifecycle-verify-before-reclaim');
-    seed(true);
+    seedLifecycleObservation(compose, true);
     await until(
       control,
       () =>

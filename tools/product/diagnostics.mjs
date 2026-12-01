@@ -4,6 +4,7 @@ import { assertResource } from './policy.mjs';
 
 const services = new Set([
   'init',
+  'release-launcher',
   'artifacts',
   'archive-storage',
   'archive-worker',

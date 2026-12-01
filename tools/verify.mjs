@@ -8,7 +8,7 @@ import { checkManifests } from './manifests/check.mjs';
 import { plainDirectory } from './manifests/toolchain.mjs';
 import { digest, lock } from './policy.mjs';
 import { pnpm, root, run } from './process.mjs';
-import { qualifyProduct } from './product/qualify.mjs';
+import { qualifyKeycloakProduct, qualifyProduct } from './product/qualify.mjs';
 import { qualify } from './qualify.mjs';
 import { qualifyAnalytics } from './qualify-analytics.mjs';
 import { checkContracts } from './releases/contracts.mjs';
@@ -91,6 +91,10 @@ try {
         pnpm(['audit', '--audit-level', 'moderate'], { stdio: 'inherit' });
       else if (check === 'installed-product')
         item.measurements = await qualifyProduct((progress) => {
+          item.measurements = progress;
+        });
+      else if (check === 'keycloak-product-refresh')
+        item.measurements = await qualifyKeycloakProduct((progress) => {
           item.measurements = progress;
         });
       else if (check === 'installed-simulator')

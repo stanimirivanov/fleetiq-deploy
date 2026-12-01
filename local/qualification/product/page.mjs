@@ -1,3 +1,7 @@
+import { browserOrigin } from './oidc-contract.mjs';
+
+const assetsUrl = `${browserOrigin}/assets`;
+
 /** Locators and user actions only. Assertions stay in the installed scenario. */
 export class InstalledFleetPage {
   constructor(page) {
@@ -12,11 +16,20 @@ export class InstalledFleetPage {
       exact: true,
     });
   }
+  openAssets() {
+    return this.page.goto(assetsUrl);
+  }
+  beginSignIn() {
+    return this.page.getByRole('link', { name: 'Sign in', exact: true }).click();
+  }
+  waitForAssets() {
+    return this.page.waitForURL(assetsUrl);
+  }
   async signIn(onStep = () => {}) {
     onStep('application');
-    await this.page.goto('https://fleet.test:8443/assets');
+    await this.openAssets();
     onStep('begin-login');
-    await this.page.getByRole('link', { name: 'Sign in', exact: true }).click();
+    await this.beginSignIn();
     for (let i = 0; i < 2; i++) {
       onStep(i === 0 ? 'login-prompt' : 'consent-prompt');
       await this.page
@@ -25,7 +38,7 @@ export class InstalledFleetPage {
     }
     onStep('callback');
     // Await the restored application route, not an intermediate callback URL.
-    await this.page.waitForURL('https://fleet.test:8443/assets');
+    await this.waitForAssets();
   }
   async inspector(asset = 'asset-main', onStep = () => {}) {
     const now = Date.now();
