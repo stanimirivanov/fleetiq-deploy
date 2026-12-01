@@ -3,6 +3,7 @@
 import json
 import os
 import socket
+import subprocess
 import tempfile
 import time
 import threading
@@ -163,10 +164,38 @@ class StatusClientTests(unittest.TestCase):
 
         started = time.monotonic()
         with patch("status_client.sys.executable", str(staging)):
-            reply = self.refresh(budgetMs=600)
+            reply = self.refresh(budgetMs=1100)
 
-        self.assertLess(time.monotonic() - started, 1)
+        self.assertLess(time.monotonic() - started, 1.3)
         self.assertEqual(reply["execution"], initial["execution"])
+        self.assertEqual(reply["custody"], "write-failed")
+        self.assertEqual(self.receipt.read_bytes(), previous)
+        self.assertEqual(list(self.directory.glob(".receipt-*")), [])
+
+    def test_late_completed_staging_cannot_replace_the_previous_receipt(self):
+        evidence = Path(self.config["job"]["evidence"])
+        unavailable = evidence.with_suffix(".offline")
+        evidence.rename(unavailable)
+        self.assertEqual(self.refresh()["execution"]["verdict"], "unresolved")
+        previous = self.receipt.read_bytes()
+        unavailable.rename(evidence)
+        offset = 0
+        run = subprocess.run
+
+        def complete_stage(*args, **kwargs):
+            nonlocal offset
+            result = run(*args, **kwargs)
+            offset = 1.2
+            return result
+
+        with (
+            patch("status_client.time", wraps=time) as clock,
+            patch("status_client.subprocess.run", side_effect=complete_stage),
+        ):
+            clock.monotonic.side_effect = lambda: time.monotonic() + offset
+            reply = self.refresh(budgetMs=1800)
+
+        self.assertEqual(reply["execution"]["verdict"], "exited-zero")
         self.assertEqual(reply["custody"], "write-failed")
         self.assertEqual(self.receipt.read_bytes(), previous)
         self.assertEqual(list(self.directory.glob(".receipt-*")), [])

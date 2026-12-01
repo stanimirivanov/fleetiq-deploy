@@ -36,6 +36,7 @@ from status_client import (
     now,
     protected_read,
     remaining,
+    retained_execution,
     timestamp,
     utc,
     validate_job_binding,
@@ -516,13 +517,7 @@ def publish_withdrawal(receipt, binding, *, service_uid, operator_gid, retiremen
             or any(prior.get(key) != value for key, value in binding.items())
         ):
             raise Refused("retained receipt is for another attempt")
-        last = prior["execution"]
-        if (
-            isinstance(last, dict) and set(last) == {"verdict", "reason", "observedAt"}
-            and last["verdict"] in ("exited-zero", "exited-nonzero")
-            and last["reason"] == "job-terminal" and utc(last["observedAt"]) <= now()
-        ):
-            execution = last
+        execution = retained_execution(prior["execution"]) or execution
         if prior["withdrawnAt"] is not None:
             utc(prior["withdrawnAt"])
             return prior["withdrawnAt"]

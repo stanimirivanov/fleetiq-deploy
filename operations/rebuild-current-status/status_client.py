@@ -21,6 +21,8 @@ PREPARATION_KEYS = BINDING_KEYS | {"preparation", "serviceAccount", "audience", 
 JOB_KEYS = {"namespace", "name", "uid", "cutoff"}
 MAX_LINE = 8192
 MAX_JOB = 256 * 1024
+LOCAL_RENAME_RESERVE = 0.5
+REFRESH_REPLY_RESERVE = 0.2
 SERVICE = "fleetiq-rebuild-current-status.service"
 PEER = struct.Struct("iII")
 HEX64 = re.compile(r"[a-f0-9]{64}")
@@ -148,6 +150,19 @@ def verdict(value, reason, observed=None):
     return {"verdict": value, "reason": reason, "observedAt": observed}
 
 
+def retained_execution(record):
+    if (
+        isinstance(record, dict) and set(record) == {"verdict", "reason", "observedAt"}
+        and record["verdict"] in ("exited-zero", "exited-nonzero") and record["reason"] == "job-terminal"
+    ):
+        try:
+            if utc(record["observedAt"]) <= now():
+                return record
+        except ValueError:
+            pass
+    return None
+
+
 def stage_receipt(path):
     # This subprocess receives only the credential-free receipt. The client
     # retains the authority to perform the final atomic rename.
@@ -269,19 +284,8 @@ class StatusClient:
 
     def _execution(self, retained):
         job = self.config["job"]
-        if retained:
-            previous = retained["execution"]
-            try:
-                if (
-                    isinstance(previous, dict)
-                    and set(previous) == {"verdict", "reason", "observedAt"}
-                    and previous["verdict"] in ("exited-zero", "exited-nonzero")
-                    and previous["reason"] == "job-terminal"
-                    and utc(previous["observedAt"]) <= now()
-                ):
-                    return previous
-            except ValueError:
-                pass
+        if retained and (previous := retained_execution(retained["execution"])) is not None:
+            return previous
         try:
             record = protected_read(Path(job["evidence"]), {0, self.evidence_owner}, MAX_JOB)
             meta, status = record["metadata"], record["status"]
@@ -306,21 +310,26 @@ class StatusClient:
         return verdict("unresolved", "job-unverified")
 
     def _publish(self, record, deadline):
+        start_rename_by = deadline - LOCAL_RENAME_RESERVE
         temporary = None
+        directory = None
         try:
-            remaining(deadline)
-            descriptor, temporary = tempfile.mkstemp(prefix=".receipt-", dir=self.receipt.parent)
+            remaining(start_rename_by)
+            directory = os.open(self.receipt.parent, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+            descriptor, path = tempfile.mkstemp(prefix=".receipt-", dir=self.receipt.parent)
+            temporary = Path(path).name
             with os.fdopen(descriptor, "wb") as stream:
                 os.fchmod(stream.fileno(), 0o640)
             subprocess.run(
-                [sys.executable, "-EsB", str(Path(__file__).resolve()), "--stage-receipt", temporary],
+                [sys.executable, "-EsB", str(Path(__file__).resolve()), "--stage-receipt", path],
                 input=encode(record), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                timeout=remaining(deadline), check=True,
+                timeout=remaining(start_rename_by), check=True,
             )
-            remaining(deadline)
-            # This local rename is the sole commit point. Failed or late
-            # staging never replaces the previous complete receipt.
-            os.replace(temporary, self.receipt)
+            destination = self.receipt.name
+            # The protected local directory is already open and all staging
+            # I/O is complete. A late stage cannot reach the sole commit point.
+            remaining(start_rename_by)
+            os.replace(temporary, destination, src_dir_fd=directory, dst_dir_fd=directory)
             temporary = None
             return "recorded"
         except (OSError, subprocess.SubprocessError):
@@ -328,9 +337,11 @@ class StatusClient:
         finally:
             if temporary is not None:
                 try:
-                    os.unlink(temporary)
+                    os.unlink(temporary, dir_fd=directory)
                 except OSError:
                     pass
+            if directory is not None:
+                os.close(directory)
 
     def refresh(self, connection):
         try:
@@ -348,7 +359,7 @@ class StatusClient:
             ):
                 raise Refused("binding mismatch")
             deadline = started + budget / 1000
-            if self.cluster_uid(min(deadline - 0.3, started + 5)) != self.binding["kubeSystemUid"]:
+            if self.cluster_uid(min(deadline - REFRESH_REPLY_RESERVE - LOCAL_RENAME_RESERVE, started + 5)) != self.binding["kubeSystemUid"]:
                 raise Refused("target mismatch")
             retained = self._retained()
             if retained and retained["withdrawnAt"] is not None:
@@ -359,7 +370,7 @@ class StatusClient:
             reason = "projection-unverified" if has_credential else "credential-unavailable"
             projection = verdict("unresolved", reason)
             evidence = {**self.binding, "execution": execution, "projection": projection}
-            custody = self._publish({**evidence, "withdrawnAt": None}, deadline - 0.2)
+            custody = self._publish({**evidence, "withdrawnAt": None}, deadline - REFRESH_REPLY_RESERVE)
             connection.settimeout(remaining(deadline))
             connection.sendall(encode({**evidence, "custody": custody}))
         except (OSError, ValueError, KeyError, RecursionError, subprocess.SubprocessError):

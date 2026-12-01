@@ -36,7 +36,12 @@ configuration and target kubeconfig as root-only files in
 - The approved operator can read
   `/var/lib/fleetiq-rebuild-current-status/receipt.json` through the refresh
   group. Client and Operations write authority stays private. Use a protected
-  local filesystem for this directory. Host administrators, including rootful
+  local filesystem for this directory. Staging and file sync run under the
+  refresh deadline. Publication reserves 500 ms for the final same-directory
+  rename and a separate 200 ms for the reply. A late stage leaves the previous
+  receipt intact. Qualification assumes a responsive Linux local filesystem
+  for the atomic commit syscall. A filesystem or kernel stall after the syscall
+  starts falls outside that bound. Host administrators, including rootful
   Docker users, are trusted. Check the operator's group, capability, sudo and
   Docker authority before claiming this boundary.
 
@@ -57,7 +62,12 @@ The service's private `target.kubeconfig` grants GET on the exact
 observer credentials remain with their original authorities. The original
 observer exports an exact native `batch/v1` Job GET to a root-owned regular
 file, published atomically in a protected directory and readable by the
-service. The client checks the original Job identity, provider attempt label,
+service. Use a service-visible path outside the client-writable state directory,
+operator home, `/tmp` and `/var/tmp`. For example, use
+`/var/lib/fleetiq-custody-proof/job.json`, with the directory owned by
+`root:fleetiq-status-private` at mode `0750` and the file owned by the same
+identities at mode `0640`. The systemd unit enables `ProtectHome` and `PrivateTmp`.
+The client checks the original Job identity, provider attempt label,
 creation timestamp before the cutoff, and successful completion. A failed
 Job condition alone does not establish a container exit code. The provider's
 independent qualification accounts for the exact Job and its owned Pod.
@@ -74,29 +84,35 @@ Use a distinct Kubernetes issuer identity with GET on the exact namespace
 identity and test ServiceAccount, plus TokenRequest CREATE for only that
 ServiceAccount. An independently authorized owner prepares an inert Secret
 and verifies the exact name and UID used as the TokenRequest bound object.
-The witness authenticates independently to the same test cluster with
-TokenReview CREATE authority. Test the correct and a wrong audience against
-the witness. Keep the witness's material in its private memory or on a private
-process channel throughout the rehearsal.
+The witness uses its own Linux identity and kubeconfig with GET on the exact
+`kube-system` Namespace, GET on the inert bound Secret by name, and TokenReview
+CREATE authority. It verifies the live cluster UID before submitting the token.
+Test the correct and a wrong audience under this authority. Keep the witness's
+material in its private memory or on a private process channel throughout the
+rehearsal.
 
 The [issuer module][issuer] is imported by the authorized Operations rehearsal
-process. Supply the eight preparation fields from `client.json` (everything
-except `operatorUid`, `issuerUid` and `job`), exact recipient UID, issuer
-kubeconfig, bound Secret name and UID, and a stable attempt journal path. The
+process. Supply the preparation fields from `client.json`, dropping the two
+Linux UID fields and `job.evidence`. Keep the Job's original namespace, name,
+UID and cutoff in `job`. Supply the exact recipient UID, issuer kubeconfig,
+bound Secret name and UID, and a stable attempt journal path. The
 journal parent is owned by the issuer with mode `0700`. Keep that path for the
 same attempt through retirement and any reviewed renewal.
 
 1. `Issuer.prepare()` activates the unit and verifies the systemd MainPID,
    InvocationID, kernel UID and reviewed binding over the retained connection.
 2. `Issuer.issue()` checks the cluster and ServiceAccount UID and performs one
-   bound TokenRequest for 600 seconds. Select the reviewed absolute ceiling
+   bound TokenRequest for 600 seconds with the UID in the API request metadata.
+   Select the reviewed absolute ceiling
    so the API's actual expiry fits it. `review_credential()` submits a
    TokenReview under the standalone witness identity.
 3. `Issuer.deliver(lose_ack=True)` sends only on the already verified
    connection. `Issuer.confirm()` recovers the acknowledgment from the same
    systemd invocation without resending the credential.
 4. `Issuer.resume()` restores only metadata under the same journal lock.
-   A replacement process cannot issue or deliver from that journal. An
+   Confirmation, resume and reviewed renewal preserve the exact original Job
+   UID and cutoff. A replacement process cannot issue or deliver from the
+   resumed journal. An
    unavailable confirmation leaves custody uncertain. Retire the uncertain
    credential before reviewing renewal.
 
@@ -120,13 +136,20 @@ independently.
 
 1. The original client is stopped and its live refresh socket is unavailable.
 2. The original issuer cannot mint for the approved ServiceAccount and attempt.
-3. The independent witness rejects the original credential before natural
-   expiry. Record the rejection time and the effective expiry.
+3. The independent witness verifies the exact original Secret UID is absent
+   and the API rejects the original credential for its reviewed audience before
+   natural expiry. Record the rejection time and the effective expiry.
 
 `Issuer.retire()` invokes the three independent Operations actions and their
-checks even when an earlier action fails. If an action or check remains
-incomplete, keep the exact private journal and retry safe actions under their
-own authorities. The journal holds renewal until all checks are verified.
+checks even when an earlier action fails. Pass `verify_revocation` as a callback
+that forwards the in-memory original credential over the private witness
+channel. The process under the witness UID calls
+`review_revocation(kubeconfig, preparation, bound_secret, credential)` and
+returns its credential-free evidence unchanged. Keep the issuer alive through
+this review. A resumed issuer can reuse rejection evidence already recorded
+before expiry. If an action or check remains incomplete, keep the exact private
+journal and retry safe actions under their own authorities. The journal holds
+renewal until all checks are verified.
 Retirement of status custody preserves the separate native Job observer grant
 and withdrawal procedures.
 
