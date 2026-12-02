@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { context } from './installation.mjs';
 import { exactKeys, ownedPath } from './policy.mjs';
 import { root, run } from './process.mjs';
-import { imageInventory, packagingDigest } from './sources.mjs';
+import { imageInventory, packagingDigest, reviewedImageTag } from './sources.mjs';
 
 const archiveName = 'images.tar';
 const inventoryName = 'images.json';
@@ -53,18 +53,37 @@ export async function readImageArtifact(directory, head) {
   return images;
 }
 
+function reviewedTags(docker, images) {
+  return ['backend', 'edge'].map((name) => {
+    const tag = reviewedImageTag(name);
+    assert.equal(
+      run('docker', [
+        '--context',
+        docker,
+        'image',
+        'inspect',
+        '--format',
+        '{{.Id}}',
+        tag,
+      ]),
+      images[name],
+      'Review tag does not resolve to the pinned image',
+    );
+    return tag;
+  });
+}
+
 async function exportImages(directory, head, docker) {
-  const { packaging, backend, edge } = imageInventory(docker);
+  const images = imageInventory(docker);
+  const { packaging, backend, edge } = images;
   assert.notEqual(backend, edge);
+  // Preserve the reviewed build's named references when moving the images.
+  const tags = reviewedTags(docker, images);
   mkdirSync(directory);
   const archive = resolve(directory, archiveName);
-  run(
-    'docker',
-    ['--context', docker, 'image', 'save', '--output', archive, backend, edge],
-    {
-      timeout: dockerTimeout,
-    },
-  );
+  run('docker', ['--context', docker, 'image', 'save', '--output', archive, ...tags], {
+    timeout: dockerTimeout,
+  });
   const manifest = {
     schemaVersion: 1,
     head,
@@ -101,6 +120,7 @@ async function importImages(directory, head, docker) {
     },
   );
   imageInventory(docker, images);
+  reviewedTags(docker, images);
   if (!localEntry) mkdirSync(local);
   writeFileSync(inventory, `${JSON.stringify(images)}\n`, {
     flag: 'wx',
