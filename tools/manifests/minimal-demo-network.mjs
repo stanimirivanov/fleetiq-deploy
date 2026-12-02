@@ -81,7 +81,7 @@ function validateSelection(selection) {
 export const simulatorAccount = (attempt) =>
   attempt.replace(/^demo-launch-/u, 'demo-run-');
 
-function podSelector(labels) {
+export function podSelector(labels) {
   const role = labels[nameLabel];
   return {
     matchLabels: labels,
@@ -93,7 +93,7 @@ function podSelector(labels) {
   };
 }
 
-function ciliumPeer(labels, namespace) {
+export function ciliumPeer(labels, namespace) {
   const selector = podSelector(labels);
   selector.matchLabels = { [ciliumNamespace]: namespace, ...labels };
   return selector;
@@ -150,7 +150,7 @@ function cilium(namespace, name, labels, rules) {
   });
 }
 
-function ciliumPorts(...ports) {
+export function ciliumPorts(...ports) {
   return [{ ports: ports.map((port) => ({ protocol: 'TCP', port: String(port) })) }];
 }
 

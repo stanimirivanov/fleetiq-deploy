@@ -1,4 +1,5 @@
 import { demoSeedFailurePhases } from '../../../tools/demo-seed.mjs';
+import { tcpPhases } from './device.mjs';
 
 /** Closed diagnostics: provider URLs, authorization codes and assertion bodies never escape. */
 const steps = new Set([
@@ -14,10 +15,7 @@ const steps = new Set([
   'commissioning',
   'demo-metadata-reconciliation',
   'device-to-web',
-  'device-connect',
-  'device-identification',
-  'device-record',
-  'device-close',
+  ...tcpPhases,
   'current-property',
   'original-provenance',
   'inspector-open',
@@ -107,7 +105,9 @@ const causes = new Set([
 ]);
 export function browserFailure(step, error, cspBlocked = false, uiCause) {
   const message = typeof error?.message === 'string' ? error.message : '';
+  const tcpPhase = tcpPhases.includes(error?.tcpPhase) ? error.tcpPhase : undefined;
   const deviceCause =
+    tcpPhase ||
     step.startsWith('device-') ||
     ['live-update', 'live-recovery-send', 'mapping-correction-send'].includes(step)
       ? [
@@ -187,6 +187,7 @@ export function browserFailure(step, error, cspBlocked = false, uiCause) {
   return {
     step: steps.has(step) ? step : 'unknown',
     cause,
+    ...(tcpPhase && cause.startsWith('tcp-') ? { tcpPhase } : {}),
     ...(frame ? { source: { module: frame[1], line: Number(frame[2]) } } : {}),
   };
 }
@@ -203,17 +204,27 @@ export function formatBrowserFailure(value) {
       value.source.line > 9999)
   )
     throw new Error('Unreviewed browser source');
-  return `FleetIQ browser failure: step=${value.step}; cause=${value.cause}${value.source ? `; source=${value.source.module}:${value.source.line}` : ''}`;
+  if (
+    value.tcpPhase !== undefined &&
+    (!tcpPhases.includes(value.tcpPhase) || !value.cause.startsWith('tcp-'))
+  )
+    throw new Error('Unreviewed TCP phase');
+  return `FleetIQ browser failure: step=${value.step}; cause=${value.cause}${value.source ? `; source=${value.source.module}:${value.source.line}` : ''}${value.tcpPhase ? `; tcp-phase=${value.tcpPhase}` : ''}`;
 }
 export function parseBrowserFailure(text) {
   const match =
-    /^FleetIQ browser failure: step=([a-z-]+); cause=([a-z-]+)(?:; source=(lifecycle|scenario|page|normal-edge|analytics-alerts):([1-9][0-9]{0,3}))?\r?$/mu.exec(
+    /^FleetIQ browser failure: step=([a-z-]+); cause=([a-z-]+)(?:; source=(lifecycle|scenario|page|normal-edge|analytics-alerts):([1-9][0-9]{0,3}))?(?:; tcp-phase=([a-z-]+))?\r?$/mu.exec(
       text,
     );
-  return match && steps.has(match[1]) && causes.has(match[2])
+  return match &&
+    steps.has(match[1]) &&
+    causes.has(match[2]) &&
+    (match[5] === undefined ||
+      (tcpPhases.includes(match[5]) && match[2].startsWith('tcp-')))
     ? {
         step: match[1],
         cause: match[2],
+        ...(match[5] ? { tcpPhase: match[5] } : {}),
         ...(match[3] ? { source: { module: match[3], line: Number(match[4]) } } : {}),
       }
     : undefined;

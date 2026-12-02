@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import net from 'node:net';
 export const imei = '350000000000001';
+export const tcpPhases = Object.freeze([
+  'device-connect',
+  'device-identification',
+  'device-record',
+  'device-close',
+]);
 /** Codec 8 frame: real CRC, one GPS record, no IO values. Not a decoder mock. */
 export function avlFrame(timestamp, latitude, longitude) {
   const data = Buffer.alloc(33);
@@ -32,7 +38,12 @@ export async function transmit(
   longitude,
   { host = 'ingest', port = 55027, timeout = 30000, onStep = () => {} } = {},
 ) {
-  onStep('device-connect');
+  let phase;
+  const markPhase = (value) => {
+    phase = value;
+    onStep(value);
+  };
+  markPhase('device-connect');
   const socket = net.createConnection({ host, port });
   let bytes = Buffer.alloc(0),
     connected = false,
@@ -87,7 +98,7 @@ export async function transmit(
         wake = ready;
       });
     }
-    onStep('device-identification');
+    markPhase('device-identification');
     const identification = Buffer.alloc(17);
     identification.writeUInt16BE(15);
     identification.write(imei, 2, 'ascii');
@@ -97,7 +108,7 @@ export async function transmit(
       1,
       'Registered device identification must be accepted',
     );
-    onStep('device-record');
+    markPhase('device-record');
     socket.write(avlFrame(timestamp, latitude, longitude));
     assert.equal(
       (await read(4)).readUInt32BE(0),
@@ -106,7 +117,7 @@ export async function transmit(
     );
     // The ACK precedes completion of the ingest turn. Finish the TCP
     // exchange before another fixture session can contend for the peer slot.
-    onStep('device-close');
+    markPhase('device-close');
     socket.end();
     while (!socket.readableEnded) {
       if (failure) throw failure;
@@ -114,6 +125,9 @@ export async function transmit(
         wake = ready;
       });
     }
+  } catch (error) {
+    if (error instanceof Error) error.tcpPhase = phase;
+    throw error;
   } finally {
     clearTimeout(timer);
     socket.destroy();

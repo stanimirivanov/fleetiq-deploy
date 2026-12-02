@@ -9,6 +9,9 @@ target. Run `ingestion`, `services` and `database` as separate fixture batches.
 Collect the three phase receipts and the gateway and provider follow-on evidence
 before closing the installed network gate.
 
+The [neutral HTTPS Gateway qualification](minimal-demo-neutral-gateway.md) uses
+the same probe for the separate reversible listener comparison.
+
 ## Ownership and flow contract
 
 Use the [minimal-demo delegation](https://github.com/stanimirivanov/k8s-infrastructure/blob/main/docs/minimal-delegation.md)

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
+import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { createServer as createTcpServer } from 'node:net';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
@@ -17,6 +19,7 @@ import {
   formatBrowserFailure,
   parseBrowserFailure,
 } from '../../local/qualification/product/browser-failure.mjs';
+import { transmit } from '../../local/qualification/product/device.mjs';
 import {
   callbackUri,
   interactionCsp,
@@ -76,6 +79,13 @@ test('browser failures retain only fixed steps and causes, never URLs, OAuth par
     undefined,
   );
   assert.equal(parseBrowserFailure(`${line}; private=${marker}`), undefined);
+  const tcpFailure = { step: 'live-update', cause: 'tcp-closed' };
+  const tcpLine = formatBrowserFailure(tcpFailure);
+  assert.throws(() => formatBrowserFailure({ ...tcpFailure, tcpPhase: marker }));
+  assert.equal(parseBrowserFailure(`${tcpLine}; tcp-phase=unreviewed`), undefined);
+  assert.throws(() => formatBrowserFailure({ ...record, tcpPhase: 'device-record' }));
+  assert.equal(parseBrowserFailure(`${line}; tcp-phase=device-record`), undefined);
+  assert.deepEqual(parseBrowserFailure(tcpLine), tcpFailure);
   assert.equal(
     browserFailure('browser-launch', new Error('Target page closed')).cause,
     'browser-closed',
@@ -114,6 +124,64 @@ test('owned browser diagnostics report the exact safe action without provider de
   assert(summary.includes('browser-cause=content-security-policy'));
   assert(!JSON.stringify(record).includes(marker));
   assert(!summary.includes(marker));
+});
+
+test('the installed product receipt distinguishes loopback closes before each TCP acknowledgment', async () => {
+  const identity = { project: 'product-test', owner: 'owner' };
+  const resource = {
+    Config: {
+      Labels: {
+        'com.docker.compose.project': identity.project,
+        'com.fleetiq.deploy.owner': identity.owner,
+        'com.docker.compose.service': 'browser',
+      },
+    },
+  };
+  for (const phase of ['device-identification', 'device-record']) {
+    const server = createTcpServer((socket) => {
+      let pending = 0;
+      let identified = false;
+      socket.on('data', (chunk) => {
+        pending += chunk.length;
+        if (!identified && pending >= 17) {
+          if (phase === 'device-identification') {
+            socket.end();
+            return;
+          }
+          pending -= 17;
+          identified = true;
+          socket.write(Buffer.from([1]));
+        }
+        if (identified && pending >= 45) socket.end();
+      });
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      await assert.rejects(
+        transmit(1790000000124, 515000100, -1200100, {
+          host: '127.0.0.1',
+          port: server.address().port,
+          timeout: 2000,
+        }),
+        (error) => {
+          const line = formatBrowserFailure(browserFailure('live-update', error));
+          const record = serviceDiagnostic(resource, { stderr: line }, identity);
+          assert.deepEqual(record.browserFailure, {
+            step: 'live-update',
+            cause: 'tcp-closed',
+            tcpPhase: phase,
+          });
+          assert(
+            diagnosticSummary({ services: [record] }).includes(`tcp-phase=${phase}`),
+          );
+          return true;
+        },
+      );
+    } finally {
+      await new Promise((done) => server.close(done));
+    }
+  }
 });
 
 test('local browser verification checks the Linux Docker runtime on a local Unix transport', () => {

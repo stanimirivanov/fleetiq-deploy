@@ -2,51 +2,81 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { rootCertificates } from 'node:tls';
 
-function invoke(t, { version, failCleanup = false }) {
+function invoke(
+  t,
+  { version, failCleanup = false, failSource = false, neutral = false },
+) {
   const directory = mkdtempSync(join(tmpdir(), 'fleetiq-probe-cli-test-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const request = join(directory, 'request');
   const kubeconfig = join(directory, 'kubeconfig');
   const calls = join(directory, 'calls');
   const patch = join(directory, 'cleanup-test.mjs');
+  const probeImage = `registry.invalid/probe@sha256:${'a'.repeat(64)}`;
   const role = (name, index) => [
     name,
     {
       name: `network-probe-${name}`,
       podUid: `00000000-0000-0000-0000-00000000000${index}`,
-      probeImage: `registry.invalid/probe@sha256:${'a'.repeat(64)}`,
+      probeImage,
       imageId: `sha256:${'b'.repeat(64)}`,
     },
   ];
-  writeFileSync(
-    request,
-    JSON.stringify({
-      selection: {
-        consumer: 'fleetiq',
-        simulatorAttempt: 'demo-launch-0123456789abcdef01234567',
-        issuerAddress: '172.18.0.9',
-      },
-      target: {
-        name: 'fleetiq-local',
-        workerUid: '00000000-0000-0000-0000-000000000000',
-        namespaceUids: Object.fromEntries(
-          ['apps', 'data', 'foreign', 'support', 'system'].map((name) => [
-            name,
-            '00000000-0000-0000-0000-000000000000',
-          ]),
-        ),
-      },
-      candidate: `sha256:${'c'.repeat(64)}`,
-      phase: 'ingestion',
-      probes: Object.fromEntries(
-        ['simulator', 'other', 'foreign', 'foreign-listener'].map(role),
+  const ingestion = {
+    selection: {
+      consumer: 'fleetiq',
+      simulatorAttempt: 'demo-launch-0123456789abcdef01234567',
+      issuerAddress: '172.18.0.9',
+    },
+    target: {
+      name: 'fleetiq-local',
+      workerUid: '00000000-0000-0000-0000-000000000000',
+      namespaceUids: Object.fromEntries(
+        ['apps', 'data', 'foreign', 'support', 'system'].map((name) => [
+          name,
+          '00000000-0000-0000-0000-000000000000',
+        ]),
       ),
-    }),
-    { mode: 0o600 },
-  );
+    },
+    candidate: `sha256:${'c'.repeat(64)}`,
+    phase: 'ingestion',
+    probes: Object.fromEntries(
+      ['simulator', 'other', 'foreign', 'foreign-listener'].map(role),
+    ),
+  };
+  const neutralBaseline = {
+    phase: 'gateway-neutral',
+    stage: 'baseline',
+    target: {
+      name: ingestion.target.name,
+      clusterUid: ingestion.target.workerUid,
+      appsUid: ingestion.target.workerUid,
+      workerUid: ingestion.target.workerUid,
+    },
+    selection: {
+      consumer: 'fleetiq',
+      gatewayCertificateName: 'neutral-tls',
+      publicPort: 18463,
+    },
+    provider: {
+      revision: 'd'.repeat(40),
+      cilium: '1.20.3',
+      handoffDigest: ingestion.candidate,
+    },
+    caCertificate: rootCertificates[0],
+    probeImage,
+    probes: Object.fromEntries(
+      ['neutral-client', 'neutral-peer', 'neutral-backend'].map(role),
+    ),
+  };
+  function writeRequest(data) {
+    writeFileSync(request, JSON.stringify(data), { mode: 0o600 });
+  }
+  writeRequest(neutral ? neutralBaseline : ingestion);
   writeFileSync(kubeconfig, '{}', { mode: 0o600 });
   const kubectl = join(directory, 'kubectl');
   writeFileSync(
@@ -55,7 +85,36 @@ function invoke(t, { version, failCleanup = false }) {
 const { appendFileSync } = require('node:fs');
 const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + '\\n');
-console.log(JSON.stringify(args[0] === 'version' ? { clientVersion: { gitVersion: ${JSON.stringify(version)} } } : {}));
+if (args[0] === 'version') {
+  console.log(JSON.stringify({ clientVersion: { gitVersion: ${JSON.stringify(version)} } }));
+} else if (${neutral}) {
+  const identity = ${JSON.stringify(ingestion.target.workerUid)};
+  const labels = {
+    'k8s-infrastructure.io/consumer': 'fleetiq',
+    'k8s-infrastructure.io/role': 'worker',
+    'pod-security.kubernetes.io/enforce': 'baseline',
+    'pod-security.kubernetes.io/enforce-version': 'v1.35',
+  };
+  const kind = args[args.indexOf('get') + 1];
+  const name = args[args.indexOf('get') + 2];
+  const metadata = { name, uid: identity, labels };
+  if (kind === 'namespace' && ['fleetiq-apps', 'kube-system'].includes(name)) {
+    labels['kubernetes.io/metadata.name'] = name;
+    console.log(JSON.stringify({ metadata, status: { phase: 'Active' } }));
+  } else if (kind === 'node') {
+    const status = {
+      addresses: [{ type: 'InternalIP', address: '172.18.0.4' }],
+      conditions: [{ type: 'Ready', status: 'True' }],
+    };
+    console.log(JSON.stringify({ metadata, status }));
+  } else if (kind === 'endpointslices.discovery.k8s.io') {
+    console.log('{"items":[]}');
+  } else if (!args.includes('--ignore-not-found')) {
+    console.log('{}');
+  }
+} else {
+  console.log('{}');
+}
 `,
   );
   chmodSync(kubectl, 0o700);
@@ -64,36 +123,76 @@ console.log(JSON.stringify(args[0] === 'version' ? { clientVersion: { gitVersion
     `
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-const remove = fs.rmSync;
-fs.rmSync = (path, options) => {
-  remove(path, options);
-  if (String(path).includes('fleetiq-minimal-network-kube-'))
-    throw new Error('private deletion diagnostic');
-};
+if (${failCleanup}) {
+  const remove = fs.rmSync;
+  fs.rmSync = (path, options) => {
+    remove(path, options);
+    if (String(path).includes('fleetiq-minimal-network-kube-'))
+      throw new Error('private deletion diagnostic');
+  };
+}
+if (${failSource}) {
+  const read = fs.readFileSync;
+  let previousRead = false;
+  fs.readFileSync = (path, options) => {
+    const bytes = read(path, options);
+    if (path === ${JSON.stringify(resolve('package.json'))}) {
+      if (previousRead) return Buffer.concat([bytes, Buffer.from('source changed')]);
+      previousRead = true;
+    }
+    return bytes;
+  };
+}
 syncBuiltinESMExports();
 `,
   );
-  const result = spawnSync(
-    process.execPath,
-    [
-      ...(failCleanup ? ['--import', patch] : []),
-      'tools/manifests/minimal-demo-probe-cli.mjs',
-      '--execute',
-      '--confirm-target',
-      'fleetiq-local',
-      '--request',
-      request,
-      '--kubeconfig',
-      kubeconfig,
-    ],
-    {
-      env: { ...process.env, PATH: `${directory}:${process.env.PATH}` },
-      encoding: 'utf8',
-      timeout: 10000,
-    },
-  );
+  function run(injectFailure) {
+    return spawnSync(
+      process.execPath,
+      [
+        ...(injectFailure && (failCleanup || failSource) ? ['--import', patch] : []),
+        'tools/manifests/minimal-demo-probe-cli.mjs',
+        '--execute',
+        '--confirm-target',
+        'fleetiq-local',
+        '--request',
+        request,
+        '--kubeconfig',
+        kubeconfig,
+      ],
+      {
+        env: { ...process.env, PATH: `${directory}:${process.env.PATH}` },
+        encoding: 'utf8',
+        timeout: 10000,
+      },
+    );
+  }
+  if (neutral) {
+    const baseline = JSON.parse(run(false).stdout);
+    assert.match(baseline.binding, /^sha256:[a-f0-9]{64}$/u);
+    writeRequest({
+      ...neutralBaseline,
+      stage: 'cleanup',
+      previous: {
+        binding: baseline.binding,
+        format: baseline.format,
+        stage: 'rollback',
+        outcome: 'passed',
+        comparisonPassed: true,
+        fixtureIncarnation: ingestion.candidate,
+        history: [
+          'baseline',
+          'interrupted',
+          'recovery',
+          'baseline',
+          'candidate',
+          'rollback',
+        ],
+      },
+    });
+  }
   return {
-    ...result,
+    ...run(true),
     calls: (() => {
       try {
         return readFileSync(calls, 'utf8').trim().split('\n').map(JSON.parse);
@@ -127,4 +226,21 @@ test('a kubectl cache cleanup failure is recorded and keeps diagnostics private'
   });
   assert.match(receipt.reason, /cache cleanup failed/);
   assert.doesNotMatch(result.stdout + result.stderr, /private deletion diagnostic/);
+});
+
+test('neutral API cleanup cannot advance handoff after final source or cache verification fails', (t) => {
+  const passed = invoke(t, { version: 'v1.35.0', neutral: true });
+  assert.equal(passed.status, 0, passed.stdout + passed.stderr);
+  assert.equal(JSON.parse(passed.stdout).handoff, 'pending-listener-retirement');
+  for (const [failure, reason] of [
+    [{ failSource: true }, /source identity changed/],
+    [{ failCleanup: true }, /cache cleanup failed/],
+  ]) {
+    const result = invoke(t, { version: 'v1.35.0', neutral: true, ...failure });
+    const receipt = JSON.parse(result.stdout);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.equal(receipt.outcome, 'failed');
+    assert.match(receipt.reason, reason);
+    assert.equal(receipt.handoff, 'blocked');
+  }
 });
