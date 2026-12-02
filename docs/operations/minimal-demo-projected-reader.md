@@ -17,6 +17,10 @@ Match the verified cluster UID and pins from the passed neutral comparison.
 Confirm its listener, policies and Pods are gone before starting a fresh
 FleetIQ attempt. [Neutral fixture retirement](minimal-demo-neutral-gateway.md)
 
+Supply the existing, reviewed witness withdrawal deadline as a qualification
+input before starting the attempt. Keep the proof incomplete if that bound is
+unavailable.
+
 Use the verified registered substrate handoff with the scoped metadata audit
 policy and provider revision admitted for the target. Review the saved ordinary
 maintenance, fenced observer, admission, reviewer authority and retirement
@@ -189,13 +193,15 @@ Confirm that the launcher and exec grants are absent and server admission is
 closed. Delete the exact reader Pod using its UID precondition. The witness
 confirms the original UID is gone and the Pod remains absent. Start the
 withdrawal timer from that verified UID absence. Keep the observer Pod and its
-reviewer grant live. Within the approved qualification deadline and before
-expiry, replay the original bearer through the same exact HTTPS GET. Correlate
-401 with the observer's completed TokenReview API request. A separately
-authorized witness with a narrowly scoped TokenReview grant privately reviews
-the same original bearer. Record elapsed time and the negative authentication
-result before expiry. Withdraw the witness grant promptly. A missing review, timeout or reviewer 403 leaves the first proof
-incomplete.
+reviewer grant live. Have the witness retry the exact HTTPS GET with the
+original bearer. Require HTTP 401 from the fenced GET and a negative result
+from the witness's independent TokenReview of that same bearer. Both
+observations must occur within the supplied withdrawal deadline and before
+the original bearer expires.
+Correlate the 401 with the observer's completed TokenReview API request. The
+witness reviews the bearer privately with a narrowly scoped TokenReview grant
+and withdraws that grant promptly. A missing review, timeout or reviewer 403
+leaves the first proof incomplete.
 
 Withdraw the observer reviewer's ClusterRoleBinding separately. While the
 same observer Pod is alive, send a live comparison bearer with the intended
@@ -222,7 +228,10 @@ Retain the target registration and incarnation, exact attempt identities and
 UIDs, source and artifact pins, and the reviewed reader Pod, network policies,
 Gateway and HTTPRoute digests for both phases. Record allowed and denied
 statuses, separate withdrawal and policy retirement observations, timestamps,
-correlated audit counts and qualification limits privately off-cluster. Repeat
+correlated audit counts and qualification limits privately off-cluster. For
+original bearer withdrawal, record the applied deadline as a duration. For
+each of the fenced HTTP 401 and independent negative TokenReview, record the
+outcome and elapsed time from verified absence of the original Pod UID. Repeat
 affected live checks if a relevant render changes before merge. Record the
 ordinary Helm render byte comparison with identical inputs and whether target
 replacement was modeled. Use this evidence

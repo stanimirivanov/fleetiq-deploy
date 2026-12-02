@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import test from 'node:test';
 import { readImageArtifact } from '../ci-images.mjs';
 import { digest } from '../policy.mjs';
+import { CommandFailure, root, run } from '../process.mjs';
 import { packagingDigest } from '../sources.mjs';
 
 test('build image handoff admits only the exact candidate archive and the two reviewed image IDs', async (t) => {
@@ -43,4 +44,35 @@ test('build image handoff admits only the exact candidate archive and the two re
   writeFileSync(archive, bytes);
   writeFileSync(join(directory, 'unexpected'), 'synthetic extra bytes');
   await assert.rejects(readImageArtifact(directory, head));
+});
+
+test('image load is refused before reaching Docker outside a GitHub-hosted runner', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'fleetiq-ci-runner-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const marker = join(directory, 'docker-called');
+  writeFileSync(
+    join(directory, 'docker'),
+    '#!/bin/sh\ntouch "$FLEETIQ_TEST_DOCKER_MARKER"\nexit 1\n',
+    { mode: 0o700 },
+  );
+  const env = {
+    PATH: [directory, process.env.PATH].join(delimiter),
+    GITHUB_ACTIONS: 'true',
+    GITHUB_SHA: run('git', ['rev-parse', 'HEAD']),
+    RUNNER_TEMP: directory,
+    FLEETIQ_TEST_DOCKER_MARKER: marker,
+  };
+  const importImages = (runnerEnvironment) =>
+    run(process.execPath, [resolve(root, 'tools/ci-images.mjs'), 'import'], {
+      env: { ...env, RUNNER_ENVIRONMENT: runnerEnvironment },
+      timeout: 5000,
+    });
+  const denied = (error) => error instanceof CommandFailure && error.exitCode === 1;
+
+  for (const runnerEnvironment of ['', 'self-hosted']) {
+    assert.throws(() => importImages(runnerEnvironment), denied);
+    assert(!existsSync(marker), 'Runner validation must precede Docker');
+  }
+  assert.throws(() => importImages('github-hosted'), denied);
+  assert(existsSync(marker), 'The admitted runner must reach the Docker preflight');
 });

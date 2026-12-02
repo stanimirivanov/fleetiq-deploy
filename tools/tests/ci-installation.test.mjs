@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { parse } from 'yaml';
 import { expectedWorkflow, verifyWorkflow } from '../ci.mjs';
+import { CommandFailure, run } from '../process.mjs';
 
 const workflow = parse(expectedWorkflow);
 const groups = {
@@ -18,6 +18,7 @@ test('one application build feeds all four reviewed qualifiers with independent 
   assert.deepEqual(installation.needs, ['build', 'qualify']);
   assert.equal(installation.if, 'always()');
   assert.equal(qualify.needs, 'build');
+  for (const job of [build, qualify]) assert.equal(job['runs-on'], 'ubuntu-24.04');
   assert.equal(qualify.strategy['fail-fast'], false);
   assert.deepEqual(
     qualify.strategy.matrix.include,
@@ -72,29 +73,30 @@ test('the installation aggregate rejects failed, skipped and incomplete matrix r
     DEVELOPMENT_RECEIPT: '1234',
   };
   const evaluate = (overrides = {}) =>
-    spawnSync('bash', ['-euo', 'pipefail', '-c', gate.run], {
+    run('bash', ['-euo', 'pipefail', '-c', gate.run], {
       env: { ...process.env, ...success, ...overrides },
-      encoding: 'utf8',
       timeout: 5000,
     });
-  assert.equal(evaluate().status, 0);
+  const denied = (error) => error instanceof CommandFailure && error.exitCode === 1;
+  assert.doesNotThrow(() => evaluate());
   for (const key of ['BUILD_RESULT', 'QUALIFY_RESULT']) {
     for (const result of ['failure', 'skipped', 'cancelled', ''])
-      assert.equal(evaluate({ [key]: result }).status, 1, `${key}=${result}`);
+      assert.throws(() => evaluate({ [key]: result }), denied, `${key}=${result}`);
   }
   for (const key of Object.keys(success).slice(3)) {
-    assert.equal(evaluate({ [key]: '' }).status, 1, key);
-    assert.equal(evaluate({ [key]: '9999' }).status, 1, key);
+    assert.throws(() => evaluate({ [key]: '' }), denied, key);
+    assert.throws(() => evaluate({ [key]: '9999' }), denied, key);
   }
-  assert.equal(
-    evaluate({
-      IMAGE_ARTIFACT_ID: '',
-      DOCKER_RECEIPT: '',
-      PRODUCT_RECEIPT: '',
-      SIMULATOR_RECEIPT: '',
-      DEVELOPMENT_RECEIPT: '',
-    }).status,
-    1,
+  assert.throws(
+    () =>
+      evaluate({
+        IMAGE_ARTIFACT_ID: '',
+        DOCKER_RECEIPT: '',
+        PRODUCT_RECEIPT: '',
+        SIMULATOR_RECEIPT: '',
+        DEVELOPMENT_RECEIPT: '',
+      }),
+    denied,
   );
 });
 

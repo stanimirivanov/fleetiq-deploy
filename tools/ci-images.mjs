@@ -77,6 +77,21 @@ async function exportImages(directory, head, docker) {
 }
 
 async function importImages(directory, head, docker) {
+  const local = ownedPath(root, resolve(root, '.local'), false);
+  const localEntry = lstatSync(local, { throwIfNoEntry: false });
+  if (localEntry) {
+    assert(
+      localEntry.isDirectory(),
+      'Expected a plain local image inventory directory',
+    );
+    assert.equal(ownedPath(root, local), local);
+  }
+  const inventory = resolve(local, inventoryName);
+  assert(
+    !lstatSync(inventory, { throwIfNoEntry: false }),
+    'Image inventory already exists',
+  );
+
   const images = await readImageArtifact(directory, head);
   run(
     'docker',
@@ -86,17 +101,19 @@ async function importImages(directory, head, docker) {
     },
   );
   imageInventory(docker, images);
-  const local = resolve(root, '.local');
-  mkdirSync(local, { recursive: true });
-  assert.equal(ownedPath(root, local), local);
-  writeFileSync(resolve(local, inventoryName), `${JSON.stringify(images)}\n`, {
+  if (!localEntry) mkdirSync(local);
+  writeFileSync(inventory, `${JSON.stringify(images)}\n`, {
     flag: 'wx',
   });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    assert.equal(process.env.GITHUB_ACTIONS, 'true', 'Image transport is CI-only');
+    assert(
+      process.env.GITHUB_ACTIONS === 'true' &&
+        process.env.RUNNER_ENVIRONMENT === 'github-hosted',
+      'Image transport requires a disposable GitHub-hosted runner',
+    );
     assert(
       !process.env.GH_TOKEN,
       'Source credentials must stay in the source fetch step',
@@ -115,6 +132,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       false,
     );
     const docker = context();
+    assert.equal(
+      docker,
+      'default',
+      'Image transport requires the runner Docker context',
+    );
     const [operation] = process.argv.slice(2);
     if (operation === 'export') await exportImages(directory, head, docker);
     else if (operation === 'import') await importImages(directory, head, docker);
