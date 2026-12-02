@@ -89,45 +89,78 @@ export function structure() {
   );
   assert.deepEqual(Object.keys(workflow.on), ['pull_request']);
   assert.deepEqual(workflow.permissions, { contents: 'read' });
-  assert.deepEqual(Object.keys(workflow.jobs).sort(), [
-    'docker',
-    'packages',
-    'structural',
-  ]);
+  const requiredCommands = {
+    build: [
+      'pnpm install --frozen-lockfile',
+      'pnpm local sources',
+      'pnpm local build',
+      'node tools/ci-images.mjs export',
+    ],
+    installation: [],
+    packages: [
+      'pnpm install --frozen-lockfile',
+      'pnpm secrets:install',
+      'pnpm packages:check',
+    ],
+    qualify: [
+      'pnpm install --frozen-lockfile',
+      'pnpm secrets:install',
+      'node tools/ci-images.mjs import',
+      'pnpm development:sources',
+      'pnpm "$FLEETIQ_QUALIFIER"',
+      'node tools/ci-evidence.mjs "$FLEETIQ_GROUP"',
+    ],
+    structural: [
+      'pnpm install --frozen-lockfile',
+      'pnpm secrets:install',
+      'pnpm manifests:install',
+      'pnpm check',
+    ],
+  };
+  assert.deepEqual(
+    Object.keys(workflow.jobs).sort(),
+    Object.keys(requiredCommands).sort(),
+  );
   const expectedActions = {
     'actions/checkout': 'v7',
     'actions/setup-node': 'v7',
     'actions/upload-artifact': 'v7',
+    'actions/download-artifact': 'v7',
   };
   for (const [name, job] of Object.entries(workflow.jobs)) {
-    const steps = job.steps;
-    for (const step of steps) {
+    assert(!job['continue-on-error'] && !job.permissions);
+    for (const step of job.steps) {
       assert(!step['continue-on-error']);
       if (step.uses) {
         const [action, version] = step.uses.split('@');
         assert.equal(version, expectedActions[action], 'Unreviewed CI action');
       }
     }
-    const commands = steps.map((step) => step.run ?? '').join('\n');
-    assert(commands.includes('pnpm install --frozen-lockfile'));
-    assert(commands.includes('pnpm secrets:install'));
-    assert(
-      commands.includes(
-        name === 'docker'
-          ? 'pnpm qualify'
-          : name === 'packages'
-            ? 'pnpm packages:check'
-            : 'pnpm check',
-      ),
-    );
-    if (name === 'docker') assert(commands.includes('pnpm qualify:product'));
-    if (name === 'structural') assert(commands.includes('pnpm manifests:install'));
+    const commands = job.steps.map((step) => step.run);
+    for (const command of requiredCommands[name])
+      assert(commands.includes(command), `Missing CI command in ${name}: ${command}`);
   }
-  assert(
-    readFileSync(resolve(root, '.github/workflows/ci.yml'), 'utf8').includes(
-      'secrets.FLEETIQ_SOURCE_READ_TOKEN',
-    ),
+  const qualifierScripts = {
+    docker: 'qualify',
+    product: 'qualify:product',
+    simulator: 'qualify:simulator',
+    development: 'qualify:development',
+  };
+  assert.deepEqual(
+    workflow.jobs.qualify.strategy.matrix.include,
+    Object.entries(qualifierScripts).map(([group, script]) => ({ group, script })),
   );
+  for (const [group, script] of Object.entries(qualifierScripts))
+    assert.equal(packageFile.scripts[script], `node tools/verify.mjs ${group}`);
+  const sourceAccess = Object.values(workflow.jobs)
+    .flatMap((job) => job.steps)
+    .filter((step) => step.env?.GH_TOKEN);
+  assert.deepEqual(
+    sourceAccess.map((step) => step.run),
+    ['pnpm local sources', 'pnpm development:sources'],
+  );
+  for (const { env } of sourceAccess)
+    assert.equal(env.GH_TOKEN, `\${{ secrets.FLEETIQ_SOURCE_READ_TOKEN }}`);
   const tracked = run('git', [
     'ls-files',
     '--cached',

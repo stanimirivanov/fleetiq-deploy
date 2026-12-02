@@ -217,8 +217,10 @@ export function rejectDevelopmentImage(image) {
     'Development artifacts cannot qualify reviewed releases',
   );
 }
-export function imageInventory(docker) {
-  const images = JSON.parse(readFileSync(resolve(root, '.local/images.json')));
+export function imageInventory(
+  docker,
+  images = JSON.parse(readFileSync(resolve(root, '.local/images.json'))),
+) {
   assert.equal(
     images.packaging,
     packagingDigest(),

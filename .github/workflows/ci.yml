@@ -47,10 +47,66 @@ jobs:
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 7
-  docker:
-    name: Real HTTPS installation
+  build:
+    name: Build reviewed application images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      artifact-id: ${{ steps.images.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.18.0
+      - run: npm install --global pnpm@12.5.1 --allow-scripts=pnpm@12.5.1 --strict-allow-scripts
+      - run: pnpm install --frozen-lockfile
+      - name: Install checksum-verified Compose
+        run: node tools/install-compose.mjs
+      - name: Fetch reviewed application sources
+        run: pnpm local sources
+        env:
+          GH_TOKEN: ${{ secrets.FLEETIQ_SOURCE_READ_TOKEN }}
+      - name: Build reviewed application sources (no source credential)
+        run: pnpm local build
+      - name: Save and fingerprint the two reviewed application images
+        run: node tools/ci-images.mjs export
+      - uses: actions/upload-artifact@v7
+        id: images
+        with:
+          name: reviewed-application-images-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/reviewed-images/images.tar
+            ${{ runner.temp }}/reviewed-images/images.json
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 7
+  qualify:
+    name: Qualification (${{ matrix.group }})
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: docker
+            script: qualify
+          - group: product
+            script: qualify:product
+          - group: simulator
+            script: qualify:simulator
+          - group: development
+            script: qualify:development
+    outputs:
+      docker: ${{ steps.verified.outputs.docker }}
+      product: ${{ steps.verified.outputs.product }}
+      simulator: ${{ steps.verified.outputs.simulator }}
+      development: ${{ steps.verified.outputs.development }}
+    env:
+      FLEETIQ_GROUP: ${{ matrix.group }}
+      IMAGE_ARTIFACT_ID: ${{ needs.build.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -64,52 +120,67 @@ jobs:
       - run: pnpm secrets:install
       - name: Install checksum-verified Compose
         run: node tools/install-compose.mjs
-      - name: Fetch reviewed application sources
-        run: pnpm local sources
-        env:
-          GH_TOKEN: ${{ secrets.FLEETIQ_SOURCE_READ_TOKEN }}
+      - name: Require the build artifact ID
+        shell: bash
+        run: '[[ "$IMAGE_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]'
+      - uses: actions/download-artifact@v7
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: ${{ runner.temp }}/reviewed-images
+      - name: Load and verify reviewed application images
+        run: node tools/ci-images.mjs import
       - name: Fetch reviewed development source objects without executing source
+        if: matrix.group == 'development'
         run: pnpm development:sources
         env:
           GH_TOKEN: ${{ secrets.FLEETIQ_SOURCE_READ_TOKEN }}
-      - name: Build reviewed application sources (no source credential)
-        run: pnpm local build
-      - name: Qualify infrastructure separately from product acceptance
-        run: pnpm qualify
-      - name: Qualify installed device-to-web product with real OIDC and TCP
-        run: pnpm qualify:product
-      - name: Qualify the published simulator through normal map and Inspect
-        run: pnpm qualify:simulator
-      - name: Qualify explicit unqualified development reload separately
-        run: pnpm qualify:development
-      - name: Record development verification outcome
-        if: always()
-        run: node tools/ci-evidence.mjs development
+      - name: Run real qualification
+        run: pnpm "$FLEETIQ_QUALIFIER"
         env:
-          FLEETIQ_CI_STATUS: ${{ job.status }}
-      - name: Record job verification outcome
+          FLEETIQ_QUALIFIER: ${{ matrix.script }}
+      - name: Record qualification outcome
+        id: receipt
         if: always()
-        run: node tools/ci-evidence.mjs docker
-        env:
-          FLEETIQ_CI_STATUS: ${{ job.status }}
-      - name: Record installed product verification outcome
-        if: always()
-        run: node tools/ci-evidence.mjs product
-        env:
-          FLEETIQ_CI_STATUS: ${{ job.status }}
-      - name: Record simulator qualification outcome
-        if: always()
-        run: node tools/ci-evidence.mjs simulator
+        run: node tools/ci-evidence.mjs "$FLEETIQ_GROUP"
         env:
           FLEETIQ_CI_STATUS: ${{ job.status }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: docker-installation
+          name: ${{ matrix.group }}-installation
           path: .verification/*.json
           if-no-files-found: error
           include-hidden-files: true
+          overwrite: true
           retention-days: 7
+      - name: Report verified matrix result
+        id: verified
+        run: printf '%s=%s\n' "$FLEETIQ_GROUP" "$IMAGE_ARTIFACT_ID" >> "$GITHUB_OUTPUT"
+  installation:
+    name: Real HTTPS installation
+    needs: [build, qualify]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require all four qualification receipts for the shared build
+        shell: bash
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+          QUALIFY_RESULT: ${{ needs.qualify.result }}
+          IMAGE_ARTIFACT_ID: ${{ needs.build.outputs.artifact-id }}
+          DOCKER_RECEIPT: ${{ needs.qualify.outputs.docker }}
+          PRODUCT_RECEIPT: ${{ needs.qualify.outputs.product }}
+          SIMULATOR_RECEIPT: ${{ needs.qualify.outputs.simulator }}
+          DEVELOPMENT_RECEIPT: ${{ needs.qualify.outputs.development }}
+        run: |
+          test "$BUILD_RESULT" = success
+          test "$QUALIFY_RESULT" = success
+          [[ "$IMAGE_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          test "$DOCKER_RECEIPT" = "$IMAGE_ARTIFACT_ID"
+          test "$PRODUCT_RECEIPT" = "$IMAGE_ARTIFACT_ID"
+          test "$SIMULATOR_RECEIPT" = "$IMAGE_ARTIFACT_ID"
+          test "$DEVELOPMENT_RECEIPT" = "$IMAGE_ARTIFACT_ID"
   packages:
     name: Immutable OCI package round trip
     runs-on: ubuntu-24.04

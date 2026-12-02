@@ -195,7 +195,7 @@ test('CI parity covers omitted checks, conditional skips, weakened permissions a
     ],
     ['contents: read', 'contents: write'],
     ['on:\n  pull_request:', 'on:\n  push:'],
-    ['pnpm qualify', 'pnpm test'],
+    ['pnpm "$FLEETIQ_QUALIFIER"', 'pnpm test'],
     ['timeout-minutes: 15', 'continue-on-error: true\n    timeout-minutes: 15'],
   ])
     assert.throws(() => verifyWorkflow(expectedWorkflow.replace(...replacement)));
