@@ -24,10 +24,12 @@
     "projectionReaderGuard": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["phase", "attempt", "launcher", "witness", "worker", "audience"],
+      "required": ["phase", "attempt", "launcher", "witness", "worker"],
+      "oneOf": [{ "required": ["audience"] }, { "required": ["copiedLabelAttempt"] }],
       "properties": {
         "phase": { "enum": ["admit", "retire"] },
         "attempt": { "type": "string", "pattern": "^attempt-[0-9]{2}$" },
+        "copiedLabelAttempt": { "type": "string", "pattern": "^attempt-[0-9]{2}$" },
         "launcher": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9@._:+/-]{0,252}$"

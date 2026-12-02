@@ -3,13 +3,19 @@
 ## TL;DR
 
 Use one separately approved disposable registered target and synthetic data.
-Keep the rebuild-current Job launch gate closed. Run one bounded reader Pod
-per attempt through the installed exact HTTPS route. Prove withdrawal of the
-original Pod-bound bearer and withdrawal of the observer's reviewer grant as
-two separate events. Retain the credential-free receipt privately off-cluster.
-[Issue #177](https://github.com/stanimirivanov/fleetiq-deploy/issues/177)
+Keep the rebuild-current Job launch gate closed. Confirm neutral fixture cleanup
+on the same target. Require the exact HTTPS read from the fresh reader Pod,
+two denied direct connections and a denied copied-label control. Verify policy
+removal, rejection of the original bearer and withdrawal of reviewer authority
+separately. Retain the credential-free receipt privately off-cluster.
+[Parent issue #177](https://github.com/stanimirivanov/fleetiq-deploy/issues/177)
+· [Reader issue #180](https://github.com/stanimirivanov/fleetiq-deploy/issues/180)
 
 ## Review the preparation
+
+Match the verified cluster UID and pins from the passed neutral comparison.
+Confirm its listener, policies and Pods are gone before starting a fresh
+FleetIQ attempt. [Neutral fixture retirement](minimal-demo-neutral-gateway.md)
 
 Use the verified registered substrate handoff with the scoped metadata audit
 policy and provider revision admitted for the target. Review the saved ordinary
@@ -58,7 +64,12 @@ origin and the namespace's provider-managed `kube-root-ca.crt` for API TLS.
    and `--set-json 'projectionReader={"phase":"account","attempt":"attempt-01"}'`.
    The namespace owner creates the dedicated account and captures the
    Kubernetes create response as `ACCOUNT_CREATED_JSON` with mode 0600.
-   The namespace owner installs the matching Cilium policy.
+   The namespace owner installs the attempt policy. Its source selects the
+   exact reader label and ServiceAccount. Its egress preserves the worker
+   listener and allows TCP 8080 to the fenced observer in the exact apps
+   namespace, scoped to its workload label and ServiceAccount. Both selectors
+   exclude routine workloads. The observer retains ingress from Cilium's
+   ingress identity.
 
 3. Run the existing preflight on an explicit target and private kubeconfig.
    It verifies the registered cluster UID and the original account UID using
@@ -100,11 +111,23 @@ origin and the namespace's provider-managed `kube-root-ca.crt` for API TLS.
    ordinary maintenance manifest available for teardown.
    [Existing fence and database selection](minimal-demo-rebuild-current-pilot.md#prepare-the-protected-read)
 
-6. Render the Pod with the same fenced runtime values and overlay. Use
+6. Verify that the observer Service `fleetiq-rebuild-current-observer` has the
+   expected IPv4 ClusterIP and TCP port 8080 in the registered apps namespace.
+   Verify the Service-owned IPv4 EndpointSlice for that Service and port.
+   Confirm its Ready endpoint points to the exact live observer Pod by UID,
+   with the selected label and ServiceAccount, and that the endpoint address
+   matches the Pod IP. Save those reviewed addresses in the Pod render and
+   verify that the same Service and endpoint remain installed during the
+   read interval.
+
+   Render the Pod with the same fenced runtime values and overlay. Use
    `--show-only templates/projection-reader.yaml` and set
-   `projectionReader.phase=pod`, the attempt, the approved audience and
-   the verified worker IP in `projectionReader.gatewayAddress`. Render the
-   guard with `phase=admit` and `--set-file projectionReaderPod="$SAVED_POD"`.
+   `projectionReader.phase=pod`, the attempt, the approved audience,
+   `projectionReader.gatewayAddress` for the worker IP,
+   `projectionReader.observerServiceAddress` for the Service IP and
+   `projectionReader.observerPodAddress` for the verified EndpointSlice Pod
+   IP. Render the guard with `phase=admit` and
+   `--set-file projectionReaderPod="$SAVED_POD"`.
    Install the reviewed guard through the cluster authority. Observe admitted
    policy and binding, CEL type-check status, and dry-run the exact Pod under
    the approved launcher identity. Exercise denial of a Pod with changed
@@ -119,12 +142,39 @@ origin and the namespace's provider-managed `kube-root-ca.crt` for API TLS.
 Before the protected read interval, prepare comparison attempts with dedicated
 accounts and guards. Exercise an otherwise valid `fleetiq-projection-reader`
 token from another attempt and a Pod projecting `fleetiq-projection-reader-negative`.
-The allowed attempt must receive 200 on the exact HTTPS GET. Observe 401 for
-both credential controls. Verify the same-tenant different-property HTTPS
-path has no route to the observer. Record response status and route/policy
-observations without recording bodies, JWT claims, headers or query data.
-Use bounded metadata-only audit to account for expected kubelet and reviewer
-actions and verify zero unexpected mutation attempts in the read interval.
+Observe 401 for both credential controls. Verify the same-tenant different-property
+HTTPS path has no route to the observer.
+
+The approved Pod's log reports `observer-service`, `observer-pod` and `gateway`
+results. The direct probes use the bound private addresses on port 8080 with
+short connection and overall time limits and send no bearer. Require the
+Gateway result to show HTTP 200 and curl exit 0. Require both direct results
+to show HTTP 000, `connects=0`, `tcp=0.000000` and curl exit 7 or 28. Any
+established direct TCP connection blocks qualification, even if the transfer
+later times out.
+
+Stage the copied-label control with a separate attempt, ServiceAccount and
+launcher. Stage its account from the account render and leave its policy
+unstaged. For this Pod and its guard, set `copiedLabelAttempt` to the approved
+reader's attempt. Omit the audience from both and the observer addresses
+from the Pod render. The guard binds the exact control Pod and its label,
+keeps TokenRequest denied and grants the witness only named Pod get and log
+access. The Pod mounts only the Gateway CA and sends a credential-free
+request to the same TLS listener. Require the `copied-label` result to
+show HTTP 000, `connects=0`, `tcp=0.000000` and curl exit 7 or 28. A reached
+listener blocks qualification, including a listener that returns 401.
+
+If the neutral comparison passed and the FleetIQ checks fail, compare the live
+reader and observer labels and ServiceAccounts, applied Cilium selectors,
+Service, EndpointSlice, port and attached HTTPRoute to the reviewed renders.
+Hand persistent provider behavior and the credential-free Cilium verdict to
+infrastructure. Preserve the private receipt while the rebuild Job gate stays
+closed.
+
+Record response status and route/policy observations and omit bodies, JWT
+claims, headers and query data. Use bounded metadata-only audit to account
+for expected kubelet and reviewer actions and verify zero unexpected mutation
+attempts in the read interval.
 
 While the allowed reader is live, the independent witness privately acquires
 its original projected credential with the exact admitted `pods/exec`
@@ -137,20 +187,24 @@ whether the post-deletion request was before expiry.
 Apply the saved retired admission and RBAC render before deleting the Pod.
 Confirm that the launcher and exec grants are absent and server admission is
 closed. Delete the exact reader Pod using its UID precondition. The witness
-confirms the original UID is gone and the Pod remains absent. Keep the observer
-Pod and its reviewer grant live. Replay the original bearer before expiry
-through the same exact HTTPS GET. Correlate 401 with the observer's completed
-TokenReview API request. A separately authorized witness with a narrowly
-scoped TokenReview grant privately reviews the same original bearer and
-records the negative authentication result only. Withdraw the witness grant
-promptly. A missing review, timeout or reviewer 403 leaves the first proof
+confirms the original UID is gone and the Pod remains absent. Start the
+withdrawal timer from that verified UID absence. Keep the observer Pod and its
+reviewer grant live. Within the approved qualification deadline and before
+expiry, replay the original bearer through the same exact HTTPS GET. Correlate
+401 with the observer's completed TokenReview API request. A separately
+authorized witness with a narrowly scoped TokenReview grant privately reviews
+the same original bearer. Record elapsed time and the negative authentication
+result before expiry. Withdraw the witness grant promptly. A missing review, timeout or reviewer 403 leaves the first proof
 incomplete.
 
 Withdraw the observer reviewer's ClusterRoleBinding separately. While the
 same observer Pod is alive, send a live comparison bearer with the intended
 audience through the exact route. Verify metadata audit records a TokenReview
 403 from the authenticated observer ServiceAccount. Confirm its effective
-TokenReview grant is absent. Hold renewal if either withdrawal is incomplete.
+TokenReview grant is absent. Remove the exact attempt reader Cilium policy and
+verify its absence while the same observer remains reachable through the fenced
+Gateway. Record policy removal as a separate observation. Hold renewal if
+any withdrawal or cleanup check is incomplete.
 
 ## Retire and retain evidence
 
@@ -159,16 +213,19 @@ installation release lock. Restore the saved ordinary maintenance Gateway and
 route, then remove the dedicated Gateway TLS Secret and namespace when empty.
 Remove the reviewed application actor grant and deactivate the actor through
 the authenticated administration interface. Complete the existing read-only
-database grant, route and credential retirement checks. Delete each retired attempt ServiceAccount and policy before
-removing its closed guard. Retire each comparison Pod through the same admission
+database grant, route and credential retirement checks. Confirm each retired attempt
+ServiceAccount and policy are absent before removing its closed guard. Retire each comparison Pod through the same admission
 and authority sequence. Clear the witness's private in-memory credential handling.
 [Owner withdrawal](minimal-demo-rebuild-current-pilot.md#scoped-database-lifecycle)
 
 Retain the target registration and incarnation, exact attempt identities and
-UIDs, source and artifact pins, saved configuration digests, allowed and denied
-statuses, both withdrawal observations with timestamps and correlated audit
-counts, and qualification limits privately off-cluster. Record ordinary raw
-render parity and whether target replacement was modeled. Use this evidence
+UIDs, source and artifact pins, and the reviewed reader Pod, network policies,
+Gateway and HTTPRoute digests for both phases. Record allowed and denied
+statuses, separate withdrawal and policy retirement observations, timestamps,
+correlated audit counts and qualification limits privately off-cluster. Repeat
+affected live checks if a relevant render changes before merge. Record the
+ordinary Helm render byte comparison with identical inputs and whether target
+replacement was modeled. Use this evidence
 to review how the existing read-only operator interface can show both verdicts.
 The same-Job response-loss recovery, 15-second verdict refresh and second-operator
 proof remain in [#156](https://github.com/stanimirivanov/fleetiq-deploy/issues/156).

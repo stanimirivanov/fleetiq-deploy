@@ -209,7 +209,7 @@ for (const [label, check] of [
     checkProjectionObserver,
   ],
   [
-    'the reader is a bounded naked Pod with one explicit projected credential and one verified HTTPS destination',
+    'the reader and copied-label control bind the reviewed probe destinations and credentials',
     checkProjectionReaderPod,
   ],
   [
@@ -223,6 +223,140 @@ for (const [label, check] of [
     assert.equal(schemas, resources);
   });
 }
+
+test('manifest qualification rejects a weakened reader egress policy', () => {
+  const cases = [
+    [
+      'source attempt label',
+      (spec) => delete spec.endpointSelector.matchLabels['app.kubernetes.io/name'],
+    ],
+    [
+      'source ServiceAccount',
+      (spec) =>
+        delete spec.endpointSelector.matchLabels['io.cilium.k8s.policy.serviceaccount'],
+    ],
+    [
+      'source routine exclusion',
+      (spec) => delete spec.endpointSelector.matchExpressions,
+    ],
+    [
+      'destination namespace',
+      (spec) =>
+        delete spec.egress[1].toEndpoints[0].matchLabels[
+          'k8s:io.kubernetes.pod.namespace'
+        ],
+    ],
+    [
+      'destination workload label',
+      (spec) =>
+        delete spec.egress[1].toEndpoints[0].matchLabels['app.kubernetes.io/name'],
+    ],
+    [
+      'destination ServiceAccount',
+      (spec) =>
+        delete spec.egress[1].toEndpoints[0].matchLabels[
+          'io.cilium.k8s.policy.serviceaccount'
+        ],
+    ],
+    [
+      'destination routine exclusion',
+      (spec) => delete spec.egress[1].toEndpoints[0].matchExpressions,
+    ],
+    [
+      'added backend port',
+      (spec) => spec.egress[1].toPorts[0].ports.push({ port: '8081', protocol: 'TCP' }),
+    ],
+    [
+      'changed protocol',
+      (spec) => {
+        spec.egress[1].toPorts[0].ports[0].protocol = 'UDP';
+      },
+    ],
+    ['extra egress', (spec) => spec.egress.push({ toEntities: ['all'] })],
+  ];
+  for (const [label, mutate] of cases) {
+    const weakened = {
+      ...tools,
+      helm(args) {
+        const output = tools.helm(args);
+        const rendered = documents(output);
+        const network = rendered.find(({ kind }) => kind === 'CiliumNetworkPolicy');
+        if (!network) return output;
+        mutate(network.spec);
+        return rendered.map((resource) => stringify(resource)).join('---\n');
+      },
+    };
+    assert.throws(
+      () => checkProjectionReaderPod(weakened, 'qual-projection-177-apps'),
+      /exact reader egress policy/u,
+      label,
+    );
+  }
+});
+
+test('manifest qualification rejects a changed direct probe or copied-label request', () => {
+  const cases = [
+    [
+      'direct service address',
+      (pod) => {
+        if (pod.metadata.name.endsWith('attempt-01'))
+          pod.spec.containers[0].args[2] = 'http://10.96.40.2:8081/';
+      },
+    ],
+    [
+      'copied-label ServiceAccount',
+      (pod) => {
+        if (pod.metadata.name.endsWith('attempt-04'))
+          pod.spec.serviceAccountName = 'fleetiq-projection-reader-attempt-01';
+      },
+    ],
+  ];
+  for (const [label, mutate] of cases) {
+    const weakened = {
+      ...tools,
+      helm(args) {
+        const output = tools.helm(args);
+        const rendered = documents(output);
+        const pod = rendered.find(({ kind }) => kind === 'Pod');
+        if (!pod) return output;
+        mutate(pod);
+        return rendered.map((resource) => stringify(resource)).join('---\n');
+      },
+    };
+    assert.throws(
+      () => checkProjectionReaderPod(weakened, 'qual-projection-177-apps'),
+      /reviewed (reader direct probes|copied-label control)/u,
+      label,
+    );
+  }
+});
+
+test('manifest qualification rejects witness exec on the copied-label control', () => {
+  const weakened = {
+    ...tools,
+    helm(args) {
+      const output = tools.helm(args);
+      if (!args.some((arg) => arg.includes('"copiedLabelAttempt":"attempt-01"')))
+        return output;
+      const resources = documents(output);
+      const witness = resources.find(
+        ({ kind, metadata }) => kind === 'Role' && metadata.name.endsWith('-witness'),
+      );
+      if (!witness) return output;
+      witness.rules.push({
+        apiGroups: [''],
+        resources: ['pods/exec'],
+        resourceNames: ['fleetiq-projection-reader-attempt-04'],
+        verbs: ['create', 'get'],
+      });
+      return resources.map((resource) => stringify(resource)).join('---\n');
+    },
+  };
+  assert.throws(
+    () => checkProjectionReaderControls(weakened, 'qual-projection-177-apps'),
+    /reviewed reader grants/u,
+  );
+});
 
 test('manifest qualification rejects broadening the projected reader Gateway attachment', () => {
   const weakened = {

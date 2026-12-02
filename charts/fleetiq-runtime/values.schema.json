@@ -36,13 +36,37 @@
         "audience": {
           "enum": ["fleetiq-projection-reader", "fleetiq-projection-reader-negative"]
         },
-        "gatewayAddress": { "type": "string", "format": "ipv4" }
+        "gatewayAddress": { "type": "string", "format": "ipv4" },
+        "observerServiceAddress": { "type": "string", "format": "ipv4" },
+        "observerPodAddress": { "type": "string", "format": "ipv4" },
+        "copiedLabelAttempt": { "type": "string", "pattern": "^attempt-[0-9]{2}$" }
       },
       "if": { "properties": { "phase": { "const": "pod" } } },
-      "then": { "required": ["audience", "gatewayAddress"] },
+      "then": {
+        "required": ["gatewayAddress"],
+        "if": { "required": ["copiedLabelAttempt"] },
+        "then": {
+          "not": {
+            "anyOf": [
+              { "required": ["audience"] },
+              { "required": ["observerServiceAddress"] },
+              { "required": ["observerPodAddress"] }
+            ]
+          }
+        },
+        "else": {
+          "required": ["audience", "observerServiceAddress", "observerPodAddress"]
+        }
+      },
       "else": {
         "not": {
-          "anyOf": [{ "required": ["audience"] }, { "required": ["gatewayAddress"] }]
+          "anyOf": [
+            { "required": ["audience"] },
+            { "required": ["gatewayAddress"] },
+            { "required": ["observerServiceAddress"] },
+            { "required": ["observerPodAddress"] },
+            { "required": ["copiedLabelAttempt"] }
+          ]
         }
       }
     },

@@ -26,6 +26,10 @@ the keys, list order and scalar values of the saved Pod.
 {{- end }}
 {{- $pod := printf "fleetiq-projection-reader-%s" $inputs.attempt }}
 {{- $name := printf "%s-%s" .Release.Namespace $pod }}
+{{- $copiedLabel := $inputs.copiedLabelAttempt }}
+{{- if and $copiedLabel (eq $inputs.attempt $copiedLabel) }}
+{{- fail "The copied-label guard requires a different ServiceAccount" }}
+{{- end }}
 {{- $admitted := eq $inputs.phase "admit" }}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -81,8 +85,18 @@ spec:
     {{- end }}
     {{- $spec := $manifest.spec }}
     {{- $reader := first $spec.containers }}
-    {{- if not (and (eq (len $spec.containers) 1) (eq (len $spec.volumes) 1) (eq (len (first $spec.volumes).projected.sources) 2) (eq (first (first $spec.volumes).projected.sources).serviceAccountToken.audience $inputs.audience)) }}
-    {{- fail "The reader Pod render must carry only the reviewed reader credential and trust" }}
+    {{- if not (and (eq (len $spec.containers) 1) (eq (len $spec.volumes) 1)) }}
+    {{- fail "The reader Pod render requires one reviewed container and volume" }}
+    {{- end }}
+    {{- $expectedLabel := $pod }}
+    {{- $sources := list (dict "configMap" (dict "name" "fleetiq-projection-reader-gateway-ca" "items" (list (dict "key" "ca.crt" "path" "ca.crt")))) }}
+    {{- if $copiedLabel }}
+    {{- $expectedLabel = printf "fleetiq-projection-reader-%s" $copiedLabel }}
+    {{- else }}
+    {{- $sources = prepend $sources (dict "serviceAccountToken" (dict "audience" $inputs.audience "expirationSeconds" 600 "path" "token")) }}
+    {{- end }}
+    {{- if not (and (eq (dig "metadata" "labels" "app.kubernetes.io/name" "" $manifest) $expectedLabel) (eq (toJson (first $spec.volumes).projected.sources) (toJson $sources))) }}
+    {{- fail "The reader Pod render must carry only the reviewed identity and trust" }}
     {{- end }}
     # Kubernetes core defaults materialize before validation. Only their inert
     # values and the saved Pod's reviewed workload fields are allowed here.
@@ -141,7 +155,8 @@ spec:
                 'securityContext', 'resources', 'terminationMessagePath', 'terminationMessagePolicy']))) ||
            (request.operation == 'UPDATE' &&
             variables.reviewObject.spec == variables.priorObject.spec &&
-            variables.reviewObject.metadata.labels == variables.priorObject.metadata.labels))) ||
+            variables.reviewObject.metadata.labels == variables.priorObject.metadata.labels)))
+        {{- if not $copiedLabel }} ||
         (request.resource.resource == 'serviceaccounts' &&
           request.userInfo.username == {{ printf "system:node:%s" $inputs.worker | quote }} &&
           variables.reviewObject.spec.audiences == [{{ $inputs.audience | quote }}] &&
@@ -158,6 +173,7 @@ spec:
           variables.reviewObject.command == ['cat', '/etc/fleetiq/projection-reader/token'] &&
           !(has(variables.reviewObject.stdin) && variables.reviewObject.stdin) &&
           !(has(variables.reviewObject.tty) && variables.reviewObject.tty))
+        {{- end }}
       message: Only the reviewed naked reader, its kubelet projection and its independent credential witness are admitted
     {{- else }}
     - expression: 'false'
@@ -206,10 +222,12 @@ rules:
     resources: [pods/log]
     resourceNames: [{{ $pod }}]
     verbs: [get]
+  {{- if not $copiedLabel }}
   - apiGroups: ['']
     resources: [pods/exec]
     resourceNames: [{{ $pod }}]
     verbs: [create, get]
+  {{- end }}
   {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1

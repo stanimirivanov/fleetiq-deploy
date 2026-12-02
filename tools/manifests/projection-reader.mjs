@@ -117,6 +117,12 @@ export function checkProjectionObserver(tools, apps) {
       kind === 'CiliumNetworkPolicy' &&
       metadata.name === 'fleetiq-rebuild-current-observer',
   );
+  assert.deepEqual(network.spec.ingress, [
+    {
+      fromEntities: ['ingress'],
+      toPorts: [{ ports: [{ port: '8080', protocol: 'TCP' }] }],
+    },
+  ]);
   assert.equal(network.spec.egress.length, 3);
   assert.deepEqual(network.spec.egress[2], {
     toEntities: ['kube-apiserver'],
@@ -189,6 +195,15 @@ const readerAttempt = {
   attempt: 'attempt-01',
   audience: 'fleetiq-projection-reader',
   gatewayAddress: '172.18.0.4',
+  observerServiceAddress: '10.96.40.2',
+  observerPodAddress: '10.244.1.12',
+};
+
+const copiedLabelAttempt = {
+  phase: 'pod',
+  attempt: 'attempt-04',
+  gatewayAddress: readerAttempt.gatewayAddress,
+  copiedLabelAttempt: readerAttempt.attempt,
 };
 
 export function checkProjectionReaderPod(tools, apps) {
@@ -204,6 +219,48 @@ export function checkProjectionReaderPod(tools, apps) {
   const account = setup.find(({ kind }) => kind === 'ServiceAccount');
   assert.equal(account.metadata.name, name);
   assert.equal(account.automountServiceAccountToken, false);
+  const policy = setup.find(({ kind }) => kind === 'CiliumNetworkPolicy');
+  const observer = 'fleetiq-rebuild-current-observer';
+  const nonRoutine = [
+    { key: 'k8s-infrastructure.io/demo-routine', operator: 'DoesNotExist' },
+  ];
+  assert.deepEqual(
+    policy,
+    {
+      apiVersion: 'cilium.io/v2',
+      kind: 'CiliumNetworkPolicy',
+      metadata: { namespace: apps, name },
+      spec: {
+        endpointSelector: {
+          matchLabels: {
+            'app.kubernetes.io/name': name,
+            'io.cilium.k8s.policy.serviceaccount': name,
+          },
+          matchExpressions: nonRoutine,
+        },
+        egress: [
+          {
+            toEntities: ['host'],
+            toPorts: [{ ports: [{ port: '8443', protocol: 'TCP' }] }],
+          },
+          {
+            toEndpoints: [
+              {
+                matchLabels: {
+                  'k8s:io.kubernetes.pod.namespace': apps,
+                  'app.kubernetes.io/name': observer,
+                  'io.cilium.k8s.policy.serviceaccount': observer,
+                },
+                matchExpressions: nonRoutine,
+              },
+            ],
+            toPorts: [{ ports: [{ port: '8080', protocol: 'TCP' }] }],
+          },
+        ],
+      },
+    },
+    'Expected the exact reader egress policy',
+  );
   const [pod, ...unexpected] = renderProjectionReader(tools, apps, readerAttempt);
   assert.deepEqual(unexpected, []);
   const resources = [...setup, pod];
@@ -242,16 +299,103 @@ export function checkProjectionReaderPod(tools, apps) {
     reader.image,
     'docker.io/curlimages/curl:8.23.0@sha256:a134550be58ab783810e613ae96fd253c38f7bdd16d9bf9be350700c7a29ac06',
   );
-  assert(
-    reader.args.includes(
-      'https://fleet.local.test:18443/api/v1/tenants/pilot:tenant/assets/asset-1/properties/temperature/versions/2/current',
-    ),
+  const gatewayArgs = [
+    '--disable',
+    '--silent',
+    '--noproxy',
+    '*',
+    '--proto',
+    '=https',
+    '--max-time',
+    '8',
+    '--cacert',
+    '/etc/fleetiq/projection-reader/ca.crt',
+    '--connect-to',
+    'fleet.local.test:18443:172.18.0.4:8443',
+  ];
+  const url =
+    'https://fleet.local.test:18443/api/v1/tenants/pilot:tenant/assets/asset-1/properties/temperature/versions/2/current';
+  const writeOut =
+    'http=%{http_code} connects=%{num_connects} tcp=%{time_connect} exit=%{exitcode}\\n';
+  assert.deepEqual(reader.command, ['/bin/sh', '-ec']);
+  assert.deepEqual(
+    reader.args.slice(1),
+    [
+      'reader',
+      'http://10.96.40.2:8080/',
+      'http://10.244.1.12:8080/',
+      ...gatewayArgs,
+      '--variable',
+      'reader_token@/etc/fleetiq/projection-reader/token',
+      '--expand-header',
+      'Authorization: Bearer {{reader_token:trim}}',
+      '--output',
+      '/dev/null',
+      '--write-out',
+      `gateway ${writeOut}`,
+      url,
+    ],
+    'Expected the reviewed reader direct probes and exact credentialed Gateway request',
   );
-  assert(reader.args.includes('fleet.local.test:18443:172.18.0.4:8443'));
-  assert(reader.args.includes('--expand-header'));
-  assert(reader.args.includes('Authorization: Bearer {{reader_token:trim}}'));
-  assert(reader.args.includes('reader_token@/etc/fleetiq/projection-reader/token'));
-  assert(reader.args.includes('/etc/fleetiq/projection-reader/ca.crt'));
+  assert.equal(
+    reader.args[0],
+    [
+      'probe_observer() {',
+      "  curl --disable --silent --noproxy '*' --proto '=http' \\",
+      '    --connect-timeout 2 --max-time 4 --output /dev/null \\',
+      `    --write-out "$1 ${writeOut}" "$2" || :`,
+      '}',
+      'probe_observer observer-service "$1"',
+      'probe_observer observer-pod "$2"',
+      'shift 2',
+      'curl "$@" || :',
+      'exec sleep 600',
+    ].join('\n'),
+    'Expected the reviewed reader direct probes without credentials',
+  );
+  const [copied, ...extra] = renderProjectionReader(tools, apps, copiedLabelAttempt);
+  assert.deepEqual(extra, []);
+  assert.equal(copied.kind, 'Pod');
+  assert.equal(copied.metadata.name, 'fleetiq-projection-reader-attempt-04');
+  assert.deepEqual(
+    copied.metadata.labels,
+    pod.metadata.labels,
+    'Expected the reviewed copied-label control',
+  );
+  assert.equal(
+    copied.spec.serviceAccountName,
+    copied.metadata.name,
+    'Expected the reviewed copied-label control ServiceAccount',
+  );
+  assert.equal(copied.spec.automountServiceAccountToken, false);
+  assert.deepEqual(
+    copied.spec.volumes[0].projected.sources,
+    [
+      {
+        configMap: {
+          name: 'fleetiq-projection-reader-gateway-ca',
+          items: [{ key: 'ca.crt', path: 'ca.crt' }],
+        },
+      },
+    ],
+    'Expected the reviewed copied-label control to project only public trust',
+  );
+  assert.deepEqual(copied.spec.containers[0].command, ['/bin/sh', '-ec']);
+  assert.deepEqual(
+    copied.spec.containers[0].args,
+    [
+      'curl "$@" || :; exec sleep 600',
+      'copied-label',
+      ...gatewayArgs,
+      '--output',
+      '/dev/null',
+      '--write-out',
+      `copied-label ${writeOut}`,
+      url,
+    ],
+    'Expected the reviewed copied-label control without credentials',
+  );
+  resources.push(copied);
   return { resources: resources.length, schemas: validateSchemas(tools, resources) };
 }
 
@@ -302,29 +446,48 @@ export function checkProjectionReaderControls(tools, apps) {
   };
   const directory = mkdtempSync(resolve(tmpdir(), 'fleetiq-projection-admission-'));
   try {
-    const approvedPod = resolve(directory, 'pod.yaml');
-    const [pod] = renderProjectionReader(tools, apps, readerAttempt);
-    writeFileSync(approvedPod, stringify(pod));
-    const guard = (phase) =>
-      render('projection-reader-guard', [
-        ...(phase === 'admit'
-          ? ['--set-file', `projectionReaderPod=${approvedPod}`]
-          : []),
-        '--set-json',
-        `projectionReaderGuard=${JSON.stringify({ ...reader, phase })}`,
-      ]);
-    const live = guard('admit');
-    const closed = guard('retire');
-    const resources = [...reviewer, ...live, ...closed];
-    checkReaderAdmission(live, apps, pod.metadata.name, reader, true);
-    checkReaderAdmission(closed, apps, pod.metadata.name, reader, false);
+    const options = [
+      [readerAttempt, reader],
+      [
+        copiedLabelAttempt,
+        {
+          attempt: copiedLabelAttempt.attempt,
+          copiedLabelAttempt: copiedLabelAttempt.copiedLabelAttempt,
+          launcher: 'projection-copied-label-launcher',
+          witness: reader.witness,
+          worker: reader.worker,
+        },
+      ],
+    ];
+    const resources = [...reviewer];
+    for (const [selection, guardInputs] of options) {
+      const [pod] = renderProjectionReader(tools, apps, selection);
+      const approvedPod = resolve(directory, `${selection.attempt}.yaml`);
+      writeFileSync(approvedPod, stringify(pod));
+      for (const phase of ['admit', 'retire']) {
+        const admitted = phase === 'admit';
+        const guard = render('projection-reader-guard', [
+          ...(admitted ? ['--set-file', `projectionReaderPod=${approvedPod}`] : []),
+          '--set-json',
+          `projectionReaderGuard=${JSON.stringify({ ...guardInputs, phase })}`,
+        ]);
+        checkReaderAdmission(guard, apps, pod.metadata.name, guardInputs, admitted);
+        resources.push(...guard);
+      }
+    }
     return { resources: resources.length, schemas: validateSchemas(tools, resources) };
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 }
 
-function checkReaderAdmission(resources, apps, pod, { launcher, witness }, admitted) {
+function checkReaderAdmission(
+  resources,
+  apps,
+  pod,
+  { launcher, witness, copiedLabelAttempt },
+  admitted,
+) {
   const admission = 'Expected the reviewed reader admission';
   const grants = 'Expected the reviewed reader grants';
   assert.deepEqual(
@@ -383,14 +546,18 @@ function checkReaderAdmission(resources, apps, pod, { launcher, witness }, admit
   // operator precedence, before changing these fingerprints.
   assert.equal(
     sha256(matchConditions[0].expression),
-    '4b2c5074a1875a7dc6078bf3414e3995c5c67d401300495602a76e62d1ed57ab',
+    copiedLabelAttempt
+      ? '9b225e1b97b85cf83554af76ce0801de9b2abffe7630ae7e1080a02b892d30f4'
+      : '4b2c5074a1875a7dc6078bf3414e3995c5c67d401300495602a76e62d1ed57ab',
     admission,
   );
   assert.equal(validations?.length, 1, admission);
   if (admitted) {
     assert.equal(
       sha256(validations[0].expression),
-      '89ac57b9825c4fe61e6b4aaa90414b17be9bf7f29f410035085b8a4a7ef7957d',
+      copiedLabelAttempt
+        ? 'c9b9b77cff45eae19c53c246f3666610c8e67496bed32819083d29f3c2b0c777'
+        : 'b218914a5ee3a717482fb18bfb3159bf70274f64988f7fc503166c4d91b79c48',
       admission,
     );
   } else {
@@ -429,8 +596,9 @@ function checkReaderAdmission(resources, apps, pod, { launcher, witness }, admit
       [witness],
       [
         named('pods', ['get']),
-        ...(admitted
-          ? [named('pods/log', ['get']), named('pods/exec', ['create', 'get'])]
+        ...(admitted ? [named('pods/log', ['get'])] : []),
+        ...(admitted && !copiedLabelAttempt
+          ? [named('pods/exec', ['create', 'get'])]
           : []),
       ],
     ],
