@@ -30,6 +30,7 @@ const uid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u;
 const digest = /^sha256:[a-f0-9]{64}$/u;
 const hostname =
   /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
+const registeredKindTarget = /^[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const objectName = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 const imageDigest = (imageID) =>
   imageID
@@ -772,7 +773,7 @@ const requiredFollowOn = [
 
 /** Produce only the opt-in Helm overlay after checking recorded and live identities. */
 export function preflightProjectedReader(
-  { handoff, account, clusterName, attempt },
+  { handoff, account, clusterName, attempt, witness },
   kube,
 ) {
   const { target } = handoff;
@@ -782,7 +783,7 @@ export function preflightProjectedReader(
       /^[a-f0-9]{40}$/u.test(handoff.providerRevision) &&
       handoff.capabilities?.audit &&
       typeof target?.registration === 'string' &&
-      objectName.test(target.registration) &&
+      registeredKindTarget.test(target.registration) &&
       clusterName === target.clusterName &&
       handoff.context === `kind-${clusterName}` &&
       uid.test(target.kubeSystemUid),
@@ -791,6 +792,21 @@ export function preflightProjectedReader(
   assert(/^attempt-[0-9]{2}$/u.test(attempt), 'Select the exact reader attempt');
   const { apps } = demoNamespaces(handoff.consumer);
   const name = `fleetiq-projection-reader-${attempt}`;
+  const metadataUsers = handoff.capabilities.audit.scope?.metadataUsers;
+  const audited = [
+    `system:node:${clusterName}-worker`,
+    `system:serviceaccount:${apps}:${name}`,
+    `system:serviceaccount:${apps}:fleetiq-rebuild-current-observer`,
+  ];
+  assert(
+    Array.isArray(metadataUsers) &&
+      typeof witness === 'string' &&
+      /^[A-Za-z0-9][A-Za-z0-9@._:+/-]{0,252}$/u.test(witness) &&
+      witness !== 'system:anonymous' &&
+      !audited.includes(witness) &&
+      [...audited, witness].every((principal) => metadataUsers.includes(principal)),
+    'Registered metadata audit scope must include the worker kubelet, selected reader, reviewer and independent witness',
+  );
   function isReaderIdentity(resource) {
     return (
       resource?.apiVersion === 'v1' &&

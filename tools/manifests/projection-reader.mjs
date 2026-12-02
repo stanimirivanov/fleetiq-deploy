@@ -5,43 +5,47 @@ import { resolve } from 'node:path';
 import { stringify } from 'yaml';
 import { root } from '../process.mjs';
 import { documents, validateSchemas } from './render.mjs';
-import { toolsLock } from './toolchain.mjs';
+import { sha256, toolsLock } from './toolchain.mjs';
 
 const file = (...parts) => resolve(root, ...parts);
 
-export function checkProjectionObserver(tools, apps) {
-  const base = [
-    'template',
-    'fleetiq',
-    file('charts/fleetiq-runtime'),
-    '--namespace',
-    apps,
-    '--kube-version',
-    toolsLock.kubernetes,
-    '-f',
-    file('environments/local-preview/runtime.yaml'),
-    '-f',
-    file('environments/qualified-local-preview/runtime.yaml'),
-    '-f',
-    file('environments/minimal-demo/runtime.yaml'),
-    '--set',
-    'maintenance=true,network.oidcCidrs={172.18.0.4/32}',
-  ];
-  const clusterUid = '5bea20f1-c9e2-459b-9980-dd3c0021bcce';
-  const serviceAccountUid = 'ac94f079-4ac8-4086-b4e7-cf747d124c85';
-  const resources = documents(
+function renderProjectedRuntime(tools, apps, flags = []) {
+  const observer = {
+    tenant: 'pilot:tenant',
+    asset: 'asset-1',
+    property: 'temperature',
+    version: 2,
+    tokenReview: {
+      clusterUid: '5bea20f1-c9e2-459b-9980-dd3c0021bcce',
+      serviceAccountUid: 'ac94f079-4ac8-4086-b4e7-cf747d124c85',
+    },
+  };
+  return documents(
     tools.helm([
-      ...base,
+      'template',
+      'fleetiq',
+      file('charts/fleetiq-runtime'),
+      '--namespace',
+      apps,
+      '--kube-version',
+      toolsLock.kubernetes,
+      '-f',
+      file('environments/local-preview/runtime.yaml'),
+      '-f',
+      file('environments/qualified-local-preview/runtime.yaml'),
+      '-f',
+      file('environments/minimal-demo/runtime.yaml'),
+      '--set',
+      'maintenance=true,network.oidcCidrs={172.18.0.4/32}',
       '--set-json',
-      `rebuildCurrentObserver=${JSON.stringify({
-        tenant: 'pilot:tenant',
-        asset: 'asset-1',
-        property: 'temperature',
-        version: 2,
-        tokenReview: { clusterUid, serviceAccountUid },
-      })}`,
+      `rebuildCurrentObserver=${JSON.stringify(observer)}`,
+      ...flags,
     ]),
   );
+}
+
+export function checkProjectionObserver(tools, apps) {
+  const resources = renderProjectedRuntime(tools, apps);
   const network = resources.find(
     ({ kind, metadata }) =>
       kind === 'CiliumNetworkPolicy' &&
@@ -77,8 +81,10 @@ export function checkProjectionObserver(tools, apps) {
       FLEETIQ_KUBERNETES_TOKEN_REVIEW_CA_BUNDLE: '/etc/fleetiq/token-review/ca.crt',
       FLEETIQ_KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_FILE:
         '/etc/fleetiq/token-review/token',
-      FLEETIQ_KUBERNETES_TOKEN_REVIEW_IDENTITY_AUTHORITY: `kubernetes:${clusterUid}`,
-      FLEETIQ_KUBERNETES_TOKEN_REVIEW_SERVICE_ACCOUNT_UID: serviceAccountUid,
+      FLEETIQ_KUBERNETES_TOKEN_REVIEW_IDENTITY_AUTHORITY:
+        'kubernetes:5bea20f1-c9e2-459b-9980-dd3c0021bcce',
+      FLEETIQ_KUBERNETES_TOKEN_REVIEW_SERVICE_ACCOUNT_UID:
+        'ac94f079-4ac8-4086-b4e7-cf747d124c85',
       FLEETIQ_KUBERNETES_TOKEN_REVIEW_AUDIENCE: 'fleetiq-projection-reader',
     });
     assert.equal(
@@ -104,34 +110,12 @@ export function checkProjectionObserver(tools, apps) {
 }
 
 function renderProjectionReader(tools, apps, projectionReader) {
-  const base = [
-    'template',
-    'fleetiq',
-    file('charts/fleetiq-runtime'),
-    '--namespace',
-    apps,
-    '--kube-version',
-    toolsLock.kubernetes,
-    '-f',
-    file('environments/local-preview/runtime.yaml'),
-    '-f',
-    file('environments/qualified-local-preview/runtime.yaml'),
-    '-f',
-    file('environments/minimal-demo/runtime.yaml'),
-    '--set',
-    'maintenance=true',
+  return renderProjectedRuntime(tools, apps, [
+    '--show-only',
+    'templates/projection-reader.yaml',
     '--set-json',
-    'rebuildCurrentObserver={"tenant":"pilot:tenant","asset":"asset-1","property":"temperature","version":2,"tokenReview":{"clusterUid":"5bea20f1-c9e2-459b-9980-dd3c0021bcce","serviceAccountUid":"ac94f079-4ac8-4086-b4e7-cf747d124c85"}}',
-  ];
-  return documents(
-    tools.helm([
-      ...base,
-      '--show-only',
-      'templates/projection-reader.yaml',
-      '--set-json',
-      `projectionReader=${JSON.stringify(projectionReader)}`,
-    ]),
-  );
+    `projectionReader=${JSON.stringify(projectionReader)}`,
+  ]);
 }
 
 const readerAttempt = {
@@ -164,6 +148,9 @@ export function checkProjectionReaderPod(tools, apps) {
   assert.equal(pod.spec.activeDeadlineSeconds, 600);
   assert.equal(pod.spec.automountServiceAccountToken, false);
   assert.equal(pod.spec.serviceAccountName, name);
+  assert.equal(pod.spec.resources, undefined);
+  assert.equal(pod.metadata.annotations, undefined);
+  assert.equal(pod.metadata.finalizers, undefined);
   assert.deepEqual(pod.spec.volumes[0].projected.sources, [
     {
       serviceAccountToken: {
@@ -181,6 +168,10 @@ export function checkProjectionReaderPod(tools, apps) {
   ]);
   const [reader] = pod.spec.containers;
   assert.equal(pod.spec.containers.length, 1);
+  assert.deepEqual(reader.resources, {
+    requests: { cpu: '25m', memory: '16Mi' },
+    limits: { cpu: '100m', memory: '32Mi' },
+  });
   assert.equal(
     reader.image,
     'docker.io/curlimages/curl:8.23.0@sha256:a134550be58ab783810e613ae96fd253c38f7bdd16d9bf9be350700c7a29ac06',
@@ -259,60 +250,141 @@ export function checkProjectionReaderControls(tools, apps) {
     const live = guard('admit');
     const closed = guard('retire');
     const resources = [...reviewer, ...live, ...closed];
-    assert(!live.some(({ kind }) => kind.startsWith('Cluster') || kind === 'Job'));
-    const name = `${apps}-fleetiq-projection-reader-attempt-01`;
-    const policy = live.find(({ kind }) => kind === 'ValidatingAdmissionPolicy');
-    assert.equal(policy.metadata.name, name);
-    assert.equal(policy.spec.failurePolicy, 'Fail');
-    assert(
-      policy.spec.matchConstraints.resourceRules.some(({ resources }) =>
-        resources.includes('serviceaccounts/token'),
-      ),
-    );
-    assert(
-      policy.spec.matchConstraints.resourceRules.some(({ resources }) =>
-        resources.includes('pods/exec'),
-      ),
-    );
-    const binding = live.find(
-      ({ kind }) => kind === 'ValidatingAdmissionPolicyBinding',
-    );
-    assert.deepEqual(binding.spec.validationActions, ['Deny']);
-    assert.deepEqual(binding.spec.matchResources.namespaceSelector.matchLabels, {
-      'kubernetes.io/metadata.name': apps,
-    });
-    assert.equal(
-      closed.find(({ kind }) => kind === 'ValidatingAdmissionPolicy').spec
-        .validations[0].expression,
-      'false',
-    );
-    assert(
-      live
-        .filter(({ kind }) => kind === 'RoleBinding')
-        .every(({ subjects }) => subjects.length === 1),
-    );
-    assert.deepEqual(
-      closed.find(
-        ({ kind, metadata }) =>
-          kind === 'RoleBinding' && metadata.name.endsWith('-launcher'),
-      ).subjects,
-      [],
-    );
-    assert.deepEqual(
-      closed.find(
-        ({ kind, metadata }) => kind === 'Role' && metadata.name.endsWith('-witness'),
-      ).rules,
-      [
-        {
-          apiGroups: [''],
-          resources: ['pods'],
-          resourceNames: [pod.metadata.name],
-          verbs: ['get'],
-        },
-      ],
-    );
+    checkReaderAdmission(live, apps, pod.metadata.name, reader, true);
+    checkReaderAdmission(closed, apps, pod.metadata.name, reader, false);
     return { resources: resources.length, schemas: validateSchemas(tools, resources) };
   } finally {
     rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+function checkReaderAdmission(resources, apps, pod, { launcher, witness }, admitted) {
+  const admission = 'Expected the reviewed reader admission';
+  const grants = 'Expected the reviewed reader grants';
+  assert.deepEqual(
+    resources.map(({ kind }) => kind).sort(),
+    [
+      'Role',
+      'Role',
+      'RoleBinding',
+      'RoleBinding',
+      'ValidatingAdmissionPolicy',
+      'ValidatingAdmissionPolicyBinding',
+    ],
+    admission,
+  );
+  const namespacePolicy = `${apps}-${pod}`;
+  const policy = resources.find(({ kind }) => kind === 'ValidatingAdmissionPolicy');
+  assert.equal(policy.metadata.name, namespacePolicy, admission);
+  const { matchConditions, validations, ...spec } = policy.spec;
+  const core = { apiGroups: [''], apiVersions: ['v1'] };
+  assert.deepEqual(
+    spec,
+    {
+      failurePolicy: 'Fail',
+      matchConstraints: {
+        resourceRules: [
+          { ...core, operations: ['CREATE', 'UPDATE'], resources: ['pods', 'secrets'] },
+          { ...core, operations: ['CREATE'], resources: ['serviceaccounts/token'] },
+          {
+            ...core,
+            operations: ['CONNECT', 'CREATE', 'UPDATE', 'DELETE'],
+            resources: [
+              'pods/exec',
+              'pods/attach',
+              'pods/portforward',
+              'pods/proxy',
+              'pods/ephemeralcontainers',
+              'pods/resize',
+            ],
+          },
+          ...(admitted
+            ? [{ ...core, operations: ['UPDATE'], resources: ['pods/status'] }]
+            : []),
+        ],
+      },
+      variables: [
+        { name: 'reviewObject', expression: 'dyn(object)' },
+        { name: 'priorObject', expression: 'dyn(oldObject)' },
+      ],
+    },
+    admission,
+  );
+  assert.equal(matchConditions?.length, 1, admission);
+  assert.equal(matchConditions[0].name, 'named-reader-and-its-credential', admission);
+  // Pin the reviewed CEL for this concrete fixture without duplicating the rule.
+  // Changes must review the full rendered condition and validation, including
+  // operator precedence, before changing these fingerprints.
+  assert.equal(
+    sha256(matchConditions[0].expression),
+    '4b2c5074a1875a7dc6078bf3414e3995c5c67d401300495602a76e62d1ed57ab',
+    admission,
+  );
+  assert.equal(validations?.length, 1, admission);
+  if (admitted) {
+    assert.equal(
+      sha256(validations[0].expression),
+      'b35a22ccfa409aa1d3a63d4d1ff29ddebdc4e6fb88c72766f44cdbe045ce3a1c',
+      admission,
+    );
+  } else {
+    assert.equal(validations[0].expression, 'false', admission);
+  }
+  const binding = resources.find(
+    ({ kind }) => kind === 'ValidatingAdmissionPolicyBinding',
+  );
+  assert.equal(binding.metadata.name, namespacePolicy, admission);
+  assert.deepEqual(
+    binding.spec,
+    {
+      policyName: namespacePolicy,
+      validationActions: ['Deny'],
+      matchResources: {
+        namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': apps } },
+      },
+    },
+    admission,
+  );
+
+  const named = (resource, verbs) => ({
+    apiGroups: [''],
+    resources: [resource],
+    resourceNames: [pod],
+    verbs,
+  });
+  for (const [suffix, subjects, rules] of [
+    [
+      'launcher',
+      admitted ? [launcher] : [],
+      [{ apiGroups: [''], resources: ['pods'], verbs: ['create'] }],
+    ],
+    [
+      'witness',
+      [witness],
+      [
+        named('pods', ['get']),
+        ...(admitted
+          ? [named('pods/log', ['get']), named('pods/exec', ['create', 'get'])]
+          : []),
+      ],
+    ],
+  ]) {
+    const name = `${pod}-${suffix}`;
+    const role = resources.find(
+      ({ kind, metadata }) => kind === 'Role' && metadata.name === name,
+    );
+    const grant = resources.find(
+      ({ kind, metadata }) => kind === 'RoleBinding' && metadata.name === name,
+    );
+    assert.equal(role?.metadata.namespace, apps, grants);
+    assert.deepEqual(role.rules, rules, grants);
+    assert.equal(grant?.metadata.namespace, apps, grants);
+    const apiGroup = 'rbac.authorization.k8s.io';
+    assert.deepEqual(grant.roleRef, { apiGroup, kind: 'Role', name }, grants);
+    assert.deepEqual(
+      grant.subjects,
+      subjects.map((name) => ({ apiGroup, kind: 'User', name })),
+      grants,
+    );
   }
 }

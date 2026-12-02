@@ -40,10 +40,10 @@ origin and the namespace's provider-managed `kube-root-ca.crt` for API TLS.
 1. Render `operation=projection-reader-guard` from
    `charts/fleetiq-minimal-demo-operations` in the apps namespace. Pass
    `projectionReaderGuard` as JSON with phase `retire`, exact attempt, launcher
-   username, witness username, registered worker name, and audience
-   `fleetiq-projection-reader`. Install the closed guard and observe its
-   admission denials before staging the account. The witness receives `get`
-   on the exact Pod name to check withdrawal.
+   username, witness username, exact registered worker name
+   (`<clusterName>-worker`), and audience `fleetiq-projection-reader`. Install
+   the closed guard and observe its admission denials before staging the
+   account. The witness receives `get` on the exact Pod name to check withdrawal.
 
 2. Render the account and Cilium policy from `charts/fleetiq-runtime` with the
    reviewed scoped installation values. Use `--show-only templates/projection-reader.yaml`
@@ -54,13 +54,17 @@ origin and the namespace's provider-managed `kube-root-ca.crt` for API TLS.
 
 3. Run the existing preflight on an explicit target and private kubeconfig.
    It verifies the registered cluster UID and the original account UID using
-   scoped Kubernetes reads. Capture the output as the opt-in Helm overlay.
+   scoped Kubernetes reads. It also checks the receipt's native metadata audit
+   scope for the registered worker kubelet, the selected attempt's ServiceAccount,
+   the observer reviewer ServiceAccount, and the exact independent witness
+   username configured in the guard. Capture the output as the opt-in Helm
+   overlay.
 
    ```bash
    pnpm --silent minimal-demo:network:probe --execute --confirm-target "$CLUSTER" \
      --kubeconfig "$KUBECONFIG_FILE" --reader-attempt "$ATTEMPT" \
-     --reader-account "$ACCOUNT_CREATED_JSON" --registered-handoff "$TARGET_HANDOFF" \
-     > "$PRIVATE/projected-reader-values.json"
+     --reader-account "$ACCOUNT_CREATED_JSON" --reader-witness "$WITNESS_USERNAME" \
+     --registered-handoff "$TARGET_HANDOFF" > "$PRIVATE/projected-reader-values.json"
    ```
 
    Stop if preflight refuses the target or if the original account is replaced.
@@ -92,9 +96,11 @@ origin and the namespace's provider-managed `kube-root-ca.crt` for API TLS.
    guard with `phase=admit` and `--set-file projectionReaderPod="$SAVED_POD"`.
    Install the reviewed guard through the cluster authority. Observe admitted
    policy and binding, CEL type-check status, and dry-run the exact Pod under
-   the approved launcher identity. Exercise denial of a modified Pod under
-   that launcher, another workload with the attempt ServiceAccount, operator
-   exec and direct token issuance. Perform these intentional denial probes
+   the approved launcher identity. Exercise denial of a Pod with changed
+   resource bounds or added annotations or finalizers under that launcher.
+   Also exercise denial of Pod resize, another workload with the attempt
+   ServiceAccount, operator exec and direct token issuance. Perform these
+   intentional denial probes
    outside the protected read interval. The launcher creates the saved Pod.
 
 ## Witness the read and both withdrawals
