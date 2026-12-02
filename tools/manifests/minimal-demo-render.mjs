@@ -10,6 +10,10 @@ import {
   demoProbePhases,
   minimalDemoResources,
 } from './minimal-demo-network.mjs';
+import {
+  neutralGatewayCandidatePhase,
+  neutralGatewayPhase,
+} from './minimal-demo-neutral-gateway.mjs';
 import { documents, validateSchemas } from './render.mjs';
 import { manifestTools } from './toolchain.mjs';
 
@@ -59,6 +63,16 @@ export function checkMinimalDemo(tools) {
       validateSchemas(tools, minimalDemoProbeFixtures(selection, phase, fixtureImage)),
     ]),
   );
+  const neutralSelection = {
+    consumer: selection.consumer,
+    gatewayCertificateName: 'neutral-tls',
+    publicPort: 18463,
+  };
+  for (const phase of [neutralGatewayPhase, neutralGatewayCandidatePhase])
+    fixtureSchemas[phase] = validateSchemas(
+      tools,
+      minimalDemoProbeFixtures(neutralSelection, phase, fixtureImage),
+    );
   return {
     resources: resources.length,
     schemas: resources.length,
