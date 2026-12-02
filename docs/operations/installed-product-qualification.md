@@ -6,6 +6,7 @@
 Chromium, synthetic Teltonika tracker, checked-schema analytics and notification
 workers, pinned Alertmanager and a private synthetic receiver. It requires the images built by
 `pnpm local build`. CI runs it after the existing infrastructure smoke test.
+Run `pnpm qualify:product` before pushing changes to the installed-product path.
 Neither test activates an environment or completes persistent D06 qualification.
 
 ## Run
@@ -118,7 +119,9 @@ On failure, it also records identity-checked service state, health/exit codes, O
 flags and fixed diagnostic categories before cleanup. Raw container logs, health
 output and environment values are inspected only privately and are never retained.
 Browser failures additionally expose only a fixed browser step and cause, such
-as callback timeout or content-security-policy rejection. Provider URLs, codes,
+as callback timeout or content-security-policy rejection. TCP failures also record
+the tracker phase when available: connection, device identification, waiting for
+the durable record acknowledgment, or connection shutdown. Provider URLs, codes,
 state/nonce values, cookies and assertion bodies remain excluded. API contract
 failures expose only a fixed operation identifier and numeric actual/expected
 status, without request paths, bodies or headers. Fixed UI fallback categories
