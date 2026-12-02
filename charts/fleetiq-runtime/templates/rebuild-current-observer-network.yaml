@@ -1,8 +1,9 @@
 {{- if .Values.rebuildCurrentObserver }}
 {{- $network := .Values.network }}
+{{- $tokenReview := .Values.rebuildCurrentObserver.tokenReview }}
 {{- $octet := "(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])" }}
 {{- $privateIssuer := printf "^(10\\.%s|172\\.(1[6-9]|2[0-9]|3[01])|192\\.168)\\.%s\\.%s/32$" $octet $octet $octet }}
-{{- if not (and (eq (len $network.oidcCidrs) 1) (regexMatch $privateIssuer (first $network.oidcCidrs))) }}
+{{- if and (not $tokenReview) (not (and (eq (len $network.oidcCidrs) 1) (regexMatch $privateIssuer (first $network.oidcCidrs)))) }}
 {{- fail "The rebuild-current observer requires exactly one private IPv4 OIDC /32 destination" }}
 {{- end }}
 {{- $name := printf "%s-rebuild-current-observer" .Release.Name }}
@@ -31,6 +32,12 @@ spec:
         - matchLabels: {{ toJson (merge (dict "k8s:io.kubernetes.pod.namespace" $network.databaseNamespace) $postgres) }}
       toPorts:
         - ports: [{ port: '5432', protocol: TCP }]
+    {{- if $tokenReview }}
+    # The registered kind API Service is translated to its control-plane listener.
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports: [{ port: '6443', protocol: TCP }]
+    {{- else }}
     - toCIDR: {{ toJson $network.oidcCidrs }}
       toPorts:
         - ports: [{ port: {{ include "fleetiq.oidcPort" . | quote }}, protocol: TCP }]
@@ -38,6 +45,7 @@ spec:
     - toEntities: [host]
       toPorts:
         - ports: [{ port: {{ .Values.gateway.listenerPort | quote }}, protocol: TCP }]
+    {{- end }}
 ---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy

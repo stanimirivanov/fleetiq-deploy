@@ -3,6 +3,11 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { stringify } from 'yaml';
+import {
+  checkProjectionObserver,
+  checkProjectionReaderControls,
+  checkProjectionReaderPod,
+} from '../manifests/projection-reader.mjs';
 import { checkRebuildObserverRuntime } from '../manifests/rebuild-current-observer.mjs';
 import { checkRebuildOwnerWorkflows } from '../manifests/rebuild-current-owner.mjs';
 import { documents } from '../manifests/render.mjs';
@@ -197,3 +202,24 @@ test('the approved owner grant and withdrawal each have a versioned observer tem
     { resources: 12, schemas: 12 },
   );
 });
+
+for (const [label, check] of [
+  [
+    'the fenced observer alone uses the reviewed TokenReview credential contract',
+    checkProjectionObserver,
+  ],
+  [
+    'the reader is a bounded naked Pod with one explicit projected credential and one verified HTTPS destination',
+    checkProjectionReaderPod,
+  ],
+  [
+    'reader admission and reviewer authority are independently rendered and retired',
+    checkProjectionReaderControls,
+  ],
+]) {
+  test(label, () => {
+    const { resources, schemas } = check(tools, 'qual-projection-177-apps');
+    assert(resources > 0);
+    assert.equal(schemas, resources);
+  });
+}

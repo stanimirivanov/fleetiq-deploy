@@ -1,0 +1,116 @@
+{{- with .Values.projectionReader }}
+{{- if not (and (eq $.Release.Name "fleetiq") (hasSuffix "-apps" $.Release.Namespace) (eq $.Values.profile "local") $.Values.workloadDatabase (eq $.Values.gateway.ingressMode "cilium")) }}
+{{- fail "The projection reader requires the scoped minimal-demo Cilium runtime" }}
+{{- end }}
+{{- $name := printf "fleetiq-projection-reader-%s" .attempt }}
+{{- $labels := dict "app.kubernetes.io/name" $name "app.kubernetes.io/part-of" "fleetiq" }}
+{{- if eq .phase "account" }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  namespace: {{ $.Release.Namespace }}
+  name: {{ $name }}
+  labels: {{ toJson $labels }}
+automountServiceAccountToken: false
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  namespace: {{ $.Release.Namespace }}
+  name: {{ $name }}
+spec:
+  endpointSelector:
+    matchLabels: {{ toJson (dict "app.kubernetes.io/name" $name "io.cilium.k8s.policy.serviceaccount" $name) }}
+    matchExpressions: [{ key: k8s-infrastructure.io/demo-routine, operator: DoesNotExist }]
+  egress:
+    # The reader is scheduled with the provider's host-network Gateway listener.
+    - toEntities: [host]
+      toPorts:
+        - ports: [{ port: {{ $.Values.gateway.listenerPort | quote }}, protocol: TCP }]
+{{- else }}
+{{- if not (and $.Values.maintenance $.Values.rebuildCurrentObserver $.Values.rebuildCurrentObserver.tokenReview) }}
+{{- fail "The projection reader Pod requires the fenced TokenReview observer selection" }}
+{{- end }}
+{{- $octet := "(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])" }}
+{{- $privateIP := printf "^(10\\.%s|172\\.(1[6-9]|2[0-9]|3[01])|192\\.168)\\.%s\\.%s$" $octet $octet $octet }}
+{{- if not (regexMatch $privateIP .gatewayAddress) }}
+{{- fail "The projection reader requires one reviewed private IPv4 Gateway listener" }}
+{{- end }}
+{{- $browser := include "fleetiq.browserAuthority" $ }}
+{{- $publication := $.Files.Get "projection-reader-publication.json" | mustFromJson }}
+apiVersion: v1
+kind: Pod
+metadata:
+  namespace: {{ $.Release.Namespace }}
+  name: {{ $name }}
+  labels: {{ toJson $labels }}
+spec:
+  serviceAccountName: {{ $name }}
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  activeDeadlineSeconds: 600
+  terminationGracePeriodSeconds: 0
+  enableServiceLinks: false
+  nodeSelector:
+    kubernetes.io/arch: amd64
+    k8s-infrastructure.io/role: worker
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile: { type: RuntimeDefault }
+  containers:
+    - name: reader
+      image: {{ $publication.reader | quote }}
+      imagePullPolicy: IfNotPresent
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: { drop: [ALL] }
+      resources:
+        requests: { cpu: 25m, memory: 16Mi }
+        limits: { cpu: 100m, memory: 32Mi }
+      # Keep the named Pod available briefly for the independent qualification witness.
+      command: [/bin/sh, -ec]
+      args:
+        - 'curl "$@" && exec sleep 600'
+        - reader
+        - --disable
+        - --silent
+        - --show-error
+        - --noproxy
+        - '*'
+        - --proto
+        - '=https'
+        - --max-time
+        - '8'
+        - --cacert
+        - /etc/fleetiq/projection-reader/ca.crt
+        - --connect-to
+        - {{ printf "%s:%d:%s:%d" $.Values.public.host (int $.Values.public.port) .gatewayAddress (int $.Values.gateway.listenerPort) | quote }}
+        - --variable
+        - reader_token@/etc/fleetiq/projection-reader/token
+        - --expand-header
+        - 'Authorization: Bearer {{ "{{reader_token:trim}}" }}'
+        - --output
+        - /dev/null
+        - --write-out
+        - '%{http_code}\n'
+        - {{ printf "https://%s%s" $browser (include "fleetiq.currentPropertyPath" $.Values.rebuildCurrentObserver) | quote }}
+      volumeMounts:
+        - { name: reader, mountPath: /etc/fleetiq/projection-reader, readOnly: true }
+  volumes:
+    - name: reader
+      projected:
+        defaultMode: 0440
+        sources:
+          - serviceAccountToken:
+              audience: {{ .audience | quote }}
+              expirationSeconds: 600
+              path: token
+          - configMap:
+              name: fleetiq-projection-reader-gateway-ca
+              items: [{ key: ca.crt, path: ca.crt }]
+{{- end }}
+{{- end }}

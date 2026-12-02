@@ -10,6 +10,10 @@ Live Kubernetes qualification and the single read-only recovery result remain op
 in [#139](https://github.com/stanimirivanov/fleetiq-deploy/issues/139).
 [Offline preparation in PR #152](https://github.com/stanimirivanov/fleetiq-deploy/pull/152)
 
+The direct Kubernetes credential rehearsal has a separate
+[projected-reader procedure](minimal-demo-projected-reader.md). Keep the Job
+launch gate closed throughout that rehearsal.
+
 ## Offline preparation
 
 The carrier holds one provider `operation.json` for the named data-namespace

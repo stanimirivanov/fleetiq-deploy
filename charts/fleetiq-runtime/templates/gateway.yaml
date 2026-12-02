@@ -33,7 +33,7 @@ spec:
         - method: GET
           path:
             type: Exact
-            value: {{ printf "/api/v1/tenants/%s/assets/%s/properties/%s/versions/%d/current" .tenant .asset .property (int64 .version) | quote }}
+            value: {{ include "fleetiq.currentPropertyPath" . | quote }}
       backendRefs:
         - { group: '', kind: Service, name: {{ $.Release.Name }}-rebuild-current-observer, port: 8080, weight: 1 }
     {{- else }}
