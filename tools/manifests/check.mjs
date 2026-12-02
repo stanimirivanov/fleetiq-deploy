@@ -6,6 +6,11 @@ import { checkMinimalDemoData } from './minimal-demo-data.mjs';
 import { checkMinimalDemo } from './minimal-demo-render.mjs';
 import { checkMinimalDemoWorkers } from './minimal-demo-workers.mjs';
 import { manifestPolicy } from './policy.mjs';
+import {
+  checkProjectionObserver,
+  checkProjectionReaderControls,
+  checkProjectionReaderPod,
+} from './projection-reader.mjs';
 import { fixtureStates, renderFixture, validateSchemas } from './render.mjs';
 import { manifestTools, toolsLock } from './toolchain.mjs';
 
@@ -31,6 +36,11 @@ export function checkManifests() {
     minimalDemo: checkMinimalDemo(tools),
     minimalDemoData: checkMinimalDemoData(tools, 'fleetiq'),
     minimalDemoWorkers: checkMinimalDemoWorkers(tools, 'fleetiq'),
+    projectionReader: {
+      observer: checkProjectionObserver(tools, 'qual-projection-apps'),
+      reader: checkProjectionReaderPod(tools, 'qual-projection-apps'),
+      authorization: checkProjectionReaderControls(tools, 'qual-projection-apps'),
+    },
     tools: Object.fromEntries(
       Object.entries(toolsLock.tools).map(([name, tool]) => [name, tool.version]),
     ),

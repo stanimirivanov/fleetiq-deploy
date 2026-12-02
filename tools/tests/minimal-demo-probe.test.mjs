@@ -492,3 +492,69 @@ test('each fixture batch fits in the provider apps namespace quota', async () =>
     );
   }
 });
+
+test('registered preflight binds the observer to the live cluster and staged reader account', async () => {
+  const { preflightProjectedReader } = await import(
+    '../manifests/minimal-demo-probe.mjs'
+  );
+  const clusterName = 'fleetiq-projection-177';
+  const clusterUid = '5bea20f1-c9e2-459b-9980-dd3c0021bcce';
+  const serviceAccountUid = 'ac94f079-4ac8-4086-b4e7-cf747d124c85';
+  const namespace = 'qual-projection-177-apps';
+  const name = 'fleetiq-projection-reader-attempt-01';
+  const handoff = {
+    outcome: 'qualified',
+    profile: 'kind-recovery-qualification',
+    providerRevision: 'fd4e20060ad0355f84c89baba75544788c7b0a68',
+    consumer: 'qual-projection-177',
+    context: `kind-${clusterName}`,
+    target: { registration: 'projection-177', clusterName, kubeSystemUid: clusterUid },
+    capabilities: { audit: { qualified: true } },
+  };
+  const account = {
+    apiVersion: 'v1',
+    kind: 'ServiceAccount',
+    metadata: { namespace, name, uid: serviceAccountUid },
+    automountServiceAccountToken: false,
+  };
+  function observed({
+    liveCluster = clusterUid,
+    liveAccount = serviceAccountUid,
+  } = {}) {
+    return (args) => {
+      switch (args.join(' ')) {
+        case 'get namespace kube-system -o json':
+          return JSON.stringify({
+            metadata: { name: 'kube-system', uid: liveCluster },
+          });
+        case `get namespace ${namespace} -o json`:
+          return JSON.stringify({
+            metadata: {
+              name: namespace,
+              labels: { 'k8s-infrastructure.io/consumer': handoff.consumer },
+            },
+            status: { phase: 'Active' },
+          });
+        case `--namespace ${namespace} get serviceaccount ${name} -o json`:
+          return JSON.stringify({
+            ...account,
+            metadata: { ...account.metadata, uid: liveAccount },
+          });
+        default:
+          assert.fail('Unexpected preflight Kubernetes read');
+      }
+    };
+  }
+  const input = { handoff, account, clusterName, attempt: 'attempt-01' };
+  assert.deepEqual(preflightProjectedReader(input, observed()), {
+    rebuildCurrentObserver: { tokenReview: { clusterUid, serviceAccountUid } },
+  });
+  assert.throws(
+    () => preflightProjectedReader(input, observed({ liveCluster: serviceAccountUid })),
+    /cluster incarnation/u,
+  );
+  assert.throws(
+    () => preflightProjectedReader(input, observed({ liveAccount: clusterUid })),
+    /account incarnation/u,
+  );
+});
