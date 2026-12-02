@@ -24,7 +24,13 @@ spec:
       - apiGroups: ['']
         apiVersions: [v1]
         operations: [CONNECT, CREATE, UPDATE, DELETE]
-        resources: [pods/exec, pods/attach, pods/portforward, pods/proxy, pods/ephemeralcontainers]
+        resources: [pods/exec, pods/attach, pods/portforward, pods/proxy, pods/ephemeralcontainers, pods/resize]
+      {{- if $admitted }}
+      - apiGroups: ['']
+        apiVersions: [v1]
+        operations: [UPDATE]
+        resources: [pods/status]
+      {{- end }}
   variables:
     - name: reviewObject
       expression: dyn(object)
@@ -33,11 +39,11 @@ spec:
   matchConditions:
     - name: named-reader-and-its-credential
       expression: >-
-        (request.resource.resource == 'pods' && request.subResource == '' &&
-          (dyn(object).metadata.name == {{ $pod | quote }} ||
+        (request.resource.resource == 'pods' && !has(request.subResource) &&
+          ((has(dyn(object).metadata.name) && dyn(object).metadata.name == {{ $pod | quote }}) ||
            (has(dyn(object).spec.serviceAccountName) && dyn(object).spec.serviceAccountName == {{ $pod | quote }}) ||
            request.userInfo.username == {{ $inputs.launcher | quote }})) ||
-        (request.resource.resource == 'pods' && request.subResource != '' &&
+        (request.resource.resource == 'pods' && has(request.subResource) &&
          request.name == {{ $pod | quote }}) ||
         (request.resource.resource == 'serviceaccounts' && request.name == {{ $pod | quote }}) ||
         (request.resource.resource == 'secrets' &&
@@ -57,13 +63,20 @@ spec:
     {{- if not (and (eq (len $spec.containers) 1) (eq (len $spec.volumes) 1) (eq (len (first $spec.volumes).projected.sources) 2) (eq (first (first $spec.volumes).projected.sources).serviceAccountToken.audience $inputs.audience)) }}
     {{- fail "The reader Pod render must carry only the reviewed reader credential and trust" }}
     {{- end }}
+    # Kubernetes core defaults materialize before validation. Only their inert
+    # values and the saved Pod's reviewed workload fields are allowed here.
     - expression: >-
-        (request.resource.resource == 'pods' && request.subResource == '' &&
+        (request.resource.resource == 'pods' &&
+          (!has(request.subResource) || request.subResource == 'status') &&
+          !has(variables.reviewObject.metadata.ownerReferences) &&
+          !has(variables.reviewObject.metadata.annotations) &&
+          !has(variables.reviewObject.metadata.finalizers) &&
+          !has(variables.reviewObject.metadata.generateName) &&
           ((request.operation == 'CREATE' &&
+            !has(request.subResource) &&
             request.userInfo.username == {{ $inputs.launcher | quote }} &&
             variables.reviewObject.metadata.name == {{ $pod | quote }} &&
             variables.reviewObject.spec.serviceAccountName == {{ $pod | quote }} &&
-            !has(variables.reviewObject.metadata.ownerReferences) &&
             variables.reviewObject.metadata.labels == {{ toJson $manifest.metadata.labels }} &&
             variables.reviewObject.spec.automountServiceAccountToken == false &&
             variables.reviewObject.spec.restartPolicy == 'Never' &&
@@ -72,17 +85,23 @@ spec:
             variables.reviewObject.spec.enableServiceLinks == false &&
             variables.reviewObject.spec.nodeSelector == {{ toJson $spec.nodeSelector }} &&
             variables.reviewObject.spec.securityContext == {{ toJson $spec.securityContext }} &&
-            !(has(variables.reviewObject.spec.hostNetwork) && variables.reviewObject.spec.hostNetwork) &&
-            !(has(variables.reviewObject.spec.hostPID) && variables.reviewObject.spec.hostPID) &&
-            !(has(variables.reviewObject.spec.hostIPC) && variables.reviewObject.spec.hostIPC) &&
-            !has(variables.reviewObject.spec.nodeName) &&
-            !has(variables.reviewObject.spec.affinity) &&
-            !has(variables.reviewObject.spec.imagePullSecrets) &&
-            !has(variables.reviewObject.spec.hostAliases) &&
-            !has(variables.reviewObject.spec.dnsConfig) &&
-            !has(variables.reviewObject.spec.runtimeClassName) &&
-            !has(variables.reviewObject.spec.initContainers) &&
-            !has(variables.reviewObject.spec.ephemeralContainers) &&
+            variables.reviewObject.spec.all(field, field in [
+              'serviceAccountName', 'serviceAccount', 'automountServiceAccountToken',
+              'restartPolicy', 'activeDeadlineSeconds', 'terminationGracePeriodSeconds',
+              'enableServiceLinks', 'nodeSelector', 'securityContext', 'volumes',
+              'containers', 'dnsPolicy', 'schedulerName', 'priority', 'preemptionPolicy',
+              'tolerations']) &&
+            (!has(variables.reviewObject.spec.serviceAccount) ||
+              variables.reviewObject.spec.serviceAccount == {{ $pod | quote }}) &&
+            variables.reviewObject.spec.dnsPolicy == 'ClusterFirst' &&
+            variables.reviewObject.spec.schedulerName == 'default-scheduler' &&
+            (!has(variables.reviewObject.spec.priority) || variables.reviewObject.spec.priority == 0) &&
+            (!has(variables.reviewObject.spec.preemptionPolicy) ||
+              variables.reviewObject.spec.preemptionPolicy == 'PreemptLowerPriority') &&
+            (!has(variables.reviewObject.spec.tolerations) ||
+              variables.reviewObject.spec.tolerations == [
+                {'key': 'node.kubernetes.io/not-ready', 'operator': 'Exists', 'effect': 'NoExecute', 'tolerationSeconds': 300},
+                {'key': 'node.kubernetes.io/unreachable', 'operator': 'Exists', 'effect': 'NoExecute', 'tolerationSeconds': 300}]) &&
             variables.reviewObject.spec.volumes == {{ toJson $spec.volumes }} &&
             size(variables.reviewObject.spec.containers) == 1 &&
             variables.reviewObject.spec.containers.all(container,
@@ -93,16 +112,15 @@ spec:
               container.args == {{ toJson $reader.args }} &&
               container.volumeMounts == {{ toJson $reader.volumeMounts }} &&
               container.securityContext == {{ toJson $reader.securityContext }} &&
-              !has(container.env) && !has(container.envFrom) &&
-              !has(container.lifecycle) && !has(container.workingDir) &&
-              !has(container.startupProbe) && !has(container.livenessProbe) &&
-              !has(container.readinessProbe) &&
-              !(has(container.stdin) && container.stdin) &&
-              !(has(container.tty) && container.tty))) ||
+              container.resources == {{ toJson $reader.resources }} &&
+              container.terminationMessagePath == '/dev/termination-log' &&
+              container.terminationMessagePolicy == 'File' &&
+              container.all(field, field in [
+                'name', 'image', 'imagePullPolicy', 'command', 'args', 'volumeMounts',
+                'securityContext', 'resources', 'terminationMessagePath', 'terminationMessagePolicy']))) ||
            (request.operation == 'UPDATE' &&
             variables.reviewObject.spec == variables.priorObject.spec &&
-            variables.reviewObject.metadata.labels == variables.priorObject.metadata.labels &&
-            !has(variables.reviewObject.metadata.ownerReferences)))) ||
+            variables.reviewObject.metadata.labels == variables.priorObject.metadata.labels))) ||
         (request.resource.resource == 'serviceaccounts' &&
           request.userInfo.username == {{ printf "system:node:%s" $inputs.worker | quote }} &&
           variables.reviewObject.spec.audiences == [{{ $inputs.audience | quote }}] &&

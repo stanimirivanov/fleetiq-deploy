@@ -79,6 +79,7 @@ function main() {
       request: { type: 'string' },
       'reader-attempt': { type: 'string' },
       'reader-account': { type: 'string' },
+      'reader-witness': { type: 'string' },
       'registered-handoff': { type: 'string' },
     },
   });
@@ -89,13 +90,19 @@ function main() {
   const projectedReader = Boolean(values['reader-attempt']);
   assert(
     projectedReader
-      ? !values.request && values['reader-account'] && values['registered-handoff']
-      : !values['reader-account'] && !values['registered-handoff'],
+      ? !values.request &&
+          values['reader-account'] &&
+          values['reader-witness'] &&
+          values['registered-handoff']
+      : !values['reader-account'] &&
+          !values['reader-witness'] &&
+          !values['registered-handoff'],
     'Choose one installed probe mode',
   );
   const request = projectedReader
     ? {
         attempt: values['reader-attempt'],
+        witness: values['reader-witness'],
         clusterName: values['confirm-target'],
         account: JSON.parse(
           readFileSync(privateFile(values['reader-account'], 32 * 1024), 'utf8'),
@@ -209,7 +216,7 @@ try {
   );
   console.error(
     projectedReader
-      ? 'Projected reader preflight refused the registered target or original account. Verify explicit target confirmation, private inputs and pinned tools.'
+      ? 'Projected reader preflight refused the registered target or original account. Verify explicit target confirmation, metadata audit scope, private inputs and pinned tools.'
       : 'Minimal-demo network probe did not execute or produce a receipt. Verify explicit target confirmation, private inputs and pinned source.',
   );
   process.exitCode = 1;

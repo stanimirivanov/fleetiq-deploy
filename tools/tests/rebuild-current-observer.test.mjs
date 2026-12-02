@@ -223,3 +223,73 @@ for (const [label, check] of [
     assert.equal(schemas, resources);
   });
 }
+
+test('manifest qualification rejects weakened admitted reader policy or grants', () => {
+  const cases = [
+    [
+      'unconditional admission',
+      (resources) => {
+        resources.find(
+          ({ kind }) => kind === 'ValidatingAdmissionPolicy',
+        ).spec.validations[0].expression = 'true';
+      },
+    ],
+    [
+      'admission with a weakened authorization branch',
+      (resources) => {
+        const [validation] = resources.find(
+          ({ kind }) => kind === 'ValidatingAdmissionPolicy',
+        ).spec.validations;
+        validation.expression = `(${validation.expression}) || true`;
+      },
+    ],
+    [
+      'changed match conditions',
+      (resources) => {
+        resources.find(
+          ({ kind }) => kind === 'ValidatingAdmissionPolicy',
+        ).spec.matchConditions[0].expression = 'false';
+      },
+    ],
+    [
+      'broadened launcher Role',
+      (resources) => {
+        resources
+          .find(
+            ({ kind, metadata }) =>
+              kind === 'Role' && metadata.name.endsWith('-launcher'),
+          )
+          .rules[0].verbs.push('patch');
+      },
+    ],
+    [
+      'broadened witness Role',
+      (resources) => {
+        delete resources.find(
+          ({ kind, metadata }) => kind === 'Role' && metadata.name.endsWith('-witness'),
+        ).rules[2].resourceNames;
+      },
+    ],
+  ];
+  for (const [label, mutate] of cases) {
+    const weakened = {
+      ...tools,
+      helm(args) {
+        const output = tools.helm(args);
+        if (
+          !args.includes('operation=projection-reader-guard') ||
+          !args.includes('--set-file')
+        )
+          return output;
+        const resources = documents(output);
+        mutate(resources);
+        return resources.map((resource) => stringify(resource)).join('---\n');
+      },
+    };
+    assert.throws(
+      () => checkProjectionReaderControls(weakened, 'qual-projection-177-apps'),
+      /reviewed reader admission|reviewed reader grants/u,
+      label,
+    );
+  }
+});

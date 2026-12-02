@@ -508,8 +508,28 @@ test('registered preflight binds the observer to the live cluster and staged rea
     providerRevision: 'fd4e20060ad0355f84c89baba75544788c7b0a68',
     consumer: 'qual-projection-177',
     context: `kind-${clusterName}`,
-    target: { registration: 'projection-177', clusterName, kubeSystemUid: clusterUid },
-    capabilities: { audit: { qualified: true } },
+    target: {
+      registration: 'qualification/projection-177',
+      clusterName,
+      kubeSystemUid: clusterUid,
+    },
+    capabilities: {
+      audit: {
+        scope: {
+          namespace: 'qualification-audit',
+          jobCreatorNamespace: 'qualification-audit-creator',
+          metadataUsers: [
+            'system:node:fleetiq-projection-177-worker',
+            'system:serviceaccount:qual-projection-177-apps:fleetiq-projection-reader-attempt-01',
+            'system:serviceaccount:qual-projection-177-apps:fleetiq-rebuild-current-observer',
+            'system:serviceaccount:qual-projection-177-operations:fleetiq-projection-witness',
+            'system:serviceaccount:qualification-audit:neutral-reader',
+          ],
+          verifiedNeutralReader:
+            'system:serviceaccount:qualification-audit:neutral-reader',
+        },
+      },
+    },
   };
   const account = {
     apiVersion: 'v1',
@@ -545,7 +565,62 @@ test('registered preflight binds the observer to the live cluster and staged rea
       }
     };
   }
-  const input = { handoff, account, clusterName, attempt: 'attempt-01' };
+  const witness =
+    'system:serviceaccount:qual-projection-177-operations:fleetiq-projection-witness';
+  const input = { handoff, account, clusterName, attempt: 'attempt-01', witness };
+  for (const registration of [
+    'projection-177',
+    'qualification/Projection-177',
+    'qualification/projection--177',
+    'qualification/./projection-177',
+    'qualification/projection-177/',
+  ]) {
+    const changed = { ...handoff, target: { ...handoff.target, registration } };
+    assert.throws(
+      () => preflightProjectedReader({ ...input, handoff: changed }, observed()),
+      /registered audit handoff/u,
+      registration,
+    );
+  }
+  const { scope } = handoff.capabilities.audit;
+  for (const omitted of scope.metadataUsers.filter(
+    (user) => user !== scope.verifiedNeutralReader,
+  )) {
+    const changed = {
+      ...handoff,
+      capabilities: {
+        audit: {
+          scope: {
+            ...scope,
+            metadataUsers: scope.metadataUsers.filter((user) => user !== omitted),
+          },
+        },
+      },
+    };
+    assert.throws(
+      () => preflightProjectedReader({ ...input, handoff: changed }, observed()),
+      /metadata audit scope/u,
+      omitted,
+    );
+  }
+  for (const supplied of [
+    undefined,
+    `${witness}-different`,
+    'system:serviceaccount:qual-projection-177-apps:fleetiq-rebuild-current-observer',
+  ]) {
+    assert.throws(
+      () => preflightProjectedReader({ ...input, witness: supplied }, observed()),
+      /metadata audit scope/u,
+      supplied,
+    );
+  }
+  for (const audit of [{}, { scope: { metadataUsers: {} } }]) {
+    const changed = { ...handoff, capabilities: { audit } };
+    assert.throws(
+      () => preflightProjectedReader({ ...input, handoff: changed }, observed()),
+      /metadata audit scope/u,
+    );
+  }
   assert.deepEqual(preflightProjectedReader(input, observed()), {
     rebuildCurrentObserver: { tokenReview: { clusterUid, serviceAccountUid } },
   });
