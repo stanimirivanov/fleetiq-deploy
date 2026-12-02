@@ -46,6 +46,72 @@ function renderProjectedRuntime(tools, apps, flags = []) {
 
 export function checkProjectionObserver(tools, apps) {
   const resources = renderProjectedRuntime(tools, apps);
+  const gatewayNamespace = apps.replace(/-apps$/u, '-gateway');
+  const gateways = resources.filter(({ kind }) => kind === 'Gateway');
+  assert.equal(gateways.length, 1);
+  assert.deepEqual(gateways[0].metadata, {
+    namespace: gatewayNamespace,
+    name: 'fleetiq',
+  });
+  assert.deepEqual(gateways[0].spec, {
+    gatewayClassName: 'cilium',
+    listeners: [
+      {
+        name: 'https',
+        hostname: 'fleet.local.test',
+        port: 8443,
+        protocol: 'HTTPS',
+        tls: {
+          mode: 'Terminate',
+          certificateRefs: [{ group: '', kind: 'Secret', name: 'fleet-tls' }],
+        },
+        allowedRoutes: {
+          namespaces: {
+            from: 'Selector',
+            selector: { matchLabels: { 'kubernetes.io/metadata.name': apps } },
+          },
+        },
+      },
+    ],
+  });
+  const routes = resources.filter(({ kind }) => kind === 'HTTPRoute');
+  assert.equal(routes.length, 1);
+  assert.deepEqual(routes[0].metadata, { namespace: apps, name: 'fleetiq' });
+  assert.deepEqual(routes[0].spec, {
+    parentRefs: [
+      {
+        group: 'gateway.networking.k8s.io',
+        kind: 'Gateway',
+        namespace: gatewayNamespace,
+        name: 'fleetiq',
+        sectionName: 'https',
+      },
+    ],
+    hostnames: ['fleet.local.test'],
+    rules: [
+      {
+        matches: [
+          {
+            method: 'GET',
+            path: {
+              type: 'Exact',
+              value:
+                '/api/v1/tenants/pilot:tenant/assets/asset-1/properties/temperature/versions/2/current',
+            },
+          },
+        ],
+        backendRefs: [
+          {
+            group: '',
+            kind: 'Service',
+            name: 'fleetiq-rebuild-current-observer',
+            port: 8080,
+            weight: 1,
+          },
+        ],
+      },
+    ],
+  });
   const network = resources.find(
     ({ kind, metadata }) =>
       kind === 'CiliumNetworkPolicy' &&
@@ -324,7 +390,7 @@ function checkReaderAdmission(resources, apps, pod, { launcher, witness }, admit
   if (admitted) {
     assert.equal(
       sha256(validations[0].expression),
-      'b35a22ccfa409aa1d3a63d4d1ff29ddebdc4e6fb88c72766f44cdbe045ce3a1c',
+      '89ac57b9825c4fe61e6b4aaa90414b17be9bf7f29f410035085b8a4a7ef7957d',
       admission,
     );
   } else {

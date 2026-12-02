@@ -1,3 +1,24 @@
+{{- /*
+Kubernetes admission requires homogeneous CEL aggregate literals. Convert
+JSON-shaped Pod map values to dyn recursively, preserving exact equality over
+the keys, list order and scalar values of the saved Pod.
+*/ -}}
+{{- define "fleetiq.projectionReaderCELLiteral" -}}
+  {{- $entries := list -}}
+  {{- if kindIs "map" . -}}
+    {{- range $key, $value := . -}}
+      {{- $entries = append $entries (printf "%s: dyn(%s)" (mustToJson $key) (include "fleetiq.projectionReaderCELLiteral" $value)) -}}
+    {{- end -}}
+    {{- printf "{%s}" (join ", " $entries) -}}
+  {{- else if kindIs "slice" . -}}
+    {{- range . -}}
+      {{- $entries = append $entries (include "fleetiq.projectionReaderCELLiteral" .) -}}
+    {{- end -}}
+    {{- printf "[%s]" (join ", " $entries) -}}
+  {{- else -}}
+    {{- mustToJson . -}}
+  {{- end -}}
+{{- end -}}
 {{- if eq .Values.operation "projection-reader-guard" }}
 {{- $inputs := .Values.projectionReaderGuard }}
 {{- if not (and (hasSuffix "-apps" .Release.Namespace) (ne $inputs.launcher $inputs.witness)) }}
@@ -84,7 +105,7 @@ spec:
             variables.reviewObject.spec.terminationGracePeriodSeconds == 0 &&
             variables.reviewObject.spec.enableServiceLinks == false &&
             variables.reviewObject.spec.nodeSelector == {{ toJson $spec.nodeSelector }} &&
-            variables.reviewObject.spec.securityContext == {{ toJson $spec.securityContext }} &&
+            variables.reviewObject.spec.securityContext == {{ include "fleetiq.projectionReaderCELLiteral" $spec.securityContext }} &&
             variables.reviewObject.spec.all(field, field in [
               'serviceAccountName', 'serviceAccount', 'automountServiceAccountToken',
               'restartPolicy', 'activeDeadlineSeconds', 'terminationGracePeriodSeconds',
@@ -100,9 +121,9 @@ spec:
               variables.reviewObject.spec.preemptionPolicy == 'PreemptLowerPriority') &&
             (!has(variables.reviewObject.spec.tolerations) ||
               variables.reviewObject.spec.tolerations == [
-                {'key': 'node.kubernetes.io/not-ready', 'operator': 'Exists', 'effect': 'NoExecute', 'tolerationSeconds': 300},
-                {'key': 'node.kubernetes.io/unreachable', 'operator': 'Exists', 'effect': 'NoExecute', 'tolerationSeconds': 300}]) &&
-            variables.reviewObject.spec.volumes == {{ toJson $spec.volumes }} &&
+                {'key': dyn('node.kubernetes.io/not-ready'), 'operator': dyn('Exists'), 'effect': dyn('NoExecute'), 'tolerationSeconds': dyn(300)},
+                {'key': dyn('node.kubernetes.io/unreachable'), 'operator': dyn('Exists'), 'effect': dyn('NoExecute'), 'tolerationSeconds': dyn(300)}]) &&
+            variables.reviewObject.spec.volumes == {{ include "fleetiq.projectionReaderCELLiteral" $spec.volumes }} &&
             size(variables.reviewObject.spec.containers) == 1 &&
             variables.reviewObject.spec.containers.all(container,
               container.name == 'reader' &&
@@ -110,8 +131,8 @@ spec:
               container.imagePullPolicy == 'IfNotPresent' &&
               container.command == {{ toJson $reader.command }} &&
               container.args == {{ toJson $reader.args }} &&
-              container.volumeMounts == {{ toJson $reader.volumeMounts }} &&
-              container.securityContext == {{ toJson $reader.securityContext }} &&
+              container.volumeMounts == {{ include "fleetiq.projectionReaderCELLiteral" $reader.volumeMounts }} &&
+              container.securityContext == {{ include "fleetiq.projectionReaderCELLiteral" $reader.securityContext }} &&
               container.resources == {{ toJson $reader.resources }} &&
               container.terminationMessagePath == '/dev/termination-log' &&
               container.terminationMessagePolicy == 'File' &&
