@@ -255,6 +255,8 @@ function requireCleanup(kube, request, fixture, apps) {
     kind,
     metadata: { name, namespace },
   } of fixture) {
+    // Deleting the dedicated namespace withdraws its RoleBinding along with its resources.
+    if (kind === 'Gateway') continue;
     requireCheck(
       kube([
         ...(namespace ? ['--namespace', namespace] : []),
@@ -434,10 +436,10 @@ export function qualifyNeutralGateway(request, { kube, source }) {
     if (previous) evidence.fixtureIncarnation = previous.fixtureIncarnation;
 
     if (stage === 'cleanup') {
-      record('neutral-listener-policy-and-pod-cleanup', () =>
+      record('neutral-fixture-api-cleanup', () =>
         requireCleanup(kube, request, fixture, apps),
       );
-      if (previous.comparisonPassed === true) evidence.handoff = 'eligible';
+      evidence.comparisonPassed = previous.comparisonPassed === true;
       evidence.outcome = 'passed';
       return evidence;
     }

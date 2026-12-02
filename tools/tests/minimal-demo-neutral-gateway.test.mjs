@@ -191,7 +191,14 @@ function comparison(options = {}) {
         : 'timeout';
     }
     assert.equal(command, 'get');
-    const active = stage === 'cleanup' ? [] : items;
+    if (stage === 'cleanup' && kind === 'gateways.gateway.networking.k8s.io')
+      throw new Error('Forbidden after deleting the Gateway namespace and RoleBinding');
+    const active =
+      stage === 'cleanup'
+        ? items.filter(
+            ({ kind }) => options.gatewayNamespaceRemains && kind === 'Namespace',
+          )
+        : items;
     if (kind === 'namespace' && ['kube-system', apps].includes(name)) {
       return JSON.stringify({
         metadata: {
@@ -304,7 +311,7 @@ function comparison(options = {}) {
   };
 }
 
-test('the neutral phase records recovery, both direct denials, rollback and cleanup', () => {
+test('passing neutral fixture cleanup still requires private worker listener retirement evidence', () => {
   const model = comparison();
   let previous;
   for (const stage of [
@@ -327,7 +334,8 @@ test('the neutral phase records recovery, both direct denials, rollback and clea
         directPod: { before: 'connected', client: 'timeout', after: 'connected' },
       });
   }
-  assert.equal(previous.handoff, 'eligible');
+  assert.equal(previous.comparisonPassed, true);
+  assert.equal(previous.handoff, 'blocked');
   assert.equal(previous.target.clusterUid, target.clusterUid);
   assert.doesNotMatch(
     JSON.stringify(previous),
@@ -348,6 +356,16 @@ function repeatBaseline(model) {
   }
   return previous;
 }
+
+test('neutral cleanup is blocked while the dedicated Gateway namespace remains', () => {
+  const model = comparison({ gatewayNamespaceRemains: true });
+  const candidate = model.run('candidate', repeatBaseline(model));
+  const rollback = model.run('rollback', candidate);
+  const cleanup = model.run('cleanup', rollback);
+  assert.equal(cleanup.outcome, 'failed');
+  assert.match(cleanup.reason, /fixture object remains/);
+  assert.equal(cleanup.handoff, 'blocked');
+});
 
 test('rehearsal refuses unpaired denials and a successful direct client connection blocks handoff', () => {
   const options = {};

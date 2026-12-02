@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { root, run } from '../process.mjs';
+import { neutralGatewayPhase } from './minimal-demo-neutral-gateway.mjs';
 import { qualifyMinimalNetwork } from './minimal-demo-probe.mjs';
 
 function privateFile(value, maxBytes) {
@@ -144,6 +145,14 @@ function main() {
       receipt.reason = 'private kubectl cache cleanup failed';
     }
     receipt.checks.push(cleanup);
+  }
+  if (request.phase === neutralGatewayPhase) {
+    receipt.handoff =
+      receipt.outcome === 'passed' &&
+      receipt.stage === 'cleanup' &&
+      receipt.comparisonPassed === true
+        ? 'pending-listener-retirement'
+        : 'blocked';
   }
   receipt.kubectlVersion = kubectlVersion;
   receipt.elapsedMilliseconds = Math.round(performance.now() - started);
