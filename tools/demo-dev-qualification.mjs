@@ -20,6 +20,7 @@ import { qualifyDemo } from './demo-qualification.mjs';
 import { assertOwnership } from './installation.mjs';
 import { digest, ownedPath } from './policy.mjs';
 import { pnpm, root, run } from './process.mjs';
+import { assertResource } from './product/policy.mjs';
 import { prepareRecovery } from './simulator-recovery.mjs';
 
 /** Own two fresh disposable clones; existing developer sources are never adopted or reset. */
@@ -80,6 +81,27 @@ function sourceFixtures(owner) {
     cleanup();
     throw error;
   }
+}
+
+/** Check the reviewed container even when regular Compose ps would hide it. */
+export function reviewedExecutorStatus(site, execute, role) {
+  const id = site.compose(['ps', '--all', '--quiet', role], { timeout: 5000 });
+  if (!id) return 'missing';
+  assert.match(id, /^[a-f0-9]{64}$/u, 'Expected exactly one executor');
+  const [container] = JSON.parse(execute(['inspect', id], { timeout: 5000 }));
+  assertResource(container, site.project, site.owner.id, 'container');
+  assert.equal(container.Id, id);
+  assert.equal(container.Config.Labels['com.docker.compose.service'], role);
+  assert.equal(
+    container.Image,
+    site.model.services[role].image,
+    'Wrong reviewed image',
+  );
+  if (container.State.OOMKilled) return 'out-of-memory';
+  const status = container.State.Status;
+  return ['created', 'running', 'restarting', 'exited', 'dead'].includes(status)
+    ? status
+    : 'unknown';
 }
 
 /** Separate unqualified development witness; the ordinary reviewed-image lifecycle still owns teardown. */
@@ -368,12 +390,19 @@ export async function qualifyDevelopment() {
           active = undefined;
           phase = 'reviewed-marker-removal';
           assert(!existsSync(resolve(site.path, 'development.json')));
+          const deadline = performance.now() + 15000;
           for (const role of Object.keys(before)) {
             phase = `reviewed-executor-${role}`;
-            const [container] = JSON.parse(
-              execute(['inspect', site.compose(['ps', '--quiet', role])]),
-            );
-            assert.equal(container.Image, site.model.services.backend.image);
+            let status = reviewedExecutorStatus(site, execute, role);
+            while (
+              ['missing', 'created', 'restarting', 'exited'].includes(status) &&
+              performance.now() < deadline
+            ) {
+              await delay(500);
+              status = reviewedExecutorStatus(site, execute, role);
+            }
+            phase = `reviewed-executor-${role}-${status}`;
+            assert.equal(status, 'running');
           }
           restored = true;
         } catch (error) {
