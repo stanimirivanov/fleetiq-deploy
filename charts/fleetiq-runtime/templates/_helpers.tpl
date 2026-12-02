@@ -31,3 +31,7 @@
 {{- end -}}
 {{- toJson $settings -}}
 {{- end -}}
+
+{{- define "fleetiq.currentPropertyPath" -}}
+{{- printf "/api/v1/tenants/%s/assets/%s/properties/%s/versions/%d/current" .tenant .asset .property (int64 .version) -}}
+{{- end -}}

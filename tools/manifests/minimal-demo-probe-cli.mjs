@@ -5,7 +5,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { root, run } from '../process.mjs';
-import { qualifyMinimalNetwork } from './minimal-demo-probe.mjs';
+import {
+  preflightProjectedReader,
+  qualifyMinimalNetwork,
+} from './minimal-demo-probe.mjs';
 
 function privateFile(value, maxBytes) {
   assert(
@@ -69,18 +72,46 @@ function main() {
       'confirm-target': { type: 'string' },
       kubeconfig: { type: 'string' },
       request: { type: 'string' },
+      'reader-attempt': { type: 'string' },
+      'reader-account': { type: 'string' },
+      'reader-witness': { type: 'string' },
+      'registered-handoff': { type: 'string' },
     },
   });
   assert(
     values.execute && values['confirm-target'],
     'Installed probe needs explicit execution and target confirmation',
   );
-  const request = JSON.parse(
-    readFileSync(privateFile(values.request, 32 * 1024), 'utf8'),
-  );
+  const projectedReader = Boolean(values['reader-attempt']);
   assert(
-    typeof request.target?.name === 'string' &&
-      request.target.name === values['confirm-target'],
+    projectedReader
+      ? !values.request &&
+          values['reader-account'] &&
+          values['reader-witness'] &&
+          values['registered-handoff']
+      : !values['reader-account'] &&
+          !values['reader-witness'] &&
+          !values['registered-handoff'],
+    'Choose one installed probe mode',
+  );
+  const request = projectedReader
+    ? {
+        attempt: values['reader-attempt'],
+        witness: values['reader-witness'],
+        clusterName: values['confirm-target'],
+        account: JSON.parse(
+          readFileSync(privateFile(values['reader-account'], 32 * 1024), 'utf8'),
+        ),
+        handoff: JSON.parse(
+          readFileSync(privateFile(values['registered-handoff'], 256 * 1024), 'utf8'),
+        ),
+      }
+    : JSON.parse(readFileSync(privateFile(values.request, 32 * 1024), 'utf8'));
+  const targetName = values['confirm-target'];
+  assert(
+    /^[a-z0-9][a-z0-9-]{0,62}$/u.test(targetName) &&
+      targetName ===
+        (projectedReader ? request.handoff.target?.clusterName : request.target?.name),
     'Target confirmation differs',
   );
   const kubeconfig = privateFile(values.kubeconfig, 1024 * 1024);
@@ -106,7 +137,7 @@ function main() {
           '--kubeconfig',
           kubeconfig,
           '--context',
-          `kind-${request.target.name}`,
+          `kind-${targetName}`,
           '--cache-dir',
           cache,
           '--request-timeout=7s',
@@ -115,31 +146,48 @@ function main() {
         { timeout: Math.min(8_000, remaining) },
       );
     };
-    receipt = qualifyMinimalNetwork(request, { kube, source });
+    receipt = projectedReader
+      ? preflightProjectedReader(request, kube)
+      : qualifyMinimalNetwork(request, { kube, source });
     try {
       assert.deepEqual(sourceIdentity(), source);
     } catch {
+      if (projectedReader) throw new Error('Projected reader source changed');
       receipt.outcome = 'failed';
       receipt.reason = 'source identity changed or became unavailable during probe';
     }
   } catch {
-    receipt = {
-      format: 'fleetiq-minimal-demo-network.v1',
-      source,
-      checks: [],
-      outcome: 'failed',
-      reason: 'probe request could not be qualified',
-    };
+    receipt = projectedReader
+      ? undefined
+      : {
+          format: 'fleetiq-minimal-demo-network.v1',
+          source,
+          checks: [],
+          outcome: 'failed',
+          reason: 'probe request could not be qualified',
+        };
   } finally {
     const cleanup = { name: 'private-cache-cleanup', outcome: 'passed' };
     try {
       rmSync(cache, { recursive: true, force: true });
     } catch {
       cleanup.outcome = 'failed';
-      receipt.outcome = 'failed';
-      receipt.reason = 'private kubectl cache cleanup failed';
+      if (projectedReader) {
+        receipt = undefined;
+      } else {
+        receipt.outcome = 'failed';
+        receipt.reason = 'private kubectl cache cleanup failed';
+      }
     }
-    receipt.checks.push(cleanup);
+    if (!projectedReader) receipt.checks.push(cleanup);
+  }
+  if (projectedReader) {
+    assert(
+      receipt?.rebuildCurrentObserver?.tokenReview,
+      'Projected reader preflight could not verify the registered target and reader account',
+    );
+    console.log(JSON.stringify(receipt, null, 2));
+    return;
   }
   receipt.kubectlVersion = kubectlVersion;
   receipt.elapsedMilliseconds = Math.round(performance.now() - started);
@@ -150,8 +198,13 @@ function main() {
 try {
   main();
 } catch {
+  const projectedReader = process.argv.some(
+    (arg) => arg === '--reader-attempt' || arg.startsWith('--reader-attempt='),
+  );
   console.error(
-    'Minimal-demo network probe did not execute or produce a receipt. Verify explicit target confirmation, private inputs and pinned source.',
+    projectedReader
+      ? 'Projected reader preflight refused the registered target or original account. Verify explicit target confirmation, metadata audit scope, private inputs and pinned tools.'
+      : 'Minimal-demo network probe did not execute or produce a receipt. Verify explicit target confirmation, private inputs and pinned source.',
   );
   process.exitCode = 1;
 }

@@ -3,6 +3,11 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { stringify } from 'yaml';
+import {
+  checkProjectionObserver,
+  checkProjectionReaderControls,
+  checkProjectionReaderPod,
+} from '../manifests/projection-reader.mjs';
 import { checkRebuildObserverRuntime } from '../manifests/rebuild-current-observer.mjs';
 import { checkRebuildOwnerWorkflows } from '../manifests/rebuild-current-owner.mjs';
 import { documents } from '../manifests/render.mjs';
@@ -196,4 +201,138 @@ test('the approved owner grant and withdrawal each have a versioned observer tem
     }),
     { resources: 12, schemas: 12 },
   );
+});
+
+for (const [label, check] of [
+  [
+    'the fenced observer alone uses the reviewed TokenReview credential contract',
+    checkProjectionObserver,
+  ],
+  [
+    'the reader is a bounded naked Pod with one explicit projected credential and one verified HTTPS destination',
+    checkProjectionReaderPod,
+  ],
+  [
+    'reader admission and reviewer authority are independently rendered and retired',
+    checkProjectionReaderControls,
+  ],
+]) {
+  test(label, () => {
+    const { resources, schemas } = check(tools, 'qual-projection-177-apps');
+    assert(resources > 0);
+    assert.equal(schemas, resources);
+  });
+}
+
+test('manifest qualification rejects broadening the projected reader Gateway attachment', () => {
+  const weakened = {
+    ...tools,
+    helm(args) {
+      const rendered = documents(tools.helm(args));
+      const gateway = rendered.find(({ kind }) => kind === 'Gateway');
+      gateway.spec.listeners[0].allowedRoutes.namespaces = { from: 'All' };
+      return rendered.map((resource) => stringify(resource)).join('---\n');
+    },
+  };
+  assert.throws(() => checkProjectionObserver(weakened, 'qual-projection-177-apps'), {
+    code: 'ERR_ASSERTION',
+  });
+});
+
+test('manifest qualification rejects changed admitted reader policy or grants', () => {
+  const cases = [
+    [
+      'unconditional admission',
+      (resources) => {
+        resources.find(
+          ({ kind }) => kind === 'ValidatingAdmissionPolicy',
+        ).spec.validations[0].expression = 'true';
+      },
+    ],
+    [
+      'admission with a weakened authorization branch',
+      (resources) => {
+        const [validation] = resources.find(
+          ({ kind }) => kind === 'ValidatingAdmissionPolicy',
+        ).spec.validations;
+        validation.expression = `(${validation.expression}) || true`;
+      },
+    ],
+    [
+      'mixed projected token literal',
+      (resources) => {
+        const [validation] = resources.find(
+          ({ kind }) => kind === 'ValidatingAdmissionPolicy',
+        ).spec.validations;
+        const expression = validation.expression.replace(
+          '"expirationSeconds": dyn(600)',
+          '"expirationSeconds": 600',
+        );
+        assert.notEqual(expression, validation.expression);
+        validation.expression = expression;
+      },
+    ],
+    [
+      'mixed default toleration literal',
+      (resources) => {
+        const [validation] = resources.find(
+          ({ kind }) => kind === 'ValidatingAdmissionPolicy',
+        ).spec.validations;
+        const expression = validation.expression.replace(
+          "'tolerationSeconds': dyn(300)",
+          "'tolerationSeconds': 300",
+        );
+        assert.notEqual(expression, validation.expression);
+        validation.expression = expression;
+      },
+    ],
+    [
+      'changed match conditions',
+      (resources) => {
+        resources.find(
+          ({ kind }) => kind === 'ValidatingAdmissionPolicy',
+        ).spec.matchConditions[0].expression = 'false';
+      },
+    ],
+    [
+      'broadened launcher Role',
+      (resources) => {
+        resources
+          .find(
+            ({ kind, metadata }) =>
+              kind === 'Role' && metadata.name.endsWith('-launcher'),
+          )
+          .rules[0].verbs.push('patch');
+      },
+    ],
+    [
+      'broadened witness Role',
+      (resources) => {
+        delete resources.find(
+          ({ kind, metadata }) => kind === 'Role' && metadata.name.endsWith('-witness'),
+        ).rules[2].resourceNames;
+      },
+    ],
+  ];
+  for (const [label, mutate] of cases) {
+    const weakened = {
+      ...tools,
+      helm(args) {
+        const output = tools.helm(args);
+        if (
+          !args.includes('operation=projection-reader-guard') ||
+          !args.includes('--set-file')
+        )
+          return output;
+        const resources = documents(output);
+        mutate(resources);
+        return resources.map((resource) => stringify(resource)).join('---\n');
+      },
+    };
+    assert.throws(
+      () => checkProjectionReaderControls(weakened, 'qual-projection-177-apps'),
+      /reviewed reader admission|reviewed reader grants/u,
+      label,
+    );
+  }
 });

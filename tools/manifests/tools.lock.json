@@ -88,6 +88,48 @@
       "sha256": "8193d6c3561475c6d3d5c44e1faedb1df53905373d904bc17015694326d659cf"
     },
     {
+      "kind": "ClusterRole",
+      "apiVersion": "rbac.k8s.io/v1",
+      "file": "clusterrole_v1.json",
+      "url": "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/93153a1458e24e93f386c50f9980d584fcba574b/v1.35.0-standalone-strict/clusterrole-rbac-v1.json",
+      "sha256": "0777f91c4fa08bd3989b6db8c59dad0429a63dec8f59e883ff55c947a14d0d5f"
+    },
+    {
+      "kind": "ClusterRoleBinding",
+      "apiVersion": "rbac.k8s.io/v1",
+      "file": "clusterrolebinding_v1.json",
+      "url": "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/93153a1458e24e93f386c50f9980d584fcba574b/v1.35.0-standalone-strict/clusterrolebinding-rbac-v1.json",
+      "sha256": "e2d0471b444cf7ea4fd69d7eba1b16e06215503bfbc650450c2b6ad9b40f863c"
+    },
+    {
+      "kind": "Role",
+      "apiVersion": "rbac.k8s.io/v1",
+      "file": "role_v1.json",
+      "url": "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/93153a1458e24e93f386c50f9980d584fcba574b/v1.35.0-standalone-strict/role-rbac-v1.json",
+      "sha256": "dfe8fb03b1642f985b57b12edd1727b6867c13ed4b6761ef81bdd51b1d236711"
+    },
+    {
+      "kind": "RoleBinding",
+      "apiVersion": "rbac.k8s.io/v1",
+      "file": "rolebinding_v1.json",
+      "url": "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/93153a1458e24e93f386c50f9980d584fcba574b/v1.35.0-standalone-strict/rolebinding-rbac-v1.json",
+      "sha256": "87ab620d0adddcd2803b92357fce2854af752326df8c5408a7588aae98b3031d"
+    },
+    {
+      "kind": "ValidatingAdmissionPolicy",
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "file": "validatingadmissionpolicy_v1.json",
+      "url": "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/93153a1458e24e93f386c50f9980d584fcba574b/v1.35.0-standalone-strict/validatingadmissionpolicy-admissionregistration-v1.json",
+      "sha256": "4b8b5f0e0e383363ee248095abe0ba0fd8b79da64d755c68632cbec9617697d9"
+    },
+    {
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "file": "validatingadmissionpolicybinding_v1.json",
+      "url": "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/93153a1458e24e93f386c50f9980d584fcba574b/v1.35.0-standalone-strict/validatingadmissionpolicybinding-admissionregistration-v1.json",
+      "sha256": "a705eb1d0de6d38132435c8df35b33097456012b2cd7d92d685442386d1d5db5"
+    },
+    {
       "kind": "Service",
       "apiVersion": "v1",
       "file": "service_v1.json",
