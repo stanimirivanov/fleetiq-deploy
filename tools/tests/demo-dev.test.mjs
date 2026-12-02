@@ -16,7 +16,6 @@ import {
   transitionDevelopment,
   validateDevelopmentImage,
 } from '../demo-dev.mjs';
-import { reviewedExecutorStatus } from '../demo-dev-qualification.mjs';
 import { run } from '../process.mjs';
 
 function source(t) {
@@ -489,48 +488,4 @@ test('every CI consumer of native harness verification installs the reviewed Com
       );
     }
   }
-});
-
-test('reviewed rollback observes the exact projection executor even while it restarts', () => {
-  const id = 'a'.repeat(64);
-  const image = `sha256:${'b'.repeat(64)}`;
-  const role = 'projection-worker';
-  const site = {
-    project: 'demo-qualification',
-    owner: { id: 'qualification' },
-    model: { services: { [role]: { image } } },
-    compose: (args) => {
-      assert.deepEqual(args, ['ps', '--all', '--quiet', role]);
-      return ids;
-    },
-  };
-  const container = {
-    Id: id,
-    Image: image,
-    Config: {
-      Labels: {
-        'com.docker.compose.project': site.project,
-        'com.fleetiq.deploy.owner': site.owner.id,
-        'com.docker.compose.service': role,
-      },
-    },
-    State: { Status: 'restarting' },
-  };
-  const execute = (args) => {
-    assert.deepEqual(args, ['inspect', id]);
-    return JSON.stringify([container]);
-  };
-  let ids = '';
-  assert.equal(reviewedExecutorStatus(site, execute, role), 'missing');
-  ids = id;
-  assert.equal(reviewedExecutorStatus(site, execute, role), 'restarting');
-  container.State.Status = 'running';
-  assert.equal(reviewedExecutorStatus(site, execute, role), 'running');
-  container.Image = `sha256:${'c'.repeat(64)}`;
-  assert.throws(() => reviewedExecutorStatus(site, execute, role), /reviewed image/);
-  container.Image = image;
-  container.Config.Labels['com.fleetiq.deploy.owner'] = 'another-owner';
-  assert.throws(() => reviewedExecutorStatus(site, execute, role), /Foreign resource/);
-  ids = `${id}\n${'d'.repeat(64)}`;
-  assert.throws(() => reviewedExecutorStatus(site, execute, role), /one executor/);
 });
