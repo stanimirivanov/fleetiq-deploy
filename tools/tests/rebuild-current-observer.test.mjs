@@ -224,7 +224,22 @@ for (const [label, check] of [
   });
 }
 
-test('manifest qualification rejects weakened admitted reader policy or grants', () => {
+test('manifest qualification rejects broadening the projected reader Gateway attachment', () => {
+  const weakened = {
+    ...tools,
+    helm(args) {
+      const rendered = documents(tools.helm(args));
+      const gateway = rendered.find(({ kind }) => kind === 'Gateway');
+      gateway.spec.listeners[0].allowedRoutes.namespaces = { from: 'All' };
+      return rendered.map((resource) => stringify(resource)).join('---\n');
+    },
+  };
+  assert.throws(() => checkProjectionObserver(weakened, 'qual-projection-177-apps'), {
+    code: 'ERR_ASSERTION',
+  });
+});
+
+test('manifest qualification rejects changed admitted reader policy or grants', () => {
   const cases = [
     [
       'unconditional admission',
@@ -241,6 +256,34 @@ test('manifest qualification rejects weakened admitted reader policy or grants',
           ({ kind }) => kind === 'ValidatingAdmissionPolicy',
         ).spec.validations;
         validation.expression = `(${validation.expression}) || true`;
+      },
+    ],
+    [
+      'mixed projected token literal',
+      (resources) => {
+        const [validation] = resources.find(
+          ({ kind }) => kind === 'ValidatingAdmissionPolicy',
+        ).spec.validations;
+        const expression = validation.expression.replace(
+          '"expirationSeconds": dyn(600)',
+          '"expirationSeconds": 600',
+        );
+        assert.notEqual(expression, validation.expression);
+        validation.expression = expression;
+      },
+    ],
+    [
+      'mixed default toleration literal',
+      (resources) => {
+        const [validation] = resources.find(
+          ({ kind }) => kind === 'ValidatingAdmissionPolicy',
+        ).spec.validations;
+        const expression = validation.expression.replace(
+          "'tolerationSeconds': dyn(300)",
+          "'tolerationSeconds': 300",
+        );
+        assert.notEqual(expression, validation.expression);
+        validation.expression = expression;
       },
     ],
     [

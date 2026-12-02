@@ -28,6 +28,14 @@ Kubernetes launcher principal per attempt. The independent credential witness
 may cover the comparison attempts. Keep the launcher, witness, reviewer
 ServiceAccount, and workload actor distinct.
 
+Stage the deployment-owned `<consumer>-gateway` namespace and the reviewed
+`fleet-tls` Secret inside it. Cilium v1.20.3 generates a NodePort Service for
+this host-network Gateway, so the Gateway needs a namespace outside the
+registered apps, data, and support namespaces that allow only ClusterIP
+Services. The listener accepts HTTPRoutes from the exact `<consumer>-apps`
+namespace, where the reader route and observer Service are installed.
+[Cilium Gateway Service translation](https://github.com/cilium/cilium/blob/v1.20.3/operator/pkg/model/translation/gateway-api/translator.go#L250-L259)
+
 Verify the private IPv4 of the registered worker serving the Cilium
 host-network HTTPS listener. Stage the reviewed public Gateway CA in ConfigMap
 `fleetiq-projection-reader-gateway-ca` with key `ca.crt`. The reader connects to
@@ -85,8 +93,11 @@ origin and the namespace's provider-managed `kube-root-ca.crt` for API TLS.
    `operation=projection-reviewer-grant` separately. The cluster authority
    stages its `<apps namespace>-projection-reviewer` ClusterRole and binding
    for the observer's ServiceAccount. Confirm `create` on TokenReview for that
-   identity and review the rest of its effective grant inventory. Keep the
-   saved ordinary maintenance manifest available for teardown.
+   identity and review the rest of its effective grant inventory. Under the
+   installation release lock, retire the ordinary apps Gateway before enabling
+   the dedicated Gateway on the same host and port. Check that the dedicated
+   listener is programmed and the apps HTTPRoute has attached. Keep the saved
+   ordinary maintenance manifest available for teardown.
    [Existing fence and database selection](minimal-demo-rebuild-current-pilot.md#prepare-the-protected-read)
 
 6. Render the Pod with the same fenced runtime values and overlay. Use
@@ -143,10 +154,12 @@ TokenReview grant is absent. Hold renewal if either withdrawal is incomplete.
 
 ## Retire and retain evidence
 
-Retire the observer route and runtime, remove the reviewed application actor
-grant and deactivate the actor through the authenticated administration
-interface. Complete the existing read-only database grant, route and credential
-retirement checks. Delete each retired attempt ServiceAccount and policy before
+Retire the observer route, dedicated Gateway and observer runtime under the
+installation release lock. Restore the saved ordinary maintenance Gateway and
+route, then remove the dedicated Gateway TLS Secret and namespace when empty.
+Remove the reviewed application actor grant and deactivate the actor through
+the authenticated administration interface. Complete the existing read-only
+database grant, route and credential retirement checks. Delete each retired attempt ServiceAccount and policy before
 removing its closed guard. Retire each comparison Pod through the same admission
 and authority sequence. Clear the witness's private in-memory credential handling.
 [Owner withdrawal](minimal-demo-rebuild-current-pilot.md#scoped-database-lifecycle)
