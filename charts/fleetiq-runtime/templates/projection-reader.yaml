@@ -2,6 +2,13 @@
 {{- if not (and (eq $.Release.Name "fleetiq") (hasSuffix "-apps" $.Release.Namespace) (eq $.Values.profile "local") $.Values.workloadDatabase (eq $.Values.gateway.ingressMode "cilium")) }}
 {{- fail "The projection reader requires the scoped minimal-demo Cilium runtime" }}
 {{- end }}
+{{- $recovery := eq (default "" .qualification) "recovery" }}
+{{- if $recovery }}
+{{- $scope := $.Values.rebuildCurrentObserver }}
+{{- if not (and $.Values.maintenance $scope (has $scope.tenant (list "tenant-recovery-normal" "tenant-recovery-lost-response")) (eq $scope.asset "asset") (eq $scope.property "electrical.voltage") (eq (int $scope.version) 1) (eq (int $.Values.gateway.listenerPort) 8443)) }}
+{{- fail "The recovery qualification requires the fenced synthetic property and Gateway listener 8443" }}
+{{- end }}
+{{- end }}
 {{- $name := printf "fleetiq-projection-reader-%s" .attempt }}
 {{- $labels := dict "app.kubernetes.io/name" $name "app.kubernetes.io/part-of" "fleetiq" }}
 {{- $observer := printf "%s-rebuild-current-observer" $.Release.Name }}
@@ -34,6 +41,30 @@ spec:
           matchExpressions: {{ toJson $nonRoutine }}
       toPorts:
         - ports: [{ port: '8080', protocol: TCP }]
+{{- if $recovery }}
+{{- $statusName := printf "%s-status" $name }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { namespace: {{ $.Release.Namespace }}, name: {{ $statusName }} }
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { namespace: {{ $.Release.Namespace }}, name: {{ $statusName }} }
+rules:
+  - apiGroups: ['']
+    resources: [pods, pods/log]
+    resourceNames: [{{ $name }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { namespace: {{ $.Release.Namespace }}, name: {{ $statusName }} }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $statusName }} }
+subjects:
+  - { kind: ServiceAccount, namespace: {{ $.Release.Namespace }}, name: {{ $statusName }} }
+{{- end }}
 {{- else }}
 {{- if not (and $.Values.maintenance $.Values.rebuildCurrentObserver $.Values.rebuildCurrentObserver.tokenReview) }}
 {{- fail "The projection reader Pod requires the fenced TokenReview observer selection" }}
@@ -85,7 +116,7 @@ spec:
     seccompProfile: { type: RuntimeDefault }
   containers:
     - name: reader
-      image: {{ $publication.reader | quote }}
+      image: {{ default $publication.reader .readerImage | quote }}
       imagePullPolicy: IfNotPresent
       securityContext:
         allowPrivilegeEscalation: false
@@ -94,6 +125,15 @@ spec:
       resources:
         requests: { cpu: 25m, memory: 16Mi }
         limits: { cpu: 100m, memory: 32Mi }
+      {{- if $recovery }}
+      command: [python3, -I, -u, -c]
+      args:
+        - |-{{ required "The recovery reader program is required" ($.Files.Get "files/projection-reader-recovery.py") | trimSuffix "\n" | nindent 10 }}
+        - {{ $.Values.public.host | quote }}
+        - {{ $.Values.public.port | toString | quote }}
+        - {{ .gatewayAddress | quote }}
+        - {{ include "fleetiq.currentPropertyPath" $.Values.rebuildCurrentObserver | quote }}
+      {{- else }}
       # Keep the named Pod available briefly for the independent qualification witness.
       command: [/bin/sh, -ec]
       args:
@@ -157,6 +197,7 @@ spec:
         - '{{ ternary "copied-label" "gateway" (not (empty $copiedLabel)) }} http=%{http_code} connects=%{num_connects} tcp=%{time_connect} exit=%{exitcode}\n'
         - {{ $propertyURL | quote }}
         {{- end }}
+      {{- end }}
       volumeMounts:
         - { name: reader, mountPath: /etc/fleetiq/projection-reader, readOnly: true }
   volumes:
