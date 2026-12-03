@@ -24,6 +24,7 @@ INITIAL_EVENTS_END = "k8s.io/initial-events-end"
 TARGET_PATH = "/api/v1/namespaces/kube-system"
 NS_PER_SECOND = 1_000_000_000
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
+KIND_IMPORT_REPOSITORY = re.compile(r"docker\.io/library/import-[0-9]{4}-[0-9]{2}-[0-9]{2}")
 DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 RESOURCE_VERSION = re.compile(r"[a-zA-Z0-9._:-]{1,253}")
 UUID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
@@ -317,6 +318,7 @@ class JobObserver:
         self, approved: ApprovedJob, target_reader: JobRead,
         job_reader: JobWatchRead, pod_reader: JobRead, *,
         runtime_image_config_digest: str | None = None,
+        runtime_kind_import_alias: str | None = None,
     ) -> None:
         if target_reader is job_reader or target_reader is pod_reader or job_reader is pod_reader:
             raise ValueError("Use separate target, Job observer and Pod witness read clients")
@@ -330,6 +332,14 @@ class JobObserver:
         self._runtime_image_ids = {_repo_digest(container["image"])}
         if runtime_image_config_digest is not None:
             self._runtime_image_ids.add(_validate(DIGEST, runtime_image_config_digest))
+        if runtime_kind_import_alias is not None:
+            if not isinstance(runtime_kind_import_alias, str):
+                raise UnverifiedJob("The reviewed kind alias must be an image reference")
+            repository, _, digest = runtime_kind_import_alias.partition("@")
+            _validate(KIND_IMPORT_REPOSITORY, repository)
+            if digest != container["image"].rsplit("@", 1)[1]:
+                raise UnverifiedJob("The reviewed kind alias must carry the approved image digest")
+            self._runtime_image_ids.add(runtime_kind_import_alias)
 
     def _verify_target(self, deadline_ns: int) -> None:
         target = self._target_reader.get(TARGET_PATH, deadline_ns)

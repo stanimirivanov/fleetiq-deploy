@@ -270,6 +270,23 @@ class JobObserverTest(unittest.TestCase):
         )
         self.assertEqual(observer.observe(capture, deadline()).state, "running")
 
+    def test_only_the_reviewed_kind_import_alias_can_establish_execution(self):
+        job, pod = job_and_pod()
+        runtime_image = pod["status"]["containerStatuses"][0]
+        alias = "docker.io/library/import-2026-12-03@" + IMAGE.split("@", 1)[1]
+        runtime_image["imageID"] = alias
+        capture = self.set_live_resources(job, pod)
+        self.assertEqual(self.observer.observe(capture, deadline()).state, "unverified")
+        observer = JobObserver(
+            self.approved, self.target, self.jobs, self.pods, runtime_kind_import_alias=alias,
+        )
+        self.assertEqual(observer.observe(capture, deadline()).state, "running")
+        runtime_image["imageID"] = alias.replace("2026-12-03", "2026-12-04")
+        self.assertEqual(observer.observe(capture, deadline()).state, "unverified")
+        for invalid in (alias.replace("docker.io/library", "registry.local/fleetiq"), alias[:-1] + "b"):
+            with self.assertRaises(UnverifiedJob):
+                JobObserver(self.approved, self.target, self.jobs, self.pods, runtime_kind_import_alias=invalid)
+
 
     def test_same_owner_pod_replacement_cannot_replace_the_retained_pod_uid(self):
         job, pod = job_and_pod()

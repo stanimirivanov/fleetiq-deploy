@@ -170,6 +170,7 @@ class RehearsalStatus:
             self.observer = JobObserver(
                 self.approved, clients["target"], clients["job"], clients["pods"],
                 runtime_image_config_digest=self.config.get("runtimeImageConfigDigest"),
+                runtime_kind_import_alias=self.config.get("runtimeKindImportAlias"),
             )
             self.endpoint = ReaderEndpoint(self.reader_binding, clients["projection"], clients["target"], approved_pod=self.reader_pod)
             self.files.enter_context(pending.pop_all())

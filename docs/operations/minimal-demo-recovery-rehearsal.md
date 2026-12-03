@@ -35,6 +35,9 @@ and `publicCaSha256` to the registered loopback API and its public CA bytes.
 Supply the pinned `kubectl` executable and four distinct, self-contained `kubeconfigs`. Use embedded credentials and
 CA data in private mode-0600 files. The service refuses executable auth
 plugins, impersonation, external credential paths and TLS overrides.
+If the worker reports a local kind import alias in the Pod's image ID, record
+the exact `runtimeKindImportAlias` from the worker image inventory. It must
+carry the digest of the image pinned in the unchanged Job carrier.
 
 | Config key | Reviewed Kubernetes identity |
 | --- | --- |
