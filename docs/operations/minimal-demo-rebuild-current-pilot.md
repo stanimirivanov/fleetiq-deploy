@@ -14,6 +14,73 @@ The direct Kubernetes credential rehearsal has a separate
 [projected-reader procedure](minimal-demo-projected-reader.md). Keep the Job
 launch gate closed throughout that rehearsal.
 
+## Qualify the neutral clock and exact-name logs
+
+Before using FleetIQ property data in [#156][neutral-clock], keep the rebuild
+Job gate closed on a separately approved registered disposable kind target.
+Retain its verified provider handoff and original worker Node UID. Run the
+status process from the approved Linux witness host sharing the kind worker's
+kernel. Its Linux boot ID and monotonic offset must match the reader's, and the
+live Node must report that boot ID.
+
+Use the existing network renderer with a private selection containing only
+`{"consumer":"<handoff consumer>"}` and the reviewed immutable Python image
+already staged on the worker. The owner installs only the rendered tokenless
+reader and status grant through the existing Kubernetes apply path.
+
+```bash
+umask 077
+pnpm --silent minimal-demo:network:render "$SELECTION" clock-neutral \
+  "$PROBE_IMAGE" > "$PRIVATE/clock-neutral.json"
+```
+
+The exact reader name is `network-probe-neutral-reader` in the consumer's apps
+namespace. It sends one GET at a time to a fixed synthetic HTTP endpoint on
+loopback. The fixture has no external route, token mount, or FleetIQ inputs.
+Each record contains the sequence, boot ID, monotonic offset, dispatch and
+completion ticks and HTTP status. The reader samples `CLOCK_MONOTONIC`
+immediately before dispatch. The status process uses the same Linux clock
+through the pinned Node runtime. [Linux time namespaces][time-namespace]
+· [Pinned Node clock][node-clock]
+
+The rendered `network-probe-neutral-status` ServiceAccount reads only the named
+Pod and its log subresource. A separate witness credential needs `get` on
+the `kube-system` namespace and the exact `<target>-worker` Node. Keep both
+kubeconfigs in separate owned 0600 files. Configure them with the same
+verified API endpoint and embedded public CA. Retain the reader's admitted
+UID and running image ID from the original Pod through all reads of that case.
+
+The owned 0600 request contains `phase` matching the render, `target` with
+`name` and `workerUid`, and `probe` with `podUid`, `probeImage` and `imageId`.
+Supply the target name without the `kind-` prefix and the image ID as
+`sha256:…`. Invoke the existing probe and retain the output privately.
+
+```bash
+pnpm --silent minimal-demo:network:probe --execute --confirm-target "$TARGET" \
+  --kubeconfig "$STATUS_KUBE" --registered-handoff "$TARGET_HANDOFF" \
+  --clock-witness-kubeconfig "$WITNESS_KUBE" --request "$REQUEST" \
+  > "$PRIVATE/clock-receipt.json"
+```
+
+Require a positive receipt with the successful pre-cutoff baseline and first
+eligible post-cutoff GET. The neutral cutoff follows the verified initial
+Pod and log read. It stands in for terminal verification while the Job gate
+stays closed. Each bounded log GET has an exact-name UID check on both sides.
+A dispatch at or before the cutoff is ineligible. A gap or changed record
+near the cutoff prevents choosing a later sample. An ambiguous clock, missing
+or unverified evidence, or a deadline miss leaves projection unresolved.
+
+For the missing-sample case, render `clock-neutral-missing-sample` and stage a
+fresh reader under the existing owner path. It records the initial successful
+GET and suppresses completion samples for subsequent GETs. Require nonzero
+exit and an unresolved verdict for the first eligible GET. For replacement,
+use the original positive request against a same-name reader recreated by
+the owner. Require nonzero exit and `reader-unverified` for the unchanged
+original UID. Withdraw the temporary status and witness grants and retire
+the exact neutral reader through the existing owner path. Retain the
+credential-free receipts off-cluster. The installed FleetIQ rehearsal needs
+its own scoped status audit, protected GET and Job-terminal evidence.
+
 ## Offline preparation
 
 The carrier holds one provider `operation.json` for the named data-namespace
@@ -443,3 +510,7 @@ parity remain open.
 [watch-gate]: https://github.com/stanimirivanov/k8s-infrastructure/blob/90d3c3136f2077433ea75bd4868db5c35bf156a4/docs/minimal-delegation.md#watch-gated-launch
 [withdrawal]: https://github.com/stanimirivanov/k8s-infrastructure/blob/90d3c3136f2077433ea75bd4868db5c35bf156a4/docs/minimal-delegation.md#withdrawal-and-retained-state
 [withdraw-batch]: ../../operations/rebuild-current/withdraw.sql
+
+[neutral-clock]: https://github.com/stanimirivanov/fleetiq-deploy/issues/156
+[time-namespace]: https://www.man7.org/linux/man-pages/man7/time_namespaces.7.html
+[node-clock]: https://github.com/nodejs/node/blob/v24.18.0/deps/uv/src/unix/linux.c#L1508-L1539

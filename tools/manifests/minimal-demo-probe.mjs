@@ -24,6 +24,10 @@ import {
   postgresPort,
   routineLabel,
 } from './minimal-demo-network.mjs';
+import {
+  isNeutralClockPhase,
+  qualifyNeutralClock,
+} from './minimal-demo-neutral-clock.mjs';
 
 import { neutralGatewayPhase } from './minimal-demo-neutral-gateway.mjs';
 import { qualifyNeutralGateway } from './minimal-demo-neutral-probe.mjs';
@@ -493,7 +497,10 @@ export function preflightProjectedReader(
 }
 
 /** The caller supplies a time-limited, explicitly configured kubectl adapter. */
-export function qualifyMinimalNetwork(request, { kube, source }) {
+export function qualifyMinimalNetwork(request, adapters) {
+  if (isNeutralClockPhase(request?.phase))
+    return qualifyNeutralClock(request, adapters);
+  const { kube, source } = adapters;
   if (request?.phase === neutralGatewayPhase)
     return qualifyNeutralGateway(request, { kube, source });
   const { desired, spaces, foreign, fixtures } = validateRequest(request);

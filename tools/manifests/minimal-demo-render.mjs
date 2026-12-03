@@ -10,6 +10,7 @@ import {
   demoProbePhases,
   minimalDemoResources,
 } from './minimal-demo-network.mjs';
+import { neutralClockPhases } from './minimal-demo-neutral-clock.mjs';
 import {
   neutralGatewayCandidatePhase,
   neutralGatewayPhase,
@@ -72,6 +73,11 @@ export function checkMinimalDemo(tools) {
     fixtureSchemas[phase] = validateSchemas(
       tools,
       minimalDemoProbeFixtures(neutralSelection, phase, fixtureImage),
+    );
+  for (const phase of neutralClockPhases)
+    fixtureSchemas[phase] = validateSchemas(
+      tools,
+      minimalDemoProbeFixtures({ consumer: selection.consumer }, phase, fixtureImage),
     );
   return {
     resources: resources.length,

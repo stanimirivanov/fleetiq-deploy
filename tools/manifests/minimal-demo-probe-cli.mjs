@@ -5,6 +5,11 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { root, run } from '../process.mjs';
+import {
+  hostMonotonicClock,
+  isNeutralClockPhase,
+  neutralClockBudget,
+} from './minimal-demo-neutral-clock.mjs';
 import { neutralGatewayPhase } from './minimal-demo-neutral-gateway.mjs';
 import {
   preflightProjectedReader,
@@ -30,12 +35,13 @@ function privateFile(value, maxBytes) {
   return value;
 }
 
-function sourceIdentity() {
+function sourceIdentity(timeout = 4_000) {
   const hash = createHash('sha256');
   for (const file of [
     'package.json',
     'tools/git-diagnostics.mjs',
     'tools/manifests/minimal-demo-fixtures.mjs',
+    'tools/manifests/minimal-demo-neutral-clock.mjs',
     'tools/manifests/minimal-demo-neutral-gateway.mjs',
     'tools/manifests/minimal-demo-neutral-probe.mjs',
     'tools/manifests/minimal-demo-network.mjs',
@@ -54,23 +60,63 @@ function sourceIdentity() {
     hash.update('\0');
   }
   return {
-    commit: run('git', ['rev-parse', 'HEAD'], { timeout: 4_000 }),
+    commit: run('git', ['rev-parse', 'HEAD'], { timeout }),
     fingerprint: `sha256:${hash.digest('hex')}`,
   };
 }
 
-function pinnedKubectl() {
+function pinnedKubectl(timeout = 4_000) {
   const { kubernetes } = JSON.parse(
     readFileSync(join(root, 'tools/manifests/tools.lock.json'), 'utf8'),
   );
   const { clientVersion } = JSON.parse(
-    run('kubectl', ['version', '--client', '-o', 'json'], { timeout: 4_000 }),
+    run('kubectl', ['version', '--client', '-o', 'json'], { timeout }),
   );
   assert(clientVersion?.gitVersion === `v${kubernetes}`);
   return clientVersion.gitVersion;
 }
 
-function main() {
+function readPrivateJson(path, limit) {
+  return JSON.parse(readFileSync(privateFile(path, limit), 'utf8'));
+}
+
+function clusterTls(kubeconfig, target, timeout) {
+  // Read only the selected cluster coordinates, which contain no user credential.
+  const [cluster] = JSON.parse(
+    run(
+      'kubectl',
+      [
+        '--kubeconfig',
+        kubeconfig,
+        '--context',
+        `kind-${target}`,
+        'config',
+        'view',
+        '--minify',
+        '--raw',
+        '-o=jsonpath-as-json={.clusters[0].cluster}',
+      ],
+      { timeout, maxBuffer: 128 * 1024 },
+    ),
+  );
+  const endpoint = new URL(cluster.server);
+  assert(
+    endpoint.protocol === 'https:' &&
+      endpoint.username === '' &&
+      endpoint.password === '' &&
+      !cluster['insecure-skip-tls-verify'] &&
+      !cluster['proxy-url'] &&
+      typeof cluster['certificate-authority-data'] === 'string' &&
+      cluster['certificate-authority-data'].length > 0,
+    'Select a verified Kubernetes API endpoint',
+  );
+  return cluster;
+}
+
+async function main() {
+  const started = performance.now();
+  const clockDeadline =
+    hostMonotonicClock.tick() + BigInt(neutralClockBudget) * 1_000_000n;
   const { values } = parseArgs({
     options: {
       execute: { type: 'boolean' },
@@ -81,6 +127,7 @@ function main() {
       'reader-account': { type: 'string' },
       'reader-witness': { type: 'string' },
       'registered-handoff': { type: 'string' },
+      'clock-witness-kubeconfig': { type: 'string' },
     },
   });
   assert(
@@ -88,15 +135,22 @@ function main() {
     'Installed probe needs explicit execution and target confirmation',
   );
   const projectedReader = Boolean(values['reader-attempt']);
+  const networkRequest = projectedReader
+    ? undefined
+    : readPrivateJson(values.request, 32 * 1024);
+  const neutralClock = isNeutralClockPhase(networkRequest?.phase);
   assert(
     projectedReader
       ? !values.request &&
           values['reader-account'] &&
           values['reader-witness'] &&
-          values['registered-handoff']
+          values['registered-handoff'] &&
+          !values['clock-witness-kubeconfig']
       : !values['reader-account'] &&
           !values['reader-witness'] &&
-          !values['registered-handoff'],
+          (neutralClock
+            ? values['registered-handoff'] && values['clock-witness-kubeconfig']
+            : !values['registered-handoff'] && !values['clock-witness-kubeconfig']),
     'Choose one installed probe mode',
   );
   const request = projectedReader
@@ -111,61 +165,105 @@ function main() {
           readFileSync(privateFile(values['registered-handoff'], 256 * 1024), 'utf8'),
         ),
       }
-    : JSON.parse(readFileSync(privateFile(values.request, 32 * 1024), 'utf8'));
+    : networkRequest;
+  const handoff = neutralClock
+    ? readPrivateJson(values['registered-handoff'], 256 * 1024)
+    : undefined;
   const targetName = values['confirm-target'];
   assert(
     /^[a-z0-9][a-z0-9-]{0,62}$/u.test(targetName) &&
       targetName ===
-        (projectedReader ? request.handoff.target?.clusterName : request.target?.name),
+        (projectedReader
+          ? request.handoff.target?.clusterName
+          : request.target?.name) &&
+      (!neutralClock || handoff.target?.clusterName === targetName),
     'Target confirmation differs',
   );
   const kubeconfig = privateFile(values.kubeconfig, 1024 * 1024);
-  const source = sourceIdentity();
+  const witnessConfig = neutralClock
+    ? privateFile(values['clock-witness-kubeconfig'], 1024 * 1024)
+    : undefined;
+  assert(
+    !neutralClock || kubeconfig !== witnessConfig,
+    'Use a separate witness kubeconfig',
+  );
+  const remainingTime = () =>
+    Math.floor(
+      (neutralClock ? neutralClockBudget : 300_000) - (performance.now() - started),
+    );
+  function stepTimeout() {
+    if (!neutralClock) return 4_000;
+    const remaining = remainingTime();
+    assert(remaining > 0, 'Probe deadline expired');
+    return Math.min(4_000, remaining);
+  }
+  const source = sourceIdentity(stepTimeout());
   let kubectlVersion;
   try {
-    kubectlVersion = pinnedKubectl();
+    kubectlVersion = pinnedKubectl(stepTimeout());
   } catch {
     console.error('Select the exact pinned Kubernetes client on PATH.');
     process.exitCode = 1;
     return;
   }
   const cache = mkdtempSync(join(tmpdir(), 'fleetiq-minimal-network-kube-'));
-  const started = performance.now();
   let receipt;
   try {
-    const kube = (args) => {
-      const remaining = Math.floor(300_000 - (performance.now() - started));
+    const kubeFor = (configuration) => (args) => {
+      const remaining = remainingTime();
       if (remaining <= 0) throw new Error('Probe deadline expired');
       return run(
         'kubectl',
         [
           '--kubeconfig',
-          kubeconfig,
+          configuration,
           '--context',
           `kind-${targetName}`,
           '--cache-dir',
           cache,
-          '--request-timeout=7s',
+          neutralClock
+            ? `--request-timeout=${Math.min(7_000, remaining)}ms`
+            : '--request-timeout=7s',
           ...args,
         ],
-        { timeout: Math.min(8_000, remaining) },
+        {
+          timeout: Math.min(8_000, remaining),
+          ...(neutralClock ? { maxBuffer: 256 * 1024 } : {}),
+        },
       );
     };
+    const kube = kubeFor(kubeconfig);
+    if (neutralClock)
+      assert.deepEqual(
+        clusterTls(kubeconfig, targetName, stepTimeout()),
+        clusterTls(witnessConfig, targetName, stepTimeout()),
+      );
     receipt = projectedReader
       ? preflightProjectedReader(request, kube)
-      : qualifyMinimalNetwork(request, { kube, source });
+      : await qualifyMinimalNetwork(request, {
+          kube,
+          source,
+          ...(neutralClock
+            ? { handoff, witness: kubeFor(witnessConfig), deadline: clockDeadline }
+            : {}),
+        });
     try {
-      assert.deepEqual(sourceIdentity(), source);
+      assert.deepEqual(sourceIdentity(stepTimeout()), source);
     } catch {
       if (projectedReader) throw new Error('Projected reader source changed');
       receipt.outcome = 'failed';
       receipt.reason = 'source identity changed or became unavailable during probe';
+      if (neutralClock)
+        receipt.projection = { state: 'unresolved', reason: 'source-unverified' };
     }
   } catch {
     receipt = projectedReader
       ? undefined
       : {
-          format: 'fleetiq-minimal-demo-network.v1',
+          format: neutralClock
+            ? 'fleetiq-minimal-demo-neutral-clock.v1'
+            : 'fleetiq-minimal-demo-network.v1',
+          ...(neutralClock ? { phase: request.phase } : {}),
           source,
           checks: [],
           outcome: 'failed',
@@ -182,6 +280,8 @@ function main() {
       } else {
         receipt.outcome = 'failed';
         receipt.reason = 'private kubectl cache cleanup failed';
+        if (neutralClock)
+          receipt.projection = { state: 'unresolved', reason: 'cache-cleanup-failed' };
       }
     }
     if (!projectedReader) receipt.checks.push(cleanup);
@@ -193,6 +293,16 @@ function main() {
     );
     console.log(JSON.stringify(receipt, null, 2));
     return;
+  }
+  if (neutralClock && receipt.outcome !== 'passed' && !receipt.projection)
+    receipt.projection = { state: 'unresolved', reason: 'probe-unavailable' };
+  if (
+    neutralClock &&
+    remainingTime() <= 0 &&
+    receipt.projection.state === 'qualified'
+  ) {
+    receipt.outcome = 'failed';
+    receipt.projection = { state: 'unresolved', reason: 'deadline' };
   }
   if (request.phase === neutralGatewayPhase) {
     receipt.handoff =
@@ -209,7 +319,7 @@ function main() {
 }
 
 try {
-  main();
+  await main();
 } catch {
   const projectedReader = process.argv.some(
     (arg) => arg === '--reader-attempt' || arg.startsWith('--reader-attempt='),
