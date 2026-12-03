@@ -19,3 +19,5 @@ metadata:
     pod-security.kubernetes.io/enforce-version: v1.35
   annotations:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
+
+# Temporary GitHub Actions routing measurement.
