@@ -36,7 +36,12 @@
         "audience": {
           "enum": ["fleetiq-projection-reader", "fleetiq-projection-reader-negative"]
         },
-        "qualification": { "const": "stalled-get" },
+        "qualification": { "enum": ["stalled-get", "recovery"] },
+        "readerImage": {
+          "type": "string",
+          "maxLength": 512,
+          "pattern": "^[a-z0-9][a-z0-9.-]*(?::[0-9]+)?/[a-z0-9_.-]+(?:/[a-z0-9_.-]+)*(?::[a-zA-Z0-9_.-]+)?@sha256:[a-f0-9]{64}$"
+        },
         "gatewayAddress": { "type": "string", "format": "ipv4" },
         "observerServiceAddress": { "type": "string", "format": "ipv4" },
         "observerPodAddress": { "type": "string", "format": "ipv4" },
@@ -51,6 +56,7 @@
             "anyOf": [
               { "required": ["audience"] },
               { "required": ["qualification"] },
+              { "required": ["readerImage"] },
               { "required": ["observerServiceAddress"] },
               { "required": ["observerPodAddress"] }
             ]
@@ -60,15 +66,20 @@
           "required": ["audience", "observerServiceAddress", "observerPodAddress"],
           "if": { "required": ["qualification"] },
           "then": {
-            "properties": { "audience": { "const": "fleetiq-projection-reader" } }
-          }
+            "properties": { "audience": { "const": "fleetiq-projection-reader" } },
+            "if": { "properties": { "qualification": { "const": "recovery" } } },
+            "then": { "required": ["readerImage"] },
+            "else": { "not": { "required": ["readerImage"] } }
+          },
+          "else": { "not": { "required": ["readerImage"] } }
         }
       },
       "else": {
+        "properties": { "qualification": { "const": "recovery" } },
         "not": {
           "anyOf": [
             { "required": ["audience"] },
-            { "required": ["qualification"] },
+            { "required": ["readerImage"] },
             { "required": ["gatewayAddress"] },
             { "required": ["observerServiceAddress"] },
             { "required": ["observerPodAddress"] },
