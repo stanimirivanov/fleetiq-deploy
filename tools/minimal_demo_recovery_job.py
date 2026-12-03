@@ -715,7 +715,7 @@ class KubectlRead:
         self.kubeconfig_fd = kubeconfig_fd
 
     @contextmanager
-    def _open(self, path: str, deadline_ns: int) -> Iterator[_KubectlOutput]:
+    def _open(self, path: str, deadline_ns: int, *, capture_diagnostics=False) -> Iterator[_KubectlOutput]:
         if not path.startswith(("/api/", "/apis/")) or any(ord(char) < 33 for char in path):
             raise ValueError("Kubernetes reads require an absolute Kubernetes API path")
         timeout_ms = math.ceil(_remaining(deadline_ns) * 1000)
@@ -725,7 +725,9 @@ class KubectlRead:
         ]
         descriptors = () if self.kubeconfig_fd is None else ((self.kubeconfig_fd, 8),)
         try:
-            with bounded_child(command, deadline_ns, descriptors=descriptors) as process:
+            with bounded_child(
+                command, deadline_ns, descriptors=descriptors, capture_diagnostics=capture_diagnostics,
+            ) as process:
                 yield _KubectlOutput(process, deadline_ns)
         except TimeoutError:
             raise
@@ -735,6 +737,20 @@ class KubectlRead:
     def get(self, path: str, deadline_ns: int) -> dict:
         with self._open(path, deadline_ns) as output:
             return _parse_object(output.document(deadline_ns))
+
+    def deployment_absent(self, namespace: str, name: str, deadline_ns: int) -> bool:
+        _validate(DNS_LABEL, namespace)
+        _validate(DNS_LABEL, name)
+        path = f"/apis/apps/v1/namespaces/{namespace}/deployments/{name}"
+        with self._open(path, deadline_ns, capture_diagnostics=True) as output:
+            result = output.process.output(2 * 1024 * 1024, deadline_ns, check=False)
+            status = output.process.wait(deadline_ns)
+        if status == 0:
+            return False
+        not_found = f'Error from server (NotFound): deployments.apps "{name}" not found\n'.encode()
+        if status == 1 and result == not_found:
+            return True
+        raise ReadUnavailable("Could not verify the named Deployment is absent")
 
     def text(self, path: str, deadline_ns: int) -> str:
         with self._open(path, deadline_ns) as output:

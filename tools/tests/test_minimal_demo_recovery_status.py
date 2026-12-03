@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 
 from tools.minimal_demo_recovery_io import bounded_child, bounded_output, locked_capture, read_private, write_private
-from tools.minimal_demo_recovery_status import record_withdrawal
+from tools.minimal_demo_recovery_status import RehearsalStatus, WRITERS, _digest, record_withdrawal
 from tools.minimal_demo_refresh_service import RefreshBinding, RefreshReceipt
 
 
@@ -23,6 +23,66 @@ class RecoveryCustodyTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name)
+
+    def test_only_omitted_analytics_deployments_can_use_absence_evidence(self):
+        apps, data = "proof-apps", "proof-data"
+        path = f"/apis/apps/v1/namespaces/{apps}/deployments/fleetiq-"
+        property_path = "/exact/read"
+        writer = {
+            "metadata": {"uid": "writer", "generation": 1}, "spec": {"replicas": 0},
+            "status": {"observedGeneration": 1},
+        }
+        observer_env = [
+            {"name": "FLEETIQ_KUBERNETES_TOKEN_REVIEW_SERVICE_ACCOUNT_UID", "value": "reader"},
+            {"name": "FLEETIQ_KUBERNETES_TOKEN_REVIEW_IDENTITY_AUTHORITY", "value": "kubernetes:cluster"},
+        ]
+        other_specs = {
+            path + "rebuild-current-observer": {"template": {"spec": {"containers": [{"env": observer_env}]}}},
+            f"/apis/postgresql.cnpg.io/v1/namespaces/{data}/clusters/fleetiq-db": {},
+            f"/apis/gateway.networking.k8s.io/v1/namespaces/{apps}/httproutes/fleetiq": {
+                "hostnames": ["fleet.test"],
+                "rules": [{"matches": [{"method": "GET", "path": {"type": "Exact", "value": property_path}}]}],
+            },
+            f"/apis/cilium.io/v2/namespaces/{apps}/ciliumnetworkpolicies/fleetiq-rebuild-current-observer": {},
+            f"/apis/cilium.io/v2/namespaces/{data}/ciliumnetworkpolicies/fleetiq-rebuild-current-observer-postgres": {},
+        }
+        live = {path + name: writer for name in WRITERS}
+        live.update({key: {"metadata": {"uid": "other"}, "spec": spec} for key, spec in other_specs.items()})
+        evidence = {key: {"uid": obj["metadata"]["uid"], "specSha256": _digest(obj["spec"])}
+                    for key, obj in live.items()}
+        for component in ("alertmanager", "analytics-worker"):
+            live.pop(path + component)
+            evidence[path + component] = {"kind": "absent"}
+        preflight = self.directory / "preflight.json"
+        artifact = {
+            "binding": {"attempt": "reviewed"}, "reviewedAt": "2026-01-01T10:00:00Z",
+            "cnpgCluster": "fleetiq-db", "objects": evidence,
+            "writerFence": {"routineLaunchesFenced": True, "oldWriterPodsGone": True, "oldWriterSessionsGone": True},
+            "cnpgAccess": {"role": "fleetiq_rebuild_current_observer", "protectedReadAllowed": True,
+                           "databaseWriteDenied": True, "unscopedNetworkDenied": True},
+        }
+        witness = SimpleNamespace(
+            get=lambda resource, _: live[resource],
+            deployment_absent=lambda ns, name, _: path + name.removeprefix("fleetiq-") not in live,
+        )
+        status = SimpleNamespace(
+            config={"fleetPreflight": preflight, "reader": {"serviceAccountUid": "reader"}},
+            reader_binding=SimpleNamespace(namespace=apps), approved=SimpleNamespace(namespace=data),
+            evidence_binding=lambda: artifact["binding"], binding=SimpleNamespace(kube_system_uid="cluster"),
+            property_path=property_path, reader_pod={"spec": {"containers": [{"args": ["script", "fleet.test"]}]}},
+            clients={"target": witness},
+        )
+        write_private(preflight, artifact)
+        self.assertEqual(RehearsalStatus.verify_installed_state(status, deadline()), _digest(artifact))
+        live[path + "alertmanager"] = writer
+        with self.assertRaisesRegex(ValueError, "omitted analytics"):
+            RehearsalStatus.verify_installed_state(status, deadline())
+        live.pop(path + "alertmanager")
+        live.pop(path + "semantic-worker")
+        evidence[path + "semantic-worker"] = {"kind": "absent"}
+        write_private(preflight, artifact)
+        with self.assertRaisesRegex(ValueError, "omitted analytics"):
+            RehearsalStatus.verify_installed_state(status, deadline())
 
     def test_initial_capture_refuses_existing_file_and_serializes_replay(self):
         target = self.directory / "capture.json"

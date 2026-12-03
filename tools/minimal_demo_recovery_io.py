@@ -161,21 +161,21 @@ class BoundedChild:
         remaining(deadline)
         return status
 
-    def chunk(self, size, deadline):
+    def chunk(self, size, deadline, *, check=True):
         poller = select.poll()
         poller.register(self.stdout, select.POLLIN | select.POLLERR | select.POLLHUP | select.POLLNVAL)
         if not poller.poll(math.ceil(remaining(deadline) * 1000)):
             raise TimeoutError("Recovery subprocess exceeded its deadline")
         content = os.read(self.stdout, min(65_536, size))
-        if not content and self.wait(deadline) != 0:
+        if not content and self.wait(deadline) != 0 and check:
             raise OSError("Recovery subprocess did not complete successfully")
         remaining(deadline)
         return content
 
-    def output(self, maximum, deadline):
+    def output(self, maximum, deadline, *, check=True):
         result = bytearray()
         while len(result) <= maximum:
-            chunk = self.chunk(maximum + 1 - len(result), deadline)
+            chunk = self.chunk(maximum + 1 - len(result), deadline, check=check)
             if not chunk:
                 return bytes(result)
             result.extend(chunk)
@@ -218,8 +218,8 @@ class BoundedChild:
 
 
 @contextmanager
-def bounded_child(argv, deadline, *, descriptors=(), provider=False):
-    """Separate process session, private bounded stdout and discarded stderr."""
+def bounded_child(argv, deadline, *, descriptors=(), provider=False, capture_diagnostics=False):
+    """Use a separate process session and keep command output private."""
     remaining(deadline)
     with open(os.devnull, "rb+") as null:
         stdout, output = os.pipe2(os.O_CLOEXEC)
@@ -229,7 +229,7 @@ def bounded_child(argv, deadline, *, descriptors=(), provider=False):
                 (os.POSIX_SPAWN_CLOSE, stdout),
                 (os.POSIX_SPAWN_DUP2, null.fileno(), 0),
                 (os.POSIX_SPAWN_DUP2, output, 1),
-                (os.POSIX_SPAWN_DUP2, null.fileno(), 2),
+                (os.POSIX_SPAWN_DUP2, output if capture_diagnostics else null.fileno(), 2),
             ]
             for source, target in descriptors:
                 duplicate = fcntl.fcntl(source, fcntl.F_DUPFD_CLOEXEC, 10)

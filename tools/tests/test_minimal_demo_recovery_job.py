@@ -435,6 +435,35 @@ class JobObserverTest(unittest.TestCase):
 
 
 class KubectlReadTest(unittest.TestCase):
+    def test_only_exact_raw_deployment_not_found_proves_absence(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            binary = Path(temporary, "kubectl")
+            binary.write_text(f"#!{sys.executable}\n" + """
+import sys
+args = sys.argv[1:]
+assert args[:4] == ['--kubeconfig', '/approved/private-config', '--context', 'reviewed']
+assert args[4].startswith('--request-timeout=')
+assert args[5:7] == ['get', '--raw']
+prefix = '/apis/apps/v1/namespaces/proof-apps/deployments/'
+assert len(args) == 8 and args[7].startswith(prefix)
+name = args[7][len(prefix):]
+if name == 'fleet-present':
+    print('{"kind":"Deployment"}')
+elif name == 'fleet-missing':
+    print(f'Error from server (NotFound): deployments.apps "{name}" not found', file=sys.stderr)
+    sys.exit(1)
+else:
+    print('Error from server (Forbidden)', file=sys.stderr)
+    sys.exit(1)
+""")
+            binary.chmod(0o700)
+            reader = KubectlRead(binary, "/approved/private-config", "reviewed")
+
+            self.assertTrue(reader.deployment_absent("proof-apps", "fleet-missing", deadline()))
+            self.assertFalse(reader.deployment_absent("proof-apps", "fleet-present", deadline()))
+            with self.assertRaises(OSError):
+                reader.deployment_absent("proof-apps", "fleet-denied", deadline())
+
     def test_explicit_context_and_bounded_raw_reads_and_streams(self):
         with tempfile.TemporaryDirectory() as temporary:
             binary = Path(temporary, "kubectl")

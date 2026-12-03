@@ -30,6 +30,7 @@ WRITERS = (
     "backend", "edge", "ingest-tcp", "replay-worker", "semantic-worker",
     "project-current", "analytics-worker", "notification-worker", "archive-worker", "alertmanager",
 )
+OPTIONAL_ANALYTICS = ("analytics-worker", "alertmanager")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 DNS_NAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
@@ -313,6 +314,10 @@ class RehearsalStatus:
         resources = {
             f"/apis/apps/v1/namespaces/{ns}/deployments/fleetiq-{name}": "writer" for name in WRITERS
         }
+        analytics_paths = {
+            f"/apis/apps/v1/namespaces/{ns}/deployments/fleetiq-{name}": f"fleetiq-{name}"
+            for name in OPTIONAL_ANALYTICS
+        }
         resources.update({
             f"/apis/apps/v1/namespaces/{ns}/deployments/{observer}": "observer",
             f"/apis/postgresql.cnpg.io/v1/namespaces/{data}/clusters/{cnpg}": "database",
@@ -324,6 +329,10 @@ class RehearsalStatus:
             raise ValueError("The exact writer and database scope readbacks are required")
         witness = self.clients["target"]
         for path, purpose in resources.items():
+            if artifact["objects"][path] == {"kind": "absent"}:
+                if path not in analytics_paths or not witness.deployment_absent(ns, analytics_paths[path], deadline):
+                    raise ValueError("An absent Deployment was not an omitted analytics component")
+                continue
             obj = witness.get(path, deadline)
             meta, spec = obj["metadata"], obj["spec"]
             if meta.get("deletionTimestamp") or artifact["objects"][path] != {"uid": meta["uid"], "specSha256": _digest(spec)}:

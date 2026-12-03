@@ -57,14 +57,17 @@ with `readerPodUid`, `readerServiceAccountUid` and the exact `propertyPath`.
 Set the witness `reviewedAt` UTC time and `cnpgCluster` name. The `objects` map
 binds each exact Kubernetes GET path to its reviewed `uid` and `specSha256`.
 Compute each fingerprint from UTF-8 JSON over just the live object's `spec`,
-with sorted keys and compact separators. Include the ten maintenance
-Deployments, the protected observer Deployment and HTTPRoute, the exact
-CloudNativePG Cluster and the observer's two Cilium policies. Use the reviewed
-`workers-maintenance` render for this disposable fixture. It supplies all eight
-worker and router Deployment objects at zero, even when analytics and archive
-are disabled. The status path requires those objects and has only named GET
-access. An installation where those controller objects are omitted is outside
-this rehearsal. Retain the independent `writerFence` controls
+with sorted keys and compact separators. Include the ten maintenance Deployment
+paths, the protected observer Deployment and HTTPRoute, the exact CloudNativePG
+Cluster and the observer's two Cilium policies. Use the reviewed
+`workers-maintenance` render. For this disposable fixture with analytics
+disabled, omit the `fleetiq-analytics-worker` and `fleetiq-alertmanager`
+Deployments to leave one slot for the observer and one for the provider
+admission probe. Record `{ "kind": "absent" }` for each omitted Deployment only
+after a named GET returns 404 and the witness confirms that its Pods and
+database sessions are absent. The status service rechecks both names with its
+scoped GET grant. Every other maintenance Deployment requires an observed zero
+replica count. Retain the independent `writerFence` controls
 `routineLaunchesFenced`, `oldWriterPodsGone` and `oldWriterSessionsGone` from
 the existing maintenance witness. Retain the witnessed `cnpgAccess` over the dedicated
 `fleetiq_rebuild_current_observer` role. Record `protectedReadAllowed`,
