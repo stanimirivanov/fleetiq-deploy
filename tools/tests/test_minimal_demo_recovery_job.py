@@ -254,6 +254,23 @@ class JobObserverTest(unittest.TestCase):
         ))
 
 
+    def test_containerd_tag_is_display_metadata_and_runtime_id_still_binds_image(self):
+        job, pod = job_and_pod()
+        container = pod["status"]["containerStatuses"][0]
+        container["image"] = "registry.local/fleetiq/server:staged"
+        capture = self.set_live_resources(job, pod)
+
+        self.assertEqual(self.observer.observe(capture, deadline()).state, "running")
+
+        config_digest = "sha256:" + "e" * 64
+        container["imageID"] = f"containerd://{config_digest}"
+        self.assertEqual(self.observer.observe(capture, deadline()).state, "unverified")
+        observer = JobObserver(
+            self.approved, self.target, self.jobs, self.pods, runtime_image_config_digest=config_digest,
+        )
+        self.assertEqual(observer.observe(capture, deadline()).state, "running")
+
+
     def test_same_owner_pod_replacement_cannot_replace_the_retained_pod_uid(self):
         job, pod = job_and_pod()
         pod["metadata"]["uid"] = "51ca4380-293a-4bfc-aea8-dd4f38108a6d"

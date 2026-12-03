@@ -326,8 +326,7 @@ class JobObserver:
         self._jobs_path = f"/apis/batch/v1/namespaces/{approved.namespace}/jobs"
         self._pod_spec = _canonical_pod_spec(approved.pod_spec)
         container, = self._pod_spec["containers"]
-        self._image = _repo_digest(container["image"])
-        self._runtime_image_ids = {self._image}
+        self._runtime_image_ids = {_repo_digest(container["image"])}
         if runtime_image_config_digest is not None:
             self._runtime_image_ids.add(_validate(DIGEST, runtime_image_config_digest))
 
@@ -485,7 +484,6 @@ class JobObserver:
             _close_peer(peer)
             raise
 
-
     def _controller_labels(self, uid: str) -> dict[str, str]:
         return {
             ATTEMPT_LABEL: self.approved.attempt_label,
@@ -581,10 +579,11 @@ class JobObserver:
     def _execution(self, job: dict, pod: dict) -> ExecutionObservation:
         job_status, pod_status = job["status"], pod["status"]
         container, = pod_status["containerStatuses"]
+        # CRI may report a tag in status.image. The Pod spec pins the exact
+        # invocation and status.imageID provides the independent runtime identity.
         image_id = re.sub(r"^(?:containerd|docker-pullable)://", "", container["imageID"])
         if (
             container.get("name") != "rebuild-current"
-            or _repo_digest(container["image"]) != self._image
             or image_id not in self._runtime_image_ids
             or type(container.get("restartCount")) is not int
             or container["restartCount"] != 0
