@@ -1,0 +1,161 @@
+# Rehearse recovery of one rebuild-current Job
+
+## TL;DR
+
+Use the reviewed registered target, the same provider operation for launch and
+audit, and the same read-only delegation refresh for both cases. Treat the
+rehearsal as incomplete until the independent operator and witness establish
+both verdicts, the timing, the original Job identity and withdrawal. Offline
+checks establish the local interfaces and renders. The installed FleetIQ
+rehearsal, the exact Python transport stall and the independent operator
+comparison remain pending.
+
+## Operations preparation
+
+Use the [registered recovery profile][registered] with provider revision
+`68654948090b3407829732d2834f3b138a4a89dd`. Review and approve the exact saved
+plan before apply. Reserve the existing owner Workflow templates and the
+synthetic Batch CREATE and metadata-only audit scopes before bootstrap.
+Retain the provider handoff and freeze the installation release while the
+attempt is active. Follow the [installed reader procedure][reader] for the
+writer fence, database authority, TokenReview mapping, verified Gateway route,
+and the exact admitted synthetic reader Pod. The recovery reader uses the
+closed synthetic families `tenant-recovery-normal` and
+`tenant-recovery-lost-response`, each with `asset/electrical.voltage/1`.
+Select `projectionReader.qualification=recovery` on the account and Pod
+renders and supply the reviewed immutable Python reader image on the Pod render.
+Use `attempt-01` and `attempt-02` for the separate scoped status grants.
+
+Keep the Operations configuration in a private mode-0600 file. Set
+`registeredHandoff` to the verified provider `substrate-qualification.json`,
+`operation` to the unchanged carrier `operation.json`, and `attemptDigest`
+to the provider operation digest's 64 hexadecimal digits. Use the approved
+operator's Linux `operatorUid` and restricted `operatorGid`. Bind `apiServer`
+and `publicCaSha256` to the registered loopback API and its public CA bytes.
+Supply the pinned `kubectl` executable and four distinct, self-contained `kubeconfigs`. Use embedded credentials and
+CA data in private mode-0600 files. The service refuses executable auth
+plugins, impersonation, external credential paths and TLS overrides.
+
+| Config key | Reviewed Kubernetes identity |
+| --- | --- |
+| `target` | `<consumer>-apps/recovery-clock-witness`, with named kube-system, worker, reader ServiceAccount, fenced Deployment, HTTPRoute, CloudNativePG Cluster and Cilium policy reads. Preparation also checks the exact status Role and RoleBinding through this identity. |
+| `job` | `<consumer>-data/recovery-job-observer`, with the existing exact-name Job grant |
+| `pods` | `<consumer>-data/recovery-job-pod-witness`, with reviewed namespace Pod reads |
+| `projection` | `<consumer>-apps/<reader-name>-status`, with exact-name Pod and log reads |
+
+Store the original `reader` name, Pod `uid`, `serviceAccountUid`, `workerUid`
+and `statusRoleBindingUid` from reviewed readback. Save the approved reader Pod
+render as JSON at `reader.approvedPod`. The service checks that the original
+admitted Pod has those reviewed workload fields and that its exact GET path
+uses the tenant from the unchanged Job carrier. Supply the reviewed `before`
+and `expected` synthetic snapshot facts.
+
+After independently exercising and reviewing the installations, place the
+actual readbacks' identities and spec fingerprints in the private
+`fleetPreflight` JSON record. Its `binding` is the provider v1 attempt binding
+with `readerPodUid`, `readerServiceAccountUid` and the exact `propertyPath`.
+Set the witness `reviewedAt` UTC time and `cnpgCluster` name. The `objects` map
+binds each exact Kubernetes GET path to its reviewed `uid` and `specSha256`.
+Compute each fingerprint from UTF-8 JSON over just the live object's `spec`,
+with sorted keys and compact separators. Include the ten maintenance
+Deployments, the protected observer Deployment and HTTPRoute, the exact
+CloudNativePG Cluster and the observer's two Cilium policies. Use the reviewed
+`workers-maintenance` render for this disposable fixture. It supplies all eight
+worker and router Deployment objects at zero, even when analytics and archive
+are disabled. The status path requires those objects and has only named GET
+access. An installation where those controller objects are omitted is outside
+this rehearsal. Retain the independent `writerFence` controls
+`routineLaunchesFenced`, `oldWriterPodsGone` and `oldWriterSessionsGone` from
+the existing maintenance witness. Retain the witnessed `cnpgAccess` over the dedicated
+`fleetiq_rebuild_current_observer` role. Record `protectedReadAllowed`,
+`databaseWriteDenied` and `unscopedNetworkDenied` only after observing them.
+The service reads the installed objects, compares them with the independent
+review, verifies the writers are drained and confirms the observer's reader
+account mapping. The independent database and network checks remain part of
+the rehearsal evidence. Record the role inventory for each identity before use.
+
+Select attempt-specific `jobCapture`, `podCapture` and `receipt` paths under
+Operations custody, along with a distinct `socket` and private
+`evidenceDirectory`. Supply the reviewed `providerCheckout` and
+`environmentCheckout` paths for the existing configure operation.
+Stage the fixed provider `current.json` and attempt handoff under the
+registered target lock as described in the [provider refresh contract][refresh].
+With the staged approved roles, Operations starts the service and puts the
+existing configure step on the watched preparation path:
+
+```bash
+python3 -B -m tools.minimal_demo_recovery_status "$REVIEWED_CONFIG"
+python3 -B -m tools.minimal_demo_recovery_status --prepare "$REVIEWED_CONFIG"
+```
+
+Run the preparation and service concurrently with their approved custody.
+The unchanged provider handoff is available to Operations as
+`providerHandoff` in the private `configure-handoff.json` as soon as configure
+completes, while the independent watch is still active. Operations gives the
+operator the reviewed handoff using the existing custody procedure. Readiness
+requires an unused exact Job name, the original initial bookmark, the latest
+protected before-read and sufficient time in the original 600-second Pod
+lifetime. When replay is needed, Operations uses `--replay-watch` with the
+original private capture. The retained or live Job UID must originate from
+that watch.
+
+## Independent operator and witness
+
+Run normal submission and the approved post-acceptance response-loss drill
+serially. In each case the independent operator uses the reviewed native Job
+CREATE once and the same existing refresh with their own approved Linux access:
+
+```bash
+just kind delegation "$TARGET" refresh "$ATTEMPT_SHA256"
+```
+
+The witness independently records the accepted CREATE UID, correlates it to
+the retained watched UID and sole owned Pod, and checks the audit interval for
+all four read identities. Include the exact nonpersisted
+`authentication.k8s.io/v1/selfsubjectreviews` checks if the service authenticates
+its read roles during a measured window. Time every invocation at the operator boundary.
+Require an active execution verdict and pending projection promptly while the
+Job runs. After terminal execution, the first eligible GET must dispatch
+strictly after Job verification. First qualify the injected fault against the
+Python recovery reader in isolation on the same Pod and exact property, with the
+Job gate closed, writer fence held, unchanged Gateway route and verified TLS.
+Witness an initial HTTPS 200, a real response still outstanding at the deadline,
+and a fresh HTTPS 200 after release. The prior curl and Compose results cover
+their respective transports. This installed Python transport evidence is
+pending. In the lost-response case, the stalled GET must return unresolved
+projection with a timeout reason alongside verified execution within 15
+seconds. Time a subsequent refresh of that very attempt and verify the fresh
+projection and SQL comparison.
+
+Retain the two verdicts and independent audit correlation privately. The v1
+receipt stores the verdicts and observation times. Private companion records
+bind the actually observed before and after projection, winner, reader Pod
+and ServiceAccount, Job UID, launch cutoff, terminal tick, dispatch and
+completion to the attempt. A stalled observation can retain its dispatch
+without a completion.
+
+Use the existing provider unused-or-terminal owner withdrawal. The independent
+witness verifies removal of the original status RoleBinding and denial of its
+exact named Pod and Pod-log reads. Set `providerWithdrawalReceipt` to the
+provider's completed private withdrawal receipt. Set `statusWithdrawalEvidence`
+to the witness record with the same reader and attempt binding as preflight.
+Include the status `principal`, `namespace`, exact `roleBinding` name and
+`roleBindingUid`, `roleBindingRemoved`, `namedPodGetDenied`,
+`namedPodLogGetDenied`, `providerReceiptSha256` computed over the provider
+record's canonical JSON and the verified UTC `withdrawnAt`.
+
+```bash
+python3 -B -m tools.minimal_demo_recovery_status --record-withdrawal "$REVIEWED_CONFIG"
+```
+
+The Operations action records verified withdrawal and preserves both verdicts.
+Recheck retained access through the same provider refresh. Verify each scoped
+grant and the fault have been withdrawn. Compare routine commands and handoffs
+with [#138][baseline]. Rehearsal results and cutover stay open until the
+complete installed evidence and separately approved target retirement are
+recorded.
+
+[registered]: https://github.com/stanimirivanov/k8s-infrastructure/blob/68654948090b3407829732d2834f3b138a4a89dd/docs/registered-kind-targets.md#qualify-a-disposable-recovery-target
+[refresh]: https://github.com/stanimirivanov/k8s-infrastructure/blob/68654948090b3407829732d2834f3b138a4a89dd/docs/minimal-delegation.md#registered-read-only-refresh
+[reader]: minimal-demo-projected-reader.md
+[baseline]: https://github.com/stanimirivanov/fleetiq-deploy/issues/138
