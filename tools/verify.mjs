@@ -100,7 +100,9 @@ try {
       else if (check === 'installed-simulator')
         item.measurements = await qualifySimulator();
       else if (check === 'development-reload')
-        item.measurements = await qualifyDevelopment();
+        item.measurements = await qualifyDevelopment((progress) => {
+          item.measurements = progress;
+        });
       else if (check === 'demo-lifecycle') item.measurements = await qualifyDemo();
       else if (check === 'analytics-routing')
         item.measurements = await qualifyAnalytics();

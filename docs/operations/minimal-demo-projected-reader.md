@@ -212,6 +212,53 @@ verify its absence while the same observer remains reachable through the fenced
 Gateway. Record policy removal as a separate observation. Hold renewal if
 any withdrawal or cleanup check is incomplete.
 
+## Qualify an outstanding fenced GET
+
+Use this rehearsal only on a separately authorized registered disposable kind
+target. Keep the writer fence and rebuild-current launch gate closed. Use the
+approved synthetic property, the original projected reader identity and the
+existing Gateway listener on worker TCP 8443.
+
+1. Add `qualification: stalled-get` to the reviewed reader Pod values before
+   rendering its admitted Pod and guard. This starts a bounded serial series of
+   GETs against the same exact HTTPS property. Read only the original Pod's
+   `gateway-stall` log lines. Require an initial verified HTTPS 200 and a
+   subsequent 200 on the same connection before preparing the fault.
+2. The independent provider witness matches the registered cluster and worker,
+   the exact reader Pod UID, and the live runtime container ID. From the
+   worker's CRI inspection, select the PID of that container and verify its
+   network namespace differs from the worker namespace. Verify the established
+   socket inside the reader namespace against the Pod IPv4, Gateway IPv4,
+   Gateway TCP 8443 and the prior receipt's local port. Run `nft --check`
+   with the following inputs before applying that same ruleset.
+
+   ```bash
+   docker --host "$DOCKER_HOST" exec -i "$WORKER_ID" \
+     nsenter --net="/proc/$READER_PID/ns/net" -- \
+     nft --define gateway_ipv4="$GATEWAY_IPV4" \
+       --define reader_ipv4="$READER_IPV4" --define reader_port="$READER_PORT" \
+       --file - < operations/rebuild-current-observer/stalled-get.nft
+   ```
+
+3. Correlate the next real GET with the observer's TokenReview metadata and
+   confirm the exact rule's packet counter advanced. Observe that its transfer
+   result is still absent after 15 seconds. The transfer receipt must bind that
+   ordinal to the verified TLS connection and show that the request was sent
+   before the measured wait for the first response byte. A delayed or missing
+   local log alone leaves the proof unresolved.
+4. Confirm the rule's 22-second set element expired or remove the exact rule
+   early on failure. In the verified reader network namespace, remove only
+   the owned `ip fleetiq_projection_reader_stall` table and verify its absence.
+   Require a fresh, higher transfer ordinal with verified HTTPS 200 after
+   release. Compare the original reader and observer Pod UIDs, the exact
+   Gateway route and scope, and the writer fence before and after the proof.
+
+Record times and counts privately. Keep credentials, response bodies and
+metadata audit payloads out of the receipt. The installed response-loss
+rehearsal and two-verdict interface remain in [#156](https://github.com/stanimirivanov/fleetiq-deploy/issues/156).
+[curl transfer options](https://curl.se/docs/manpage.html#--write-out) ·
+[nftables element timeouts](https://netfilter.org/projects/nftables/manpage.html)
+
 ## Retire and retain evidence
 
 Retire the observer route, dedicated Gateway and observer runtime under the

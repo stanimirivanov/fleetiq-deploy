@@ -26,7 +26,7 @@
   },
   "properties": {
     "projectionReader": {
-      "description": "Explicit account or one-shot Pod render for a registered projection attempt.",
+      "description": "Explicit account or bounded Pod render for a registered projection attempt.",
       "type": "object",
       "additionalProperties": false,
       "required": ["phase", "attempt"],
@@ -36,6 +36,7 @@
         "audience": {
           "enum": ["fleetiq-projection-reader", "fleetiq-projection-reader-negative"]
         },
+        "qualification": { "const": "stalled-get" },
         "gatewayAddress": { "type": "string", "format": "ipv4" },
         "observerServiceAddress": { "type": "string", "format": "ipv4" },
         "observerPodAddress": { "type": "string", "format": "ipv4" },
@@ -49,19 +50,25 @@
           "not": {
             "anyOf": [
               { "required": ["audience"] },
+              { "required": ["qualification"] },
               { "required": ["observerServiceAddress"] },
               { "required": ["observerPodAddress"] }
             ]
           }
         },
         "else": {
-          "required": ["audience", "observerServiceAddress", "observerPodAddress"]
+          "required": ["audience", "observerServiceAddress", "observerPodAddress"],
+          "if": { "required": ["qualification"] },
+          "then": {
+            "properties": { "audience": { "const": "fleetiq-projection-reader" } }
+          }
         }
       },
       "else": {
         "not": {
           "anyOf": [
             { "required": ["audience"] },
+            { "required": ["qualification"] },
             { "required": ["gatewayAddress"] },
             { "required": ["observerServiceAddress"] },
             { "required": ["observerPodAddress"] },

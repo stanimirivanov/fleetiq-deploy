@@ -56,7 +56,7 @@ export function demoFailureDiagnostic(error) {
   const location =
     error instanceof Error
       ? error.stack?.match(
-          /tools\/((?:demo(?:-qualification|-seed)?|simulator-(?:timing(?:-evidence)?|faults))\.mjs):([0-9]+):[0-9]+/u,
+          /tools\/((?:demo(?:-qualification|-seed)?|simulator-(?:timing(?:-evidence)?|faults|recovery))\.mjs):([0-9]+):[0-9]+/u,
         )
       : null;
   return `${category}${location ? `@${location[1]}:${location[2]}` : ''}`;
