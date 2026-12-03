@@ -9,7 +9,6 @@ import os
 import re
 import select
 import socket
-import subprocess
 import time
 from contextlib import AbstractContextManager, contextmanager
 from copy import deepcopy
@@ -17,6 +16,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Iterator, Literal, Protocol
 from urllib.parse import urlencode
+
+from tools.minimal_demo_recovery_io import BoundedChild, bounded_child
 
 ATTEMPT_LABEL = "k8s-infrastructure.io/demo-attempt"
 INITIAL_EVENTS_END = "k8s.io/initial-events-end"
@@ -419,6 +420,7 @@ class JobObserver:
     def capture(
         self, peer: socket.socket, readiness_deadline_ns: int, deadline_ns: int,
         retain: Callable[[JobCapture], None],
+        *, armed: Callable[[JobCapture], None] | None = None,
     ) -> JobCapture:
         """Answer the existing FD-7 handshake and retain the independent watch UID.
 
@@ -465,6 +467,8 @@ class JobObserver:
                 peer.settimeout(_remaining(ready_ns))
                 peer.sendall(record)
                 pending = capture
+                if armed is not None:
+                    armed(capture)
                 uid = self._added_job(watch, deadline_ns)
                 _remaining(deadline_ns)
                 capture = replace(capture, job_uid=uid)
@@ -650,12 +654,10 @@ class JobObserver:
 
 
 class _KubectlOutput:
-    def __init__(self, process: subprocess.Popen, deadline_ns: int) -> None:
+    def __init__(self, process: BoundedChild, deadline_ns: int) -> None:
         self.process = process
         self.deadline_ns = deadline_ns
-        if process.stdout is None:
-            raise ReadUnavailable("Kubernetes read stdout was unavailable")
-        self.fd = process.stdout.fileno()
+        self.fd = process.stdout
         self.pending = bytearray()
 
     def check_live(self) -> None:
@@ -665,21 +667,12 @@ class _KubectlOutput:
             raise ReadUnavailable("Kubernetes watch disconnected")
 
     def _chunk(self, limit: int, deadline_ns: int) -> bytes:
-        deadline_ns = min(deadline_ns, self.deadline_ns)
-        poller = select.poll()
-        poller.register(self.fd, select.POLLIN | select.POLLERR | select.POLLHUP | select.POLLNVAL)
-        if not poller.poll(math.ceil(_remaining(deadline_ns) * 1000)):
-            raise TimeoutError("Kubernetes read deadline exceeded")
-        chunk = os.read(self.fd, min(65_536, limit))
-        if not chunk:
-            try:
-                status = self.process.wait(timeout=_remaining(deadline_ns))
-            except subprocess.TimeoutExpired:
-                raise TimeoutError("Kubernetes read deadline exceeded") from None
-            if status != 0:
-                raise ReadUnavailable("Kubernetes read failed")
-        _remaining(deadline_ns)
-        return chunk
+        try:
+            return self.process.chunk(limit, min(deadline_ns, self.deadline_ns))
+        except TimeoutError:
+            raise
+        except OSError:
+            raise ReadUnavailable("Kubernetes read failed") from None
 
     def document(self, deadline_ns: int) -> bytes:
         limit = 2 * 1024 * 1024
@@ -711,12 +704,15 @@ class _KubectlOutput:
 class KubectlRead:
     """Bounded raw reads using one explicitly reviewed kubeconfig and context."""
 
-    def __init__(self, binary: Path | str, kubeconfig: Path | str, context: str) -> None:
+    def __init__(
+        self, binary: Path | str, kubeconfig: Path | str, context: str, *, kubeconfig_fd: int | None = None,
+    ) -> None:
         self.binary = Path(binary)
         self.kubeconfig = Path(kubeconfig)
         if not self.binary.is_absolute() or not self.kubeconfig.is_absolute() or not context.strip():
             raise ValueError("Kubernetes reads require absolute paths and an explicit context")
         self.context = context
+        self.kubeconfig_fd = kubeconfig_fd
 
     @contextmanager
     def _open(self, path: str, deadline_ns: int) -> Iterator[_KubectlOutput]:
@@ -727,24 +723,14 @@ class KubectlRead:
             str(self.binary), "--kubeconfig", str(self.kubeconfig), "--context", self.context,
             f"--request-timeout={timeout_ms}ms", "get", "--raw", path,
         ]
+        descriptors = () if self.kubeconfig_fd is None else ((self.kubeconfig_fd, 8),)
         try:
-            process = subprocess.Popen(
-                command, shell=False, stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            )
+            with bounded_child(command, deadline_ns, descriptors=descriptors) as process:
+                yield _KubectlOutput(process, deadline_ns)
+        except TimeoutError:
+            raise
         except OSError:
-            raise ReadUnavailable("Could not start Kubernetes read") from None
-        try:
-            yield _KubectlOutput(process, deadline_ns)
-        finally:
-            if process.stdout is not None:
-                process.stdout.close()
-            if process.poll() is None:
-                process.kill()
-                try:
-                    process.wait(timeout=0.05)
-                except subprocess.TimeoutExpired:
-                    pass
+            raise ReadUnavailable("Could not complete Kubernetes read") from None
 
     def get(self, path: str, deadline_ns: int) -> dict:
         with self._open(path, deadline_ns) as output:

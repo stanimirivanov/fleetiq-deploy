@@ -14,13 +14,9 @@ import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { demoCommand, validateDemoParents } from './demo.mjs';
 import { developmentSecretCheck, developmentSource } from './demo-dev.mjs';
-import { developmentCommand } from './demo-dev-lifecycle.mjs';
+import { developmentCommand, developmentFailureCode } from './demo-dev-lifecycle.mjs';
 import { developmentObjects } from './demo-dev-sources.mjs';
-import {
-  DemoQualificationError,
-  demoFailureDiagnostic,
-  qualifyDemo,
-} from './demo-qualification.mjs';
+import { DemoQualificationError, qualifyDemo } from './demo-qualification.mjs';
 import { assertOwnership } from './installation.mjs';
 import { digest, ownedPath } from './policy.mjs';
 import { pnpm, root, run } from './process.mjs';
@@ -86,22 +82,8 @@ function sourceFixtures(owner) {
   }
 }
 
-/** Only fixed phase/category codes may cross the qualification diagnostic boundary. */
-export function developmentFailureCode(error) {
-  const lifecycle =
-    /^Development lifecycle failed: (prepare|state|source|secrets|ui-deps|ui-image|ui-config|backend-build|backend-schema|model|retain|stop|start):(command|assertion|unexpected)$/u.exec(
-      error?.message ?? '',
-    );
-  if (lifecycle) return `${lifecycle[1]}:${lifecycle[2]}`;
-  const browser =
-    /^Development browser failed: (trust|login|map|sse|edit-initial|edit-update|edit-document|sample-refusal|origin-refusal|logout)$/u.exec(
-      error?.message ?? '',
-    );
-  return browser ? `browser:${browser[1]}` : demoFailureDiagnostic(error);
-}
-
 /** Separate unqualified development witness; the ordinary reviewed-image lifecycle still owns teardown. */
-export async function qualifyDevelopment(onProgress = () => {}) {
+export async function qualifyDevelopment() {
   const owner = randomUUID();
   let sources;
   let phase = 'sources';
@@ -395,8 +377,10 @@ export async function qualifyDevelopment(onProgress = () => {}) {
           }
           restored = true;
         } catch (error) {
-          detail = developmentFailureCode(error);
-          onProgress({ phase, detail });
+          detail =
+            error instanceof assert.AssertionError
+              ? 'assertion'
+              : developmentFailureCode(error);
           throw error;
         } finally {
           if (active && existsSync(resolve(active.path, 'development.json'))) {

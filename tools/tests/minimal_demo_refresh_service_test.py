@@ -128,7 +128,7 @@ class RefreshServiceTest(unittest.TestCase):
         withdrawn = "2026-12-03T17:15:00Z"
         self.receipt.withdraw(withdrawn)
         previous = self.path.read_bytes()
-        reply = self.refresh(job=lambda deadline: self.fail("Job observer called after withdrawal"))
+        reply = self.refresh(current_uid=lambda deadline: self.fail("live read after withdrawal"))
         self.assertEqual(reply, {"version": 1, "refusal": "binding-mismatch"})
         self.receipt.withdraw("2026-12-03T17:20:00Z")
         self.assertEqual(self.path.read_bytes(), previous)
@@ -201,16 +201,30 @@ class RefreshServiceTest(unittest.TestCase):
         self.assertEqual(reply["custody"], "write-failed")
         self.assertEqual(self.path.read_bytes(), old)
 
-    def test_rejects_untrusted_receipt_leaf_without_writing_through_it(self):
-        self.refresh()
-        original = self.path.with_name("original.json")
-        self.path.replace(original)
-        before = original.read_bytes()
-        self.path.symlink_to(original)
-        reply = self.refresh()
-        self.assertEqual(reply["custody"], "write-failed")
-        self.assertTrue(self.path.is_symlink())
-        self.assertEqual(original.read_bytes(), before)
+    def test_refuses_untrusted_or_invalid_receipt_before_live_reads(self):
+        for kind in ("symlink", "invalid", "unreadable", "public", "directory"):
+            with self.subTest(kind=kind):
+                self.refresh()
+                original = self.path.with_name(f"original-{kind}.json")
+                self.path.replace(original)
+                before = original.read_bytes()
+                if kind == "symlink":
+                    self.path.symlink_to(original)
+                elif kind == "invalid":
+                    self.path.write_bytes(b"invalid")
+                    self.path.chmod(0o600)
+                elif kind in ("unreadable", "public"):
+                    self.path.write_bytes(before)
+                    self.path.chmod(0o000 if kind == "unreadable" else 0o644)
+                else:
+                    self.path.mkdir()
+                reply = self.refresh(current_uid=lambda deadline: self.fail("live read with untrusted receipt"))
+                self.assertEqual(reply, {"version": 1, "refusal": "binding-mismatch"})
+                self.assertEqual(original.read_bytes(), before)
+                if kind == "directory":
+                    self.path.rmdir()
+                else:
+                    self.path.unlink()
 
 
 if __name__ == "__main__":

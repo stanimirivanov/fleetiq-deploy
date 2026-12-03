@@ -16,7 +16,7 @@ import {
   transitionDevelopment,
   validateDevelopmentImage,
 } from '../demo-dev.mjs';
-import { CommandFailure, run } from '../process.mjs';
+import { run } from '../process.mjs';
 
 function source(t) {
   const base = mkdtempSync(join(tmpdir(), 'fleetiq-dev-source-'));
@@ -345,7 +345,7 @@ test('all frozen UI workspace dependency directories are allowed without permitt
 });
 
 test('development failure diagnostics preserve only closed phases and never raw payloads', async () => {
-  const { developmentFailureCode } = await import('../demo-dev-qualification.mjs');
+  const { developmentFailureCode } = await import('../demo-dev-lifecycle.mjs');
   assert.equal(
     developmentFailureCode(new Error('Development lifecycle failed: secrets:command')),
     'secrets:command',
@@ -354,26 +354,10 @@ test('development failure diagnostics preserve only closed phases and never raw 
     developmentFailureCode(new Error('Development browser failed: sse')),
     'browser:sse',
   );
-  const resume = new CommandFailure('docker/run', { status: 3 }, 'command-failed');
-  resume.stack =
-    'Error: private payload\n    at execute (/private/tools/simulator-recovery.mjs:90:4)';
-  assert.equal(
-    developmentFailureCode(resume),
-    'command-failed@simulator-recovery.mjs:90',
-  );
-  assert.equal(
-    developmentFailureCode(
-      new Error(
-        'Simulator browser qualification failed: recovery-history@browser.mjs:136',
-      ),
-    ),
-    'simulator-browser-recovery-history@browser.mjs:136',
-  );
   for (const message of [
     'private diagnostic payload',
     'Development lifecycle failed: private:token',
     'Development browser failed: token',
-    'Simulator browser qualification failed: recovery-history private payload',
   ])
     assert.equal(developmentFailureCode(new Error(message)), 'unexpected');
 });
