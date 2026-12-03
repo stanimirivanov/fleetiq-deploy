@@ -3,6 +3,11 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { stringify } from 'yaml';
+import {
+  checkProjectionObserver,
+  checkProjectionReaderControls,
+  checkProjectionReaderPod,
+} from '../manifests/projection-reader.mjs';
 import { checkRebuildObserverRuntime } from '../manifests/rebuild-current-observer.mjs';
 import { checkRebuildOwnerWorkflows } from '../manifests/rebuild-current-owner.mjs';
 import { documents } from '../manifests/render.mjs';
@@ -196,4 +201,272 @@ test('the approved owner grant and withdrawal each have a versioned observer tem
     }),
     { resources: 12, schemas: 12 },
   );
+});
+
+for (const [label, check] of [
+  [
+    'the fenced observer alone uses the reviewed TokenReview credential contract',
+    checkProjectionObserver,
+  ],
+  [
+    'the reader and copied-label control bind the reviewed probe destinations and credentials',
+    checkProjectionReaderPod,
+  ],
+  [
+    'reader admission and reviewer authority are independently rendered and retired',
+    checkProjectionReaderControls,
+  ],
+]) {
+  test(label, () => {
+    const { resources, schemas } = check(tools, 'qual-projection-177-apps');
+    assert(resources > 0);
+    assert.equal(schemas, resources);
+  });
+}
+
+test('manifest qualification rejects a weakened reader egress policy', () => {
+  const cases = [
+    [
+      'source attempt label',
+      (spec) => delete spec.endpointSelector.matchLabels['app.kubernetes.io/name'],
+    ],
+    [
+      'source ServiceAccount',
+      (spec) =>
+        delete spec.endpointSelector.matchLabels['io.cilium.k8s.policy.serviceaccount'],
+    ],
+    [
+      'source routine exclusion',
+      (spec) => delete spec.endpointSelector.matchExpressions,
+    ],
+    [
+      'destination namespace',
+      (spec) =>
+        delete spec.egress[1].toEndpoints[0].matchLabels[
+          'k8s:io.kubernetes.pod.namespace'
+        ],
+    ],
+    [
+      'destination workload label',
+      (spec) =>
+        delete spec.egress[1].toEndpoints[0].matchLabels['app.kubernetes.io/name'],
+    ],
+    [
+      'destination ServiceAccount',
+      (spec) =>
+        delete spec.egress[1].toEndpoints[0].matchLabels[
+          'io.cilium.k8s.policy.serviceaccount'
+        ],
+    ],
+    [
+      'destination routine exclusion',
+      (spec) => delete spec.egress[1].toEndpoints[0].matchExpressions,
+    ],
+    [
+      'added backend port',
+      (spec) => spec.egress[1].toPorts[0].ports.push({ port: '8081', protocol: 'TCP' }),
+    ],
+    [
+      'changed protocol',
+      (spec) => {
+        spec.egress[1].toPorts[0].ports[0].protocol = 'UDP';
+      },
+    ],
+    ['extra egress', (spec) => spec.egress.push({ toEntities: ['all'] })],
+  ];
+  for (const [label, mutate] of cases) {
+    const weakened = {
+      ...tools,
+      helm(args) {
+        const output = tools.helm(args);
+        const rendered = documents(output);
+        const network = rendered.find(({ kind }) => kind === 'CiliumNetworkPolicy');
+        if (!network) return output;
+        mutate(network.spec);
+        return rendered.map((resource) => stringify(resource)).join('---\n');
+      },
+    };
+    assert.throws(
+      () => checkProjectionReaderPod(weakened, 'qual-projection-177-apps'),
+      /exact reader egress policy/u,
+      label,
+    );
+  }
+});
+
+test('manifest qualification rejects a changed direct probe or copied-label request', () => {
+  const cases = [
+    [
+      'direct service address',
+      (pod) => {
+        if (pod.metadata.name.endsWith('attempt-01'))
+          pod.spec.containers[0].args[2] = 'http://10.96.40.2:8081/';
+      },
+    ],
+    [
+      'copied-label ServiceAccount',
+      (pod) => {
+        if (pod.metadata.name.endsWith('attempt-04'))
+          pod.spec.serviceAccountName = 'fleetiq-projection-reader-attempt-01';
+      },
+    ],
+  ];
+  for (const [label, mutate] of cases) {
+    const weakened = {
+      ...tools,
+      helm(args) {
+        const output = tools.helm(args);
+        const rendered = documents(output);
+        const pod = rendered.find(({ kind }) => kind === 'Pod');
+        if (!pod) return output;
+        mutate(pod);
+        return rendered.map((resource) => stringify(resource)).join('---\n');
+      },
+    };
+    assert.throws(
+      () => checkProjectionReaderPod(weakened, 'qual-projection-177-apps'),
+      /reviewed (reader direct probes|copied-label control)/u,
+      label,
+    );
+  }
+});
+
+test('manifest qualification rejects witness exec on the copied-label control', () => {
+  const weakened = {
+    ...tools,
+    helm(args) {
+      const output = tools.helm(args);
+      if (!args.some((arg) => arg.includes('"copiedLabelAttempt":"attempt-01"')))
+        return output;
+      const resources = documents(output);
+      const witness = resources.find(
+        ({ kind, metadata }) => kind === 'Role' && metadata.name.endsWith('-witness'),
+      );
+      if (!witness) return output;
+      witness.rules.push({
+        apiGroups: [''],
+        resources: ['pods/exec'],
+        resourceNames: ['fleetiq-projection-reader-attempt-04'],
+        verbs: ['create', 'get'],
+      });
+      return resources.map((resource) => stringify(resource)).join('---\n');
+    },
+  };
+  assert.throws(
+    () => checkProjectionReaderControls(weakened, 'qual-projection-177-apps'),
+    /reviewed reader grants/u,
+  );
+});
+
+test('manifest qualification rejects broadening the projected reader Gateway attachment', () => {
+  const weakened = {
+    ...tools,
+    helm(args) {
+      const rendered = documents(tools.helm(args));
+      const gateway = rendered.find(({ kind }) => kind === 'Gateway');
+      gateway.spec.listeners[0].allowedRoutes.namespaces = { from: 'All' };
+      return rendered.map((resource) => stringify(resource)).join('---\n');
+    },
+  };
+  assert.throws(() => checkProjectionObserver(weakened, 'qual-projection-177-apps'), {
+    code: 'ERR_ASSERTION',
+  });
+});
+
+test('manifest qualification rejects changed admitted reader policy or grants', () => {
+  const cases = [
+    [
+      'unconditional admission',
+      (resources) => {
+        resources.find(
+          ({ kind }) => kind === 'ValidatingAdmissionPolicy',
+        ).spec.validations[0].expression = 'true';
+      },
+    ],
+    [
+      'admission with a weakened authorization branch',
+      (resources) => {
+        const [validation] = resources.find(
+          ({ kind }) => kind === 'ValidatingAdmissionPolicy',
+        ).spec.validations;
+        validation.expression = `(${validation.expression}) || true`;
+      },
+    ],
+    [
+      'mixed projected token literal',
+      (resources) => {
+        const [validation] = resources.find(
+          ({ kind }) => kind === 'ValidatingAdmissionPolicy',
+        ).spec.validations;
+        const expression = validation.expression.replace(
+          '"expirationSeconds": dyn(600)',
+          '"expirationSeconds": 600',
+        );
+        assert.notEqual(expression, validation.expression);
+        validation.expression = expression;
+      },
+    ],
+    [
+      'mixed default toleration literal',
+      (resources) => {
+        const [validation] = resources.find(
+          ({ kind }) => kind === 'ValidatingAdmissionPolicy',
+        ).spec.validations;
+        const expression = validation.expression.replace(
+          "'tolerationSeconds': dyn(300)",
+          "'tolerationSeconds': 300",
+        );
+        assert.notEqual(expression, validation.expression);
+        validation.expression = expression;
+      },
+    ],
+    [
+      'changed match conditions',
+      (resources) => {
+        resources.find(
+          ({ kind }) => kind === 'ValidatingAdmissionPolicy',
+        ).spec.matchConditions[0].expression = 'false';
+      },
+    ],
+    [
+      'broadened launcher Role',
+      (resources) => {
+        resources
+          .find(
+            ({ kind, metadata }) =>
+              kind === 'Role' && metadata.name.endsWith('-launcher'),
+          )
+          .rules[0].verbs.push('patch');
+      },
+    ],
+    [
+      'broadened witness Role',
+      (resources) => {
+        delete resources.find(
+          ({ kind, metadata }) => kind === 'Role' && metadata.name.endsWith('-witness'),
+        ).rules[2].resourceNames;
+      },
+    ],
+  ];
+  for (const [label, mutate] of cases) {
+    const weakened = {
+      ...tools,
+      helm(args) {
+        const output = tools.helm(args);
+        if (
+          !args.includes('operation=projection-reader-guard') ||
+          !args.includes('--set-file')
+        )
+          return output;
+        const resources = documents(output);
+        mutate(resources);
+        return resources.map((resource) => stringify(resource)).join('---\n');
+      },
+    };
+    assert.throws(
+      () => checkProjectionReaderControls(weakened, 'qual-projection-177-apps'),
+      /reviewed reader admission|reviewed reader grants/u,
+      label,
+    );
+  }
 });

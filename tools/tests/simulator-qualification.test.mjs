@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { parse } from 'yaml';
 import {
   completeSimulator,
   verifyMapCoordinates,
@@ -113,8 +114,18 @@ test('the canonical simulator gate and CI receipt cannot disappear behind a succ
   );
   assert.deepEqual(catalogue.simulator, ['toolchain', 'policy', 'installed-simulator']);
   assert(catalogue.acceptance.includes('installed-simulator'));
-  assert(expectedWorkflow.includes('run: pnpm qualify:simulator'));
-  assert(expectedWorkflow.includes('run: node tools/ci-evidence.mjs simulator'));
+  const qualify = parse(expectedWorkflow).jobs.qualify;
+  assert(
+    qualify.strategy.matrix.include.some(
+      ({ group, script }) => group === 'simulator' && script === 'qualify:simulator',
+    ),
+  );
+  assert(
+    qualify.steps.some(
+      (step) => step.run === 'node tools/ci-evidence.mjs "$FLEETIQ_GROUP"',
+    ),
+  );
+  assert(Object.hasOwn(qualify.outputs, 'simulator'));
 });
 
 test('simulator browser failure diagnostics expose fixed phases but never private child output', () => {

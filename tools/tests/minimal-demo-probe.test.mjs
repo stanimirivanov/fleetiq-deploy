@@ -492,3 +492,144 @@ test('each fixture batch fits in the provider apps namespace quota', async () =>
     );
   }
 });
+
+test('registered preflight binds the observer to the live cluster and staged reader account', async () => {
+  const { preflightProjectedReader } = await import(
+    '../manifests/minimal-demo-probe.mjs'
+  );
+  const clusterName = 'fleetiq-projection-177';
+  const clusterUid = '5bea20f1-c9e2-459b-9980-dd3c0021bcce';
+  const serviceAccountUid = 'ac94f079-4ac8-4086-b4e7-cf747d124c85';
+  const namespace = 'qual-projection-177-apps';
+  const name = 'fleetiq-projection-reader-attempt-01';
+  const handoff = {
+    outcome: 'qualified',
+    profile: 'kind-recovery-qualification',
+    providerRevision: 'fd4e20060ad0355f84c89baba75544788c7b0a68',
+    consumer: 'qual-projection-177',
+    context: `kind-${clusterName}`,
+    target: {
+      registration: 'qualification/projection-177',
+      clusterName,
+      kubeSystemUid: clusterUid,
+    },
+    capabilities: {
+      audit: {
+        scope: {
+          namespace: 'qualification-audit',
+          jobCreatorNamespace: 'qualification-audit-creator',
+          metadataUsers: [
+            'system:node:fleetiq-projection-177-worker',
+            'system:serviceaccount:qual-projection-177-apps:fleetiq-projection-reader-attempt-01',
+            'system:serviceaccount:qual-projection-177-apps:fleetiq-rebuild-current-observer',
+            'system:serviceaccount:qual-projection-177-operations:fleetiq-projection-witness',
+            'system:serviceaccount:qualification-audit:neutral-reader',
+          ],
+          verifiedNeutralReader:
+            'system:serviceaccount:qualification-audit:neutral-reader',
+        },
+      },
+    },
+  };
+  const account = {
+    apiVersion: 'v1',
+    kind: 'ServiceAccount',
+    metadata: { namespace, name, uid: serviceAccountUid },
+    automountServiceAccountToken: false,
+  };
+  function observed({
+    liveCluster = clusterUid,
+    liveAccount = serviceAccountUid,
+  } = {}) {
+    return (args) => {
+      switch (args.join(' ')) {
+        case 'get namespace kube-system -o json':
+          return JSON.stringify({
+            metadata: { name: 'kube-system', uid: liveCluster },
+          });
+        case `get namespace ${namespace} -o json`:
+          return JSON.stringify({
+            metadata: {
+              name: namespace,
+              labels: { 'k8s-infrastructure.io/consumer': handoff.consumer },
+            },
+            status: { phase: 'Active' },
+          });
+        case `--namespace ${namespace} get serviceaccount ${name} -o json`:
+          return JSON.stringify({
+            ...account,
+            metadata: { ...account.metadata, uid: liveAccount },
+          });
+        default:
+          assert.fail('Unexpected preflight Kubernetes read');
+      }
+    };
+  }
+  const witness =
+    'system:serviceaccount:qual-projection-177-operations:fleetiq-projection-witness';
+  const input = { handoff, account, clusterName, attempt: 'attempt-01', witness };
+  for (const registration of [
+    'projection-177',
+    'qualification/Projection-177',
+    'qualification/projection--177',
+    'qualification/./projection-177',
+    'qualification/projection-177/',
+  ]) {
+    const changed = { ...handoff, target: { ...handoff.target, registration } };
+    assert.throws(
+      () => preflightProjectedReader({ ...input, handoff: changed }, observed()),
+      /registered audit handoff/u,
+      registration,
+    );
+  }
+  const { scope } = handoff.capabilities.audit;
+  for (const omitted of scope.metadataUsers.filter(
+    (user) => user !== scope.verifiedNeutralReader,
+  )) {
+    const changed = {
+      ...handoff,
+      capabilities: {
+        audit: {
+          scope: {
+            ...scope,
+            metadataUsers: scope.metadataUsers.filter((user) => user !== omitted),
+          },
+        },
+      },
+    };
+    assert.throws(
+      () => preflightProjectedReader({ ...input, handoff: changed }, observed()),
+      /metadata audit scope/u,
+      omitted,
+    );
+  }
+  for (const supplied of [
+    undefined,
+    `${witness}-different`,
+    'system:serviceaccount:qual-projection-177-apps:fleetiq-rebuild-current-observer',
+  ]) {
+    assert.throws(
+      () => preflightProjectedReader({ ...input, witness: supplied }, observed()),
+      /metadata audit scope/u,
+      supplied,
+    );
+  }
+  for (const audit of [{}, { scope: { metadataUsers: {} } }]) {
+    const changed = { ...handoff, capabilities: { audit } };
+    assert.throws(
+      () => preflightProjectedReader({ ...input, handoff: changed }, observed()),
+      /metadata audit scope/u,
+    );
+  }
+  assert.deepEqual(preflightProjectedReader(input, observed()), {
+    rebuildCurrentObserver: { tokenReview: { clusterUid, serviceAccountUid } },
+  });
+  assert.throws(
+    () => preflightProjectedReader(input, observed({ liveCluster: serviceAccountUid })),
+    /cluster incarnation/u,
+  );
+  assert.throws(
+    () => preflightProjectedReader(input, observed({ liveAccount: clusterUid })),
+    /account incarnation/u,
+  );
+});

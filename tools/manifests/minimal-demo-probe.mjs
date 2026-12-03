@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
 import {
   fixtureLabel,
@@ -44,6 +45,8 @@ import {
   same,
   uid,
 } from './minimal-demo-probe-runtime.mjs';
+
+const registeredKindTarget = /^[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 
 /** Only treat a timeout from a functioning source as denial, with a listening witness on both sides. */
 function checkRoute(
@@ -402,6 +405,92 @@ const requiredFollowOn = [
     outcome: 'pending',
   },
 ];
+
+/** Produce only the opt-in Helm overlay after checking recorded and live identities. */
+export function preflightProjectedReader(
+  { handoff, account, clusterName, attempt, witness },
+  kube,
+) {
+  const { target } = handoff;
+  assert(
+    handoff.outcome === 'qualified' &&
+      handoff.profile === 'kind-recovery-qualification' &&
+      /^[a-f0-9]{40}$/u.test(handoff.providerRevision) &&
+      handoff.capabilities?.audit &&
+      typeof target?.registration === 'string' &&
+      registeredKindTarget.test(target.registration) &&
+      clusterName === target.clusterName &&
+      handoff.context === `kind-${clusterName}` &&
+      uid.test(target.kubeSystemUid),
+    'Select the verified registered audit handoff for this cluster',
+  );
+  assert(/^attempt-[0-9]{2}$/u.test(attempt), 'Select the exact reader attempt');
+  const { apps } = demoNamespaces(handoff.consumer);
+  const name = `fleetiq-projection-reader-${attempt}`;
+  const metadataUsers = handoff.capabilities.audit.scope?.metadataUsers;
+  const audited = [
+    `system:node:${clusterName}-worker`,
+    `system:serviceaccount:${apps}:${name}`,
+    `system:serviceaccount:${apps}:fleetiq-rebuild-current-observer`,
+  ];
+  assert(
+    Array.isArray(metadataUsers) &&
+      typeof witness === 'string' &&
+      /^[A-Za-z0-9][A-Za-z0-9@._:+/-]{0,252}$/u.test(witness) &&
+      witness !== 'system:anonymous' &&
+      !audited.includes(witness) &&
+      [...audited, witness].every((principal) => metadataUsers.includes(principal)),
+    'Registered metadata audit scope must include the worker kubelet, selected reader, reviewer and independent witness',
+  );
+  function isReaderIdentity(resource) {
+    return (
+      resource?.apiVersion === 'v1' &&
+      resource.kind === 'ServiceAccount' &&
+      resource.metadata?.name === name &&
+      resource.metadata.namespace === apps &&
+      !resource.metadata.deletionTimestamp &&
+      uid.test(resource.metadata.uid) &&
+      resource.automountServiceAccountToken === false &&
+      !resource.secrets?.length
+    );
+  }
+  assert(
+    isReaderIdentity(account),
+    'Expected the original staged reader account record',
+  );
+  function verifyCluster() {
+    const { metadata } = get(kube, 'namespace', 'kube-system');
+    assert(
+      metadata?.name === 'kube-system' &&
+        !metadata.deletionTimestamp &&
+        metadata.uid === target.kubeSystemUid,
+      'Registered cluster incarnation changed',
+    );
+  }
+  verifyCluster();
+  const appsNamespace = get(kube, 'namespace', apps);
+  assert(
+    appsNamespace.metadata?.name === apps &&
+      !appsNamespace.metadata.deletionTimestamp &&
+      appsNamespace.metadata.labels?.[consumerLabel] === handoff.consumer &&
+      appsNamespace.status?.phase === 'Active',
+    'Reader namespace does not match the reviewed provider delegation',
+  );
+  const live = get(kube, 'serviceaccount', name, apps);
+  assert(
+    isReaderIdentity(live) && live.metadata.uid === account.metadata.uid,
+    'Reader account incarnation changed',
+  );
+  verifyCluster();
+  return {
+    rebuildCurrentObserver: {
+      tokenReview: {
+        clusterUid: target.kubeSystemUid,
+        serviceAccountUid: live.metadata.uid,
+      },
+    },
+  };
+}
 
 /** The caller supplies a time-limited, explicitly configured kubectl adapter. */
 export function qualifyMinimalNetwork(request, { kube, source }) {

@@ -13,6 +13,7 @@
 {{- end }}
 {{- range $component := $components }}
 {{- $observer := eq $component "rebuild-current-observer" }}
+{{- $tokenReview := and $observer $.Values.rebuildCurrentObserver.tokenReview }}
 {{- $backend := or (eq $component "backend") $observer }}
 {{- $settings := index $.Values (ternary "backend" "edge" $backend) }}
 ---
@@ -67,7 +68,12 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: {{ $component }}
+          {{- if $tokenReview }}
+          {{- $publication := $.Files.Get "projection-reader-publication.json" | mustFromJson }}
+          image: {{ $publication.backend.reference | quote }}
+          {{- else }}
           image: {{ $settings.image | quote }}
+          {{- end }}
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -88,6 +94,14 @@ spec:
                 {{- else }}
                 secretKeyRef: {{ include "fleetiq.databaseSecret" (dict "values" $.Values "command" "serve --check-schema") }}
                 {{- end }}
+            {{- if $tokenReview }}
+            - { name: FLEETIQ_KUBERNETES_TOKEN_REVIEW_API_ORIGIN, value: 'https://kubernetes.default.svc' }
+            - { name: FLEETIQ_KUBERNETES_TOKEN_REVIEW_CA_BUNDLE, value: /etc/fleetiq/token-review/ca.crt }
+            - { name: FLEETIQ_KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_FILE, value: /etc/fleetiq/token-review/token }
+            - { name: FLEETIQ_KUBERNETES_TOKEN_REVIEW_IDENTITY_AUTHORITY, value: {{ printf "kubernetes:%s" $tokenReview.clusterUid | quote }} }
+            - { name: FLEETIQ_KUBERNETES_TOKEN_REVIEW_SERVICE_ACCOUNT_UID, value: {{ $tokenReview.serviceAccountUid | quote }} }
+            - { name: FLEETIQ_KUBERNETES_TOKEN_REVIEW_AUDIENCE, value: fleetiq-projection-reader }
+            {{- else }}
             - { name: FLEETIQ_BROWSER_ORIGIN, value: {{ printf "https://%s" (include "fleetiq.browserAuthority" $) | quote }} }
             - { name: FLEETIQ_OIDC_ISSUER, value: {{ $settings.oidc.issuer | quote }} }
             - { name: FLEETIQ_OIDC_CLIENT_ID, value: {{ $settings.oidc.clientId | quote }} }
@@ -97,6 +111,7 @@ spec:
                 secretKeyRef: {{ toJson $settings.oidc.clientSecret }}
             {{- if $settings.oidc.additionalTrust.name }}
             - { name: FLEETIQ_OIDC_ADDITIONAL_CA_BUNDLE, value: /etc/fleetiq/oidc/ca.crt }
+            {{- end }}
             {{- end }}
           startupProbe:
             httpGet: { path: /health/ready, port: http }
@@ -135,7 +150,9 @@ spec:
             - { name: tmp, mountPath: /tmp }
             {{- if $backend }}
             - { name: database-trust, mountPath: /etc/fleetiq/database, readOnly: true }
-            {{- if $settings.oidc.additionalTrust.name }}
+            {{- if $tokenReview }}
+            - { name: token-review, mountPath: /etc/fleetiq/token-review, readOnly: true }
+            {{- else if $settings.oidc.additionalTrust.name }}
             - { name: oidc-trust, mountPath: /etc/fleetiq/oidc, readOnly: true }
             {{- end }}
             {{- end }}
@@ -147,7 +164,16 @@ spec:
           configMap:
             name: {{ $settings.databaseTrust.name | quote }}
             items: [{ key: {{ $settings.databaseTrust.key | quote }}, path: ca.crt }]
-        {{- if $settings.oidc.additionalTrust.name }}
+        {{- if $tokenReview }}
+        - name: token-review
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken: { expirationSeconds: 600, path: token }
+              - configMap:
+                  name: kube-root-ca.crt
+                  items: [{ key: ca.crt, path: ca.crt }]
+        {{- else if $settings.oidc.additionalTrust.name }}
         - name: oidc-trust
           configMap:
             name: {{ $settings.oidc.additionalTrust.name | quote }}

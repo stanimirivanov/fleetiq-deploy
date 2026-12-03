@@ -309,9 +309,21 @@ test('separate development qualification is inventoried without replacing review
     'development-reload',
   ]);
   assert(!catalogue.acceptance.includes('development-reload'));
-  assert(expectedWorkflow.includes('pnpm development:sources'));
-  assert(expectedWorkflow.includes('pnpm qualify:development'));
-  assert(expectedWorkflow.includes('node tools/ci-evidence.mjs development'));
+  const { parse } = await import('yaml');
+  const qualify = parse(expectedWorkflow).jobs.qualify;
+  assert(qualify.steps.some((step) => step.run === 'pnpm development:sources'));
+  assert(
+    qualify.strategy.matrix.include.some(
+      ({ group, script }) =>
+        group === 'development' && script === 'qualify:development',
+    ),
+  );
+  assert(
+    qualify.steps.some(
+      (step) => step.run === 'node tools/ci-evidence.mjs "$FLEETIQ_GROUP"',
+    ),
+  );
+  assert(Object.hasOwn(qualify.outputs, 'development'));
 });
 
 test('all frozen UI workspace dependency directories are allowed without permitting private files', (t) => {

@@ -15,12 +15,61 @@
     "analytics"
   ],
   "definitions": {
+    "kubernetesUid": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+    },
     "observerPathSegment": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._~:-]{0,127}$"
     }
   },
   "properties": {
+    "projectionReader": {
+      "description": "Explicit account or one-shot Pod render for a registered projection attempt.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["phase", "attempt"],
+      "properties": {
+        "phase": { "enum": ["account", "pod"] },
+        "attempt": { "type": "string", "pattern": "^attempt-[0-9]{2}$" },
+        "audience": {
+          "enum": ["fleetiq-projection-reader", "fleetiq-projection-reader-negative"]
+        },
+        "gatewayAddress": { "type": "string", "format": "ipv4" },
+        "observerServiceAddress": { "type": "string", "format": "ipv4" },
+        "observerPodAddress": { "type": "string", "format": "ipv4" },
+        "copiedLabelAttempt": { "type": "string", "pattern": "^attempt-[0-9]{2}$" }
+      },
+      "if": { "properties": { "phase": { "const": "pod" } } },
+      "then": {
+        "required": ["gatewayAddress"],
+        "if": { "required": ["copiedLabelAttempt"] },
+        "then": {
+          "not": {
+            "anyOf": [
+              { "required": ["audience"] },
+              { "required": ["observerServiceAddress"] },
+              { "required": ["observerPodAddress"] }
+            ]
+          }
+        },
+        "else": {
+          "required": ["audience", "observerServiceAddress", "observerPodAddress"]
+        }
+      },
+      "else": {
+        "not": {
+          "anyOf": [
+            { "required": ["audience"] },
+            { "required": ["gatewayAddress"] },
+            { "required": ["observerServiceAddress"] },
+            { "required": ["observerPodAddress"] },
+            { "required": ["copiedLabelAttempt"] }
+          ]
+        }
+      }
+    },
     "rebuildCurrentObserver": {
       "description": "Reviewed current-property selection for the fenced minimal-demo attempt.",
       "type": "object",
@@ -30,7 +79,17 @@
         "tenant": { "$ref": "#/definitions/observerPathSegment" },
         "asset": { "$ref": "#/definitions/observerPathSegment" },
         "property": { "$ref": "#/definitions/observerPathSegment" },
-        "version": { "type": "integer", "minimum": 1, "maximum": 4294967295 }
+        "version": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+        "tokenReview": {
+          "description": "Registered projection-reader binding observed by deployment preflight.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["clusterUid", "serviceAccountUid"],
+          "properties": {
+            "clusterUid": { "$ref": "#/definitions/kubernetesUid" },
+            "serviceAccountUid": { "$ref": "#/definitions/kubernetesUid" }
+          }
+        }
       }
     },
     "workloadDatabase": {

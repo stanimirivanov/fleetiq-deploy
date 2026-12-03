@@ -62,6 +62,9 @@ export function demoFailureDiagnostic(error) {
   return `${category}${location ? `@${location[1]}:${location[2]}` : ''}`;
 }
 
+/** Carries a redacted lifecycle failure to the enclosing qualification. */
+export class DemoQualificationError extends Error {}
+
 /** Exercises the actual producer and owned lifecycle; evidence contains fixed checks only. */
 export async function qualifyDemo({ afterSend, afterRestart, deviceCount = 1 } = {}) {
   assert(lock.simulator, 'Published simulator pin missing');
@@ -151,7 +154,9 @@ export async function qualifyDemo({ afterSend, afterRestart, deviceCount = 1 } =
       '/usr/local/bin/node',
       lock.simulator.image,
       '-e',
-      'setTimeout(()=>{},600000)',
+      // A cold development build may run longer than the canary's old timer.
+      // Keep it alive until the owner-checked cleanup removes it.
+      'setInterval(() => {}, 60000)',
     ]);
     phase = 'ownership-rejection';
     execute([
@@ -350,6 +355,7 @@ export async function qualifyDemo({ afterSend, afterRestart, deviceCount = 1 } =
     initialized = false;
     assert(!existsSync(path) && !existsSync(identity));
     checks.push('owned-reset');
+    phase = 'unrelated-resource-continuity';
     const [canary] = JSON.parse(execute(['container', 'inspect', unrelatedContainer]));
     assert.equal(canary.State.Running, true);
     assert.equal(canary.Config.Labels[marker], owner);
@@ -371,7 +377,7 @@ export async function qualifyDemo({ afterSend, afterRestart, deviceCount = 1 } =
             capture('docker', ['--context', docker, ...args], options),
         })
       : { services: [] };
-    failure = new Error(
+    failure = new DemoQualificationError(
       `Demo lifecycle qualification failed at ${phase} (${demoFailureDiagnostic(error)}); ${diagnosticSummary(diagnostics)}; no acceptance pass`,
     );
   } finally {
@@ -392,7 +398,7 @@ export async function qualifyDemo({ afterSend, afterRestart, deviceCount = 1 } =
       if (volumes) remove('volume', unrelatedVolume);
       rmSync(scratch, { recursive: true, force: true });
     } catch {
-      failure = new Error(
+      failure = new DemoQualificationError(
         `Demo lifecycle cleanup incomplete after ${phase}; no acceptance pass`,
       );
     }

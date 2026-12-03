@@ -151,6 +151,12 @@ export function packagingDigest() {
       .join('\n'),
   );
 }
+export function reviewedImageTag(name) {
+  assert(name === 'backend' || name === 'edge');
+  const source = name === 'backend' ? lock.sources.platform : lock.sources.ux;
+  return `fleetiq-deploy-${name}:${source.commit.slice(0, 12)}`;
+}
+
 export function buildImages(docker) {
   validateSources();
   for (const name of ['backend', 'edge']) {
@@ -191,7 +197,7 @@ export function buildImages(docker) {
         '--iidfile',
         `.local/${name}.iid`,
         '--tag',
-        `fleetiq-deploy-${name}:${source.commit.slice(0, 12)}`,
+        reviewedImageTag(name),
         sourceDirectory(sourceCache(), name === 'backend' ? 'platform' : 'ux'),
       ],
       { timeout: 3_600_000, stdio: 'inherit' },
@@ -217,8 +223,10 @@ export function rejectDevelopmentImage(image) {
     'Development artifacts cannot qualify reviewed releases',
   );
 }
-export function imageInventory(docker) {
-  const images = JSON.parse(readFileSync(resolve(root, '.local/images.json')));
+export function imageInventory(
+  docker,
+  images = JSON.parse(readFileSync(resolve(root, '.local/images.json'))),
+) {
   assert.equal(
     images.packaging,
     packagingDigest(),

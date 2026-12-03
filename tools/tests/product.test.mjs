@@ -4,6 +4,7 @@ import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { parse } from 'yaml';
 import {
   readPhase,
   waitPhase,
@@ -43,9 +44,19 @@ test('product composition is separate, internal, identity-complete and required 
   assert(catalogue.product.includes('installed-product'));
   assert(catalogue.acceptance.includes('installed-product'));
   assert(!catalogue.docker.includes('installed-product'));
-  const workflow = readFileSync(resolve(root, '.github/workflows/ci.yml'), 'utf8');
-  assert(workflow.includes('run: pnpm qualify\n'));
-  assert(workflow.includes('run: pnpm qualify:product\n'));
+  const { jobs } = parse(
+    readFileSync(resolve(root, '.github/workflows/ci.yml'), 'utf8'),
+  );
+  const matrix = jobs.qualify.strategy.matrix.include;
+  assert(
+    matrix.some(({ group, script }) => group === 'docker' && script === 'qualify'),
+  );
+  assert(
+    matrix.some(
+      ({ group, script }) => group === 'product' && script === 'qualify:product',
+    ),
+  );
+  assert(Object.hasOwn(jobs.qualify.outputs, 'product'));
 });
 test('Keycloak qualification is opt-in and keeps issuer and login mounts scoped', () => {
   const ordinary = fixture();

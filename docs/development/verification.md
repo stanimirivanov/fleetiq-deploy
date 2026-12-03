@@ -141,19 +141,29 @@ command. This does not enable lifecycle scripts for application dependencies. Th
 and JavaScript/Corepack entries without a shell; only an exact successful version
 probe qualifies a launcher. Broken or mismatched launchers fail closed.
 
-Each job finalizes metadata-only CI evidence even when dependency installation,
-source fetching or image building prevents the verifier from starting. A success
-requires both successful preceding steps and a complete group receipt for the
+When a verification job starts, it finalizes metadata-only CI evidence even if
+dependency installation, image transfer or source fetching fails. A success requires both successful preceding steps and a complete group receipt for the
 current GitHub SHA, all inventoried checks passed, and equal source fingerprints.
 A shell step returning zero without running verification cannot pass this gate.
 The uploader explicitly includes hidden files for only `.verification/*.json`;
 missing artifacts remain errors. Never widen that path to private installation
 state, environment dumps or command logs.
 
-The installation job needs the owner-configured repository secret
-`FLEETIQ_SOURCE_READ_TOKEN` with contents:read on both locked source repositories.
-A missing secret is reported as an incomplete prerequisite, never skipped or
-replaced by the job token. See [installation](../operations/local-installation.md).
+CI builds the reviewed backend and edge once. The build job transfers the two
+Docker images and their inventory through a same-run artifact. Each qualification
+job requires that artifact by ID, checks the archive SHA-256 and candidate
+revision, then checks the loaded image IDs and provenance labels against the
+reviewed pins. Docker, installed product, simulator and development qualification
+run in parallel and upload independent receipts under their group names. The
+required `Real HTTPS installation` check passes only when the build and all
+four jobs succeed and every group attests to the same build artifact. A failed
+build prevents qualification from starting and fails the required check.
+
+The application source fetch and the development job's separate source-object
+fetch need the owner-configured repository secret `FLEETIQ_SOURCE_READ_TOKEN`
+with contents:read on both locked source repositories. The credential is
+available only to those fetch steps. A missing prerequisite leaves verification
+incomplete. See [installation](../operations/local-installation.md).
 
 GitHub Actions use reviewed major tags. Runtime tools, images and application
 source commits retain their exact version/digest pins. Change the authority in

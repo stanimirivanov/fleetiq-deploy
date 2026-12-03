@@ -11,7 +11,7 @@ Never deploy the preview's synthetic image digests or documentation IP addresses
 
 | Package | Owned resources | External prerequisites |
 | --- | --- | --- |
-| fleetiq-runtime | Checked-schema backend, UX edge, private Services, token-free ServiceAccounts, HTTPS Gateway/route and NetworkPolicies | Producer images; trusted GatewayClass/controller and certificate; OIDC and database credentials/trust |
+| fleetiq-runtime | Checked-schema backend, UX edge, private Services, ServiceAccounts, HTTPS Gateway/route and NetworkPolicies | Producer images; trusted GatewayClass/controller and certificate; OIDC and database credentials/trust |
 | fleetiq-data | Retained CNPG Cluster and network policy | Provider-owned CNPG operator/CRDs, retained StorageClass, separate owner/runtime credentials |
 | local-preview Kustomize | Dedicated restricted namespaces and quotas | Nothing is activated; namespace ownership is qualified in D06 |
 
@@ -51,10 +51,11 @@ qualified environment inputs before any deploy command or Argo Application.
 ## Runtime inputs and trust
 
 Chart defaults are deliberately incomplete. Each closed values.schema.json is
-the input contract; supply exact digest images, public DNS hostname, provider
-GatewayClass, existing certificate Secret and complete OIDC configuration.
-All application containers use UID/GID 10001, read-only roots, no capabilities,
-no mounted service-account token, bounded resources and memory-backed /tmp.
+the input contract. Supply exact digest images, public DNS hostname, provider
+GatewayClass, existing certificate Secret and complete OIDC configuration for
+ordinary startup. Application containers use UID/GID 10001, read-only roots, no
+capabilities, bounded resources and memory-backed /tmp. Ordinary workloads
+disable ServiceAccount token automounting and mount no ServiceAccount tokens.
 
 The backend executes serve --check-schema. Existing namespace-local Secrets
 supply DATABASE_URL and the OIDC client secret; neither enters chart values.
@@ -62,7 +63,16 @@ The runtime database URL must use its non-DDL login, sslmode=verify-full and
 sslrootcert=/etc/fleetiq/database/ca.crt. Reference a separately provisioned public
 CA ConfigMap for that mount. The optional OIDC public CA is mounted independently
 and augments normal TLS trust. Secret contents and certificate validity cannot
-be verified offline; D06 must prove them against actual services.
+be verified offline. D06 must prove them against actual services.
+
+The opt-in `rebuildCurrentObserver.tokenReview` selection is confined to the
+fenced current-property GET during maintenance. The observer authenticates that
+request through Kubernetes TokenReview. It mounts its dedicated observer
+ServiceAccount's rotating Pod-projected API token and the provider-managed
+`kube-root-ca.crt` for verified API TLS. A separately staged grant authorizes
+that ServiceAccount only to create TokenReviews. The observer's Kubernetes
+authentication is isolated from ordinary OIDC startup.
+[Projected reader qualification](minimal-demo-projected-reader.md)
 
 The gateway owns HTTPS. Its ordinary mode admits only the selected namespace/Pod
 identity. Explicit Cilium mode admits the reserved ingress identity to the private

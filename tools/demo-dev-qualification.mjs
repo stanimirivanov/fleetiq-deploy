@@ -16,7 +16,7 @@ import { demoCommand, validateDemoParents } from './demo.mjs';
 import { developmentSecretCheck, developmentSource } from './demo-dev.mjs';
 import { developmentCommand, developmentFailureCode } from './demo-dev-lifecycle.mjs';
 import { developmentObjects } from './demo-dev-sources.mjs';
-import { qualifyDemo } from './demo-qualification.mjs';
+import { DemoQualificationError, qualifyDemo } from './demo-qualification.mjs';
 import { assertOwnership } from './installation.mjs';
 import { digest, ownedPath } from './policy.mjs';
 import { pnpm, root, run } from './process.mjs';
@@ -350,7 +350,7 @@ export async function qualifyDevelopment() {
               proof.completedResume,
           );
           recovered = true;
-          phase = 'reviewed-return';
+          phase = 'reviewed-interruption-fixture';
           // Simulate interruption between recipe replacement and marker update.
           writeFileSync(resolve(site.path, 'development-compose.json'), '{}\n');
           writeFileSync(
@@ -358,14 +358,18 @@ export async function qualifyDevelopment() {
             '{}\n',
             { flag: 'wx', mode: 0o600 },
           );
+          phase = 'reviewed-interruption-refusal';
           await assert.rejects(
             developmentCommand('ui', site.owner.name, site.docker),
             /Development lifecycle failed: state:assertion/u,
           );
+          phase = 'reviewed-rollback';
           await developmentCommand('reviewed', site.owner.name, site.docker);
           active = undefined;
+          phase = 'reviewed-marker-removal';
           assert(!existsSync(resolve(site.path, 'development.json')));
           for (const role of Object.keys(before)) {
+            phase = `reviewed-executor-${role}`;
             const [container] = JSON.parse(
               execute(['inspect', site.compose(['ps', '--quiet', role])]),
             );
@@ -373,7 +377,10 @@ export async function qualifyDevelopment() {
           }
           restored = true;
         } catch (error) {
-          detail = developmentFailureCode(error);
+          detail =
+            error instanceof assert.AssertionError
+              ? 'assertion'
+              : developmentFailureCode(error);
           throw error;
         } finally {
           if (active && existsSync(resolve(active.path, 'development.json'))) {
@@ -403,8 +410,11 @@ export async function qualifyDevelopment() {
       },
       reviewedLifecycle: result,
     };
-  } catch {
-    failure = new Error(`Development qualification incomplete: ${phase}:${detail}`);
+  } catch (error) {
+    failure =
+      error instanceof DemoQualificationError && (phase === 'reviewed-demo' || restored)
+        ? error
+        : new Error(`Development qualification incomplete: ${phase}:${detail}`);
   } finally {
     try {
       if (active && existsSync(resolve(active.path, 'development.json'))) {

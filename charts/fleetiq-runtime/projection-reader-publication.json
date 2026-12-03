@@ -1,0 +1,17 @@
+{
+  "reader": "docker.io/curlimages/curl:8.23.0@sha256:a134550be58ab783810e613ae96fd253c38f7bdd16d9bf9be350700c7a29ac06",
+  "backend": {
+    "reference": "ghcr.io/stanimirivanov/fleetiq-platform@sha256:0767d6fa708a3bf84c6725c06e90c47f891d84606d3d708aa526f5f8377ec849",
+    "source": "b6a3754f0e7dd602630c0e0d72973fe4947de3cc",
+    "publication": {
+      "run": 46857412049,
+      "attempt": 1,
+      "artifactDigest": "sha256:403f944b2b0e6224bc56b327f5f04048780bcb13a2e4e322c125576b737f7828",
+      "recordDigest": "sha256:0c37df8d19e03ba1e59aca6b51aa8d696f8920ae6e9e49253d1b94175ff472d6"
+    }
+  },
+  "migrationInventory": {
+    "digest": "sha256:67772e214e26fdc892b65b1636acd721d14ca1291bb49f1c209c9ffba8f64927",
+    "count": 59
+  }
+}

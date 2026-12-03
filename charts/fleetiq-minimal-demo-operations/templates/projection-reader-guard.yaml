@@ -1,0 +1,238 @@
+{{- /*
+Kubernetes admission requires homogeneous CEL aggregate literals. Convert
+JSON-shaped Pod map values to dyn recursively, preserving exact equality over
+the keys, list order and scalar values of the saved Pod.
+*/ -}}
+{{- define "fleetiq.projectionReaderCELLiteral" -}}
+  {{- $entries := list -}}
+  {{- if kindIs "map" . -}}
+    {{- range $key, $value := . -}}
+      {{- $entries = append $entries (printf "%s: dyn(%s)" (mustToJson $key) (include "fleetiq.projectionReaderCELLiteral" $value)) -}}
+    {{- end -}}
+    {{- printf "{%s}" (join ", " $entries) -}}
+  {{- else if kindIs "slice" . -}}
+    {{- range . -}}
+      {{- $entries = append $entries (include "fleetiq.projectionReaderCELLiteral" .) -}}
+    {{- end -}}
+    {{- printf "[%s]" (join ", " $entries) -}}
+  {{- else -}}
+    {{- mustToJson . -}}
+  {{- end -}}
+{{- end -}}
+{{- if eq .Values.operation "projection-reader-guard" }}
+{{- $inputs := .Values.projectionReaderGuard }}
+{{- if not (and (hasSuffix "-apps" .Release.Namespace) (ne $inputs.launcher $inputs.witness)) }}
+{{- fail "The projection reader requires distinct launcher and witness identities and a registered apps namespace" }}
+{{- end }}
+{{- $pod := printf "fleetiq-projection-reader-%s" $inputs.attempt }}
+{{- $name := printf "%s-%s" .Release.Namespace $pod }}
+{{- $copiedLabel := $inputs.copiedLabelAttempt }}
+{{- if and $copiedLabel (eq $inputs.attempt $copiedLabel) }}
+{{- fail "The copied-label guard requires a different ServiceAccount" }}
+{{- end }}
+{{- $admitted := eq $inputs.phase "admit" }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: { name: {{ $name }} }
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ['']
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, secrets]
+      - apiGroups: ['']
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [serviceaccounts/token]
+      - apiGroups: ['']
+        apiVersions: [v1]
+        operations: [CONNECT, CREATE, UPDATE, DELETE]
+        resources: [pods/exec, pods/attach, pods/portforward, pods/proxy, pods/ephemeralcontainers, pods/resize]
+      {{- if $admitted }}
+      - apiGroups: ['']
+        apiVersions: [v1]
+        operations: [UPDATE]
+        resources: [pods/status]
+      {{- end }}
+  variables:
+    - name: reviewObject
+      expression: dyn(object)
+    - name: priorObject
+      expression: dyn(oldObject)
+  matchConditions:
+    - name: named-reader-and-its-credential
+      expression: >-
+        (request.resource.resource == 'pods' && !has(request.subResource) &&
+          ((has(dyn(object).metadata.name) && dyn(object).metadata.name == {{ $pod | quote }}) ||
+           (has(dyn(object).spec.serviceAccountName) && dyn(object).spec.serviceAccountName == {{ $pod | quote }}) ||
+           request.userInfo.username == {{ $inputs.launcher | quote }})) ||
+        (request.resource.resource == 'pods' && has(request.subResource) &&
+         request.name == {{ $pod | quote }}) ||
+        (request.resource.resource == 'serviceaccounts' && request.name == {{ $pod | quote }}) ||
+        (request.resource.resource == 'secrets' &&
+          has(dyn(object).type) &&
+          dyn(object).type == 'kubernetes.io/service-account-token' &&
+          has(dyn(object).metadata.annotations) &&
+          'kubernetes.io/service-account.name' in dyn(object).metadata.annotations &&
+          dyn(object).metadata.annotations['kubernetes.io/service-account.name'] == {{ $pod | quote }})
+  validations:
+    {{- if $admitted }}
+    {{- $manifest := fromYaml .Values.projectionReaderPod }}
+    {{- if not (and (eq (get $manifest "apiVersion") "v1") (eq (get $manifest "kind") "Pod") (eq (dig "metadata" "namespace" "" $manifest) .Release.Namespace) (eq (dig "metadata" "name" "" $manifest) $pod) (eq (dig "spec" "serviceAccountName" "" $manifest) $pod)) }}
+    {{- fail "The guard requires the exact separately reviewed reader Pod render" }}
+    {{- end }}
+    {{- $spec := $manifest.spec }}
+    {{- $reader := first $spec.containers }}
+    {{- if not (and (eq (len $spec.containers) 1) (eq (len $spec.volumes) 1)) }}
+    {{- fail "The reader Pod render requires one reviewed container and volume" }}
+    {{- end }}
+    {{- $expectedLabel := $pod }}
+    {{- $sources := list (dict "configMap" (dict "name" "fleetiq-projection-reader-gateway-ca" "items" (list (dict "key" "ca.crt" "path" "ca.crt")))) }}
+    {{- if $copiedLabel }}
+    {{- $expectedLabel = printf "fleetiq-projection-reader-%s" $copiedLabel }}
+    {{- else }}
+    {{- $sources = prepend $sources (dict "serviceAccountToken" (dict "audience" $inputs.audience "expirationSeconds" 600 "path" "token")) }}
+    {{- end }}
+    {{- if not (and (eq (dig "metadata" "labels" "app.kubernetes.io/name" "" $manifest) $expectedLabel) (eq (toJson (first $spec.volumes).projected.sources) (toJson $sources))) }}
+    {{- fail "The reader Pod render must carry only the reviewed identity and trust" }}
+    {{- end }}
+    # Kubernetes core defaults materialize before validation. Only their inert
+    # values and the saved Pod's reviewed workload fields are allowed here.
+    - expression: >-
+        (request.resource.resource == 'pods' &&
+          (!has(request.subResource) || request.subResource == 'status') &&
+          !has(variables.reviewObject.metadata.ownerReferences) &&
+          !has(variables.reviewObject.metadata.annotations) &&
+          !has(variables.reviewObject.metadata.finalizers) &&
+          !has(variables.reviewObject.metadata.generateName) &&
+          ((request.operation == 'CREATE' &&
+            !has(request.subResource) &&
+            request.userInfo.username == {{ $inputs.launcher | quote }} &&
+            variables.reviewObject.metadata.name == {{ $pod | quote }} &&
+            variables.reviewObject.spec.serviceAccountName == {{ $pod | quote }} &&
+            variables.reviewObject.metadata.labels == {{ toJson $manifest.metadata.labels }} &&
+            variables.reviewObject.spec.automountServiceAccountToken == false &&
+            variables.reviewObject.spec.restartPolicy == 'Never' &&
+            variables.reviewObject.spec.activeDeadlineSeconds == 600 &&
+            variables.reviewObject.spec.terminationGracePeriodSeconds == 0 &&
+            variables.reviewObject.spec.enableServiceLinks == false &&
+            variables.reviewObject.spec.nodeSelector == {{ toJson $spec.nodeSelector }} &&
+            variables.reviewObject.spec.securityContext == {{ include "fleetiq.projectionReaderCELLiteral" $spec.securityContext }} &&
+            variables.reviewObject.spec.all(field, field in [
+              'serviceAccountName', 'serviceAccount', 'automountServiceAccountToken',
+              'restartPolicy', 'activeDeadlineSeconds', 'terminationGracePeriodSeconds',
+              'enableServiceLinks', 'nodeSelector', 'securityContext', 'volumes',
+              'containers', 'dnsPolicy', 'schedulerName', 'priority', 'preemptionPolicy',
+              'tolerations']) &&
+            (!has(variables.reviewObject.spec.serviceAccount) ||
+              variables.reviewObject.spec.serviceAccount == {{ $pod | quote }}) &&
+            variables.reviewObject.spec.dnsPolicy == 'ClusterFirst' &&
+            variables.reviewObject.spec.schedulerName == 'default-scheduler' &&
+            (!has(variables.reviewObject.spec.priority) || variables.reviewObject.spec.priority == 0) &&
+            (!has(variables.reviewObject.spec.preemptionPolicy) ||
+              variables.reviewObject.spec.preemptionPolicy == 'PreemptLowerPriority') &&
+            (!has(variables.reviewObject.spec.tolerations) ||
+              variables.reviewObject.spec.tolerations == [
+                {'key': dyn('node.kubernetes.io/not-ready'), 'operator': dyn('Exists'), 'effect': dyn('NoExecute'), 'tolerationSeconds': dyn(300)},
+                {'key': dyn('node.kubernetes.io/unreachable'), 'operator': dyn('Exists'), 'effect': dyn('NoExecute'), 'tolerationSeconds': dyn(300)}]) &&
+            variables.reviewObject.spec.volumes == {{ include "fleetiq.projectionReaderCELLiteral" $spec.volumes }} &&
+            size(variables.reviewObject.spec.containers) == 1 &&
+            variables.reviewObject.spec.containers.all(container,
+              container.name == 'reader' &&
+              container.image == {{ $reader.image | quote }} &&
+              container.imagePullPolicy == 'IfNotPresent' &&
+              container.command == {{ toJson $reader.command }} &&
+              container.args == {{ toJson $reader.args }} &&
+              container.volumeMounts == {{ include "fleetiq.projectionReaderCELLiteral" $reader.volumeMounts }} &&
+              container.securityContext == {{ include "fleetiq.projectionReaderCELLiteral" $reader.securityContext }} &&
+              container.resources == {{ toJson $reader.resources }} &&
+              container.terminationMessagePath == '/dev/termination-log' &&
+              container.terminationMessagePolicy == 'File' &&
+              container.all(field, field in [
+                'name', 'image', 'imagePullPolicy', 'command', 'args', 'volumeMounts',
+                'securityContext', 'resources', 'terminationMessagePath', 'terminationMessagePolicy']))) ||
+           (request.operation == 'UPDATE' &&
+            variables.reviewObject.spec == variables.priorObject.spec &&
+            variables.reviewObject.metadata.labels == variables.priorObject.metadata.labels)))
+        {{- if not $copiedLabel }} ||
+        (request.resource.resource == 'serviceaccounts' &&
+          request.userInfo.username == {{ printf "system:node:%s" $inputs.worker | quote }} &&
+          variables.reviewObject.spec.audiences == [{{ $inputs.audience | quote }}] &&
+          variables.reviewObject.spec.expirationSeconds == 600 &&
+          has(variables.reviewObject.spec.boundObjectRef) &&
+          variables.reviewObject.spec.boundObjectRef.kind == 'Pod' &&
+          variables.reviewObject.spec.boundObjectRef.apiVersion == 'v1' &&
+          variables.reviewObject.spec.boundObjectRef.name == {{ $pod | quote }} &&
+          variables.reviewObject.spec.boundObjectRef.uid != '') ||
+        (request.resource.resource == 'pods' && request.subResource == 'exec' &&
+          request.operation == 'CONNECT' &&
+          request.userInfo.username == {{ $inputs.witness | quote }} &&
+          variables.reviewObject.container == 'reader' &&
+          variables.reviewObject.command == ['cat', '/etc/fleetiq/projection-reader/token'] &&
+          !(has(variables.reviewObject.stdin) && variables.reviewObject.stdin) &&
+          !(has(variables.reviewObject.tty) && variables.reviewObject.tty))
+        {{- end }}
+      message: Only the reviewed naked reader, its kubelet projection and its independent credential witness are admitted
+    {{- else }}
+    - expression: 'false'
+      message: The reader attempt is retired
+    {{- end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: { name: {{ $name }} }
+spec:
+  policyName: {{ $name }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels: { kubernetes.io/metadata.name: {{ .Release.Namespace }} }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { namespace: {{ .Release.Namespace }}, name: {{ $pod }}-launcher }
+rules:
+  # Create has no resourceNames restriction in Kubernetes RBAC; admission binds the name.
+  - apiGroups: ['']
+    resources: [pods]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { namespace: {{ .Release.Namespace }}, name: {{ $pod }}-launcher }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $pod }}-launcher }
+{{- if $admitted }}
+subjects: [{ apiGroup: rbac.authorization.k8s.io, kind: User, name: {{ $inputs.launcher | quote }} }]
+{{- else }}
+subjects: []
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { namespace: {{ .Release.Namespace }}, name: {{ $pod }}-witness }
+rules:
+  - apiGroups: ['']
+    resources: [pods]
+    resourceNames: [{{ $pod }}]
+    verbs: [get]
+  {{- if $admitted }}
+  - apiGroups: ['']
+    resources: [pods/log]
+    resourceNames: [{{ $pod }}]
+    verbs: [get]
+  {{- if not $copiedLabel }}
+  - apiGroups: ['']
+    resources: [pods/exec]
+    resourceNames: [{{ $pod }}]
+    verbs: [create, get]
+  {{- end }}
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { namespace: {{ .Release.Namespace }}, name: {{ $pod }}-witness }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $pod }}-witness }
+subjects: [{ apiGroup: rbac.authorization.k8s.io, kind: User, name: {{ $inputs.witness | quote }} }]
+{{- end }}
