@@ -211,20 +211,6 @@ export function validateDevelopmentModel(
   assert.deepEqual(model, expected);
 }
 
-/** Only fixed phase/category codes may cross the qualification diagnostic boundary. */
-export function developmentFailureCode(error) {
-  const lifecycle =
-    /^Development lifecycle failed: (prepare|state|source|secrets|ui-deps|ui-image|ui-config|backend-build|backend-schema|model|retain|stop|start):(command|assertion|unexpected)$/u.exec(
-      error?.message ?? '',
-    );
-  if (lifecycle) return `${lifecycle[1]}:${lifecycle[2]}`;
-  const browser =
-    /^Development browser failed: (trust|login|map|sse|edit-initial|edit-update|edit-document|sample-refusal|origin-refusal|logout)$/u.exec(
-      error?.message ?? '',
-    );
-  return browser ? `browser:${browser[1]}` : 'unexpected';
-}
-
 /** Explicit development controller. The sealed reviewed recipe/image inventory is never overwritten. */
 export async function developmentCommand(command, name, docker) {
   let phase = 'prepare';
