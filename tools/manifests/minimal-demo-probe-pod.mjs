@@ -24,7 +24,7 @@ export function networkProbePod(
     namespace,
     serviceAccountName = 'default',
     ports = [],
-    program = listener,
+    program = ports.length ? listener : 'import time; time.sleep(600)',
   },
 ) {
   return {
@@ -58,15 +58,7 @@ export function networkProbePod(
           name: 'probe',
           image,
           imagePullPolicy: 'Never',
-          command: [
-            'python',
-            '-I',
-            '-B',
-            '-c',
-            ...(ports.length
-              ? [program, ...ports.map(String)]
-              : ['import time; time.sleep(600)']),
-          ],
+          command: ['python', '-I', '-B', '-c', program, ...ports.map(String)],
           securityContext: {
             allowPrivilegeEscalation: false,
             readOnlyRootFilesystem: true,

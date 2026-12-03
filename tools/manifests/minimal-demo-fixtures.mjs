@@ -11,6 +11,10 @@ import {
   minimalDemoResources,
   simulatorAccount,
 } from './minimal-demo-network.mjs';
+import {
+  isNeutralClockPhase,
+  neutralClockFixtures,
+} from './minimal-demo-neutral-clock.mjs';
 
 import {
   neutralGatewayCandidatePhase,
@@ -31,6 +35,7 @@ export function minimalDemoProbeFixtures(selection, phase, image) {
   );
   if (phase === neutralGatewayPhase || phase === neutralGatewayCandidatePhase)
     return neutralGatewayFixtures(selection, phase, image);
+  if (isNeutralClockPhase(phase)) return neutralClockFixtures(selection, phase, image);
   minimalDemoResources(selection);
   const spaces = demoNamespaces(selection.consumer);
   const foreign = foreignNamespace(selection.consumer);
