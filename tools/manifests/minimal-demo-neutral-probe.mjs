@@ -18,6 +18,7 @@ import {
 } from './minimal-demo-neutral-gateway.mjs';
 import {
   digest,
+  exactKeys,
   get,
   hash,
   includesLabels,
@@ -43,10 +44,6 @@ const endings = {
   rollback: ['candidate'],
   cleanup: ['rollback'],
 };
-
-function exactKeys(object, keys) {
-  return object && Object.keys(object).sort().join() === keys;
-}
 
 function trustedCertificate(pem) {
   requireCheck(

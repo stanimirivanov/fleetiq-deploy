@@ -9,6 +9,7 @@ import {
   hostMonotonicClock,
   isNeutralClockPhase,
   neutralClockBudget,
+  neutralClockStatusUsername,
 } from './minimal-demo-neutral-clock.mjs';
 import { neutralGatewayPhase } from './minimal-demo-neutral-gateway.mjs';
 import {
@@ -111,6 +112,19 @@ function clusterTls(kubeconfig, target, timeout) {
     'Select a verified Kubernetes API endpoint',
   );
   return cluster;
+}
+
+function authenticatedUsername(kube) {
+  const { status } = JSON.parse(kube(['auth', 'whoami', '-o', 'json']));
+  const user = status?.userInfo;
+  assert(
+    typeof user?.username === 'string' &&
+      user.username.length > 0 &&
+      Array.isArray(user.groups) &&
+      user.groups.includes('system:authenticated'),
+    'Kubernetes did not confirm an authenticated identity',
+  );
+  return user.username;
 }
 
 async function main() {
@@ -233,19 +247,22 @@ async function main() {
       );
     };
     const kube = kubeFor(kubeconfig);
-    if (neutralClock)
+    const witness = neutralClock ? kubeFor(witnessConfig) : undefined;
+    if (neutralClock) {
       assert.deepEqual(
         clusterTls(kubeconfig, targetName, stepTimeout()),
         clusterTls(witnessConfig, targetName, stepTimeout()),
       );
+      const expectedStatus = neutralClockStatusUsername(handoff.consumer);
+      assert.equal(authenticatedUsername(kube), expectedStatus);
+      assert.notEqual(authenticatedUsername(witness), expectedStatus);
+    }
     receipt = projectedReader
       ? preflightProjectedReader(request, kube)
       : await qualifyMinimalNetwork(request, {
           kube,
           source,
-          ...(neutralClock
-            ? { handoff, witness: kubeFor(witnessConfig), deadline: clockDeadline }
-            : {}),
+          ...(neutralClock ? { handoff, witness, deadline: clockDeadline } : {}),
         });
     try {
       assert.deepEqual(sourceIdentity(stepTimeout()), source);

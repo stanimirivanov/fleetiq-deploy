@@ -2,14 +2,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setTimeout } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { consumerLabel, demoNamespaces } from './minimal-demo-network.mjs';
+import { demoNamespaces } from './minimal-demo-network.mjs';
 import { fixtureLabel, networkProbePod } from './minimal-demo-probe-pod.mjs';
 import {
   digest,
+  exactKeys,
   get,
   hash,
   image,
   inspectSources,
+  inspectWorkerNode,
   objectName,
   uid,
 } from './minimal-demo-probe-runtime.mjs';
@@ -77,8 +79,8 @@ try:
 except Exception:
     sys.exit(1)`;
 
-function exactKeys(object, keys) {
-  return object && Object.keys(object).sort().join() === keys;
+export function neutralClockStatusUsername(consumer) {
+  return `system:serviceaccount:${demoNamespaces(consumer).apps}:${statusName}`;
 }
 
 export function neutralClockFixtures(selection, phase, probeImage) {
@@ -139,21 +141,12 @@ export const hostMonotonicClock = {
 
 function verifyTarget(witness, target, binding, consumer, clock) {
   const system = get(witness, 'namespace', 'kube-system');
-  const workerName = `${target.name}-worker`;
-  const worker = get(witness, 'node', workerName);
+  const worker = inspectWorkerNode(witness, { target, selection: { consumer } });
   assert(
     system.metadata?.name === 'kube-system' &&
       system.metadata.uid === binding.kubeSystemUid &&
       !system.metadata.deletionTimestamp &&
-      system.status?.phase === 'Active' &&
-      worker.metadata?.name === workerName &&
-      worker.metadata.uid === target.workerUid &&
-      !worker.metadata.deletionTimestamp &&
-      worker.metadata.labels?.[consumerLabel] === consumer &&
-      worker.metadata.labels?.['k8s-infrastructure.io/role'] === 'worker' &&
-      worker.status?.conditions?.some(
-        ({ type, status }) => type === 'Ready' && status === 'True',
-      ),
+      system.status?.phase === 'Active',
   );
   return worker.status.nodeInfo?.bootID === clock.bootId;
 }

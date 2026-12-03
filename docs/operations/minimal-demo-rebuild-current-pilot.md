@@ -47,8 +47,14 @@ The rendered `network-probe-neutral-status` ServiceAccount reads only the named
 Pod and its log subresource. A separate witness credential needs `get` on
 the `kube-system` namespace and the exact `<target>-worker` Node. Keep both
 kubeconfigs in separate owned 0600 files. Configure them with the same
-verified API endpoint and embedded public CA. Retain the reader's admitted
-UID and running image ID from the original Pod through all reads of that case.
+verified API endpoint and embedded public CA. Within the probe deadline, the CLI
+uses `kubectl auth whoami` to confirm that the status username matches the
+rendered ServiceAccount for the handoff consumer and that the witness has a
+different authenticated username. The SelfSubjectReview returns these identities
+without persisting a resource. [Kubernetes authentication review][auth-review]
+
+Retain the reader's admitted UID and running image ID from the original Pod
+through all reads of that case.
 
 The owned 0600 request contains `phase` matching the render, `target` with
 `name` and `workerUid`, and `probe` with `podUid`, `probeImage` and `imageId`.
@@ -514,3 +520,4 @@ parity remain open.
 [neutral-clock]: https://github.com/stanimirivanov/fleetiq-deploy/issues/156
 [time-namespace]: https://www.man7.org/linux/man-pages/man7/time_namespaces.7.html
 [node-clock]: https://github.com/nodejs/node/blob/v24.18.0/deps/uv/src/unix/linux.c#L1508-L1539
+[auth-review]: https://v1-35.docs.kubernetes.io/docs/reference/access-authn-authz/authentication/#api-access-to-authentication-information-for-a-client

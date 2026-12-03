@@ -23,6 +23,8 @@ export function requireCheck(condition, reason) {
   assert(condition, `Minimal-demo network probe: ${reason}`);
 }
 
+export const exactKeys = (object, keys) =>
+  object && Object.keys(object).sort().join() === keys;
 export const includesLabels = (metadata, labels) =>
   Object.entries(labels).every(([key, value]) => metadata.labels?.[key] === value);
 export const ready = (item) =>
@@ -148,24 +150,31 @@ export function get(kube, resource, name, namespace) {
   );
 }
 
-export function inspectWorker(kube, { target, selection }) {
-  const worker = get(kube, 'node', `${target.name}-worker`);
-  const addresses = worker.status?.addresses
-    ?.filter(({ type }) => type === 'InternalIP')
-    .map(({ address }) => address);
+const workerMismatch = 'worker incarnation, placement or IPv4 identity differs';
+
+export function inspectWorkerNode(kube, { target, selection }) {
+  const name = `${target.name}-worker`;
+  const worker = get(kube, 'node', name);
   requireCheck(
-    worker.metadata.name === `${target.name}-worker` &&
+    worker.metadata.name === name &&
       worker.metadata.uid === target.workerUid &&
       !worker.metadata.deletionTimestamp &&
       ready(worker) &&
       includesLabels(worker.metadata, {
         [consumerLabel]: selection.consumer,
         'k8s-infrastructure.io/role': 'worker',
-      }) &&
-      addresses?.length === 1 &&
-      isPrivate(addresses[0]),
-    'worker incarnation, placement or IPv4 identity differs',
+      }),
+    workerMismatch,
   );
+  return worker;
+}
+
+export function inspectWorker(kube, request) {
+  const worker = inspectWorkerNode(kube, request);
+  const addresses = worker.status?.addresses
+    ?.filter(({ type }) => type === 'InternalIP')
+    .map(({ address }) => address);
+  requireCheck(addresses?.length === 1 && isPrivate(addresses[0]), workerMismatch);
   return addresses[0];
 }
 

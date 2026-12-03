@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { minimalDemoProbeFixtures } from '../manifests/minimal-demo-fixtures.mjs';
 import { qualifyMinimalNetwork } from '../manifests/minimal-demo-probe.mjs';
 
 const uid = (index) => `00000000-0000-0000-0000-00000000000${index}`;
@@ -31,6 +32,48 @@ const entry = (sequence, dispatchTick, completionTick) => ({
   dispatchTick: String(dispatchTick),
   completionTick: String(completionTick),
   status: 200,
+});
+
+test('neutral clock renders only exact-name Pod and log GET permission for its status account', () => {
+  const name = 'network-probe-neutral-status';
+  for (const phase of ['clock-neutral', 'clock-neutral-missing-sample']) {
+    const fixtures = minimalDemoProbeFixtures(
+      { consumer: 'neutral' },
+      phase,
+      probeImage,
+    );
+    assert.deepEqual(fixtures.map(({ kind }) => kind).sort(), [
+      'Pod',
+      'Role',
+      'RoleBinding',
+      'ServiceAccount',
+    ]);
+    const pod = fixtures.find(({ kind }) => kind === 'Pod');
+    const account = fixtures.find(({ kind }) => kind === 'ServiceAccount');
+    const role = fixtures.find(({ kind }) => kind === 'Role');
+    const binding = fixtures.find(({ kind }) => kind === 'RoleBinding');
+    assert.equal(pod.metadata.name, podName);
+    assert.equal(pod.metadata.namespace, namespace);
+    for (const resource of [account, role, binding]) {
+      assert.equal(resource.metadata.name, name);
+      assert.equal(resource.metadata.namespace, namespace);
+    }
+    assert.equal(account.automountServiceAccountToken, false);
+    assert.deepEqual(role.rules, [
+      {
+        apiGroups: [''],
+        resources: ['pods', 'pods/log'],
+        resourceNames: [podName],
+        verbs: ['get'],
+      },
+    ]);
+    assert.deepEqual(binding.roleRef, {
+      apiGroup: 'rbac.authorization.k8s.io',
+      kind: 'Role',
+      name,
+    });
+    assert.deepEqual(binding.subjects, [{ kind: 'ServiceAccount', name, namespace }]);
+  }
 });
 
 function response(args) {
@@ -70,9 +113,6 @@ async function observe({
     target: { name: targetName, workerUid: uid(2) },
     probe: { podUid: uid(3), probeImage, imageId: `sha256:${'d'.repeat(64)}` },
   };
-  const { minimalDemoProbeFixtures } = await import(
-    '../manifests/minimal-demo-fixtures.mjs'
-  );
   const template = minimalDemoProbeFixtures(
     { consumer: 'neutral' },
     phase,
