@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parse } from 'yaml';
 import { verifyPublicationWorkflow, verifyWorkflow } from './ci.mjs';
+import { qualifierScripts } from './ci-routing.mjs';
 import { lock, sourceCompose, validateLock } from './policy.mjs';
 import { root, run } from './process.mjs';
 import { productCompose } from './product/compose.mjs';
@@ -87,7 +88,7 @@ export function structure() {
   const workflow = parse(
     readFileSync(resolve(root, '.github/workflows/ci.yml'), 'utf8'),
   );
-  assert.deepEqual(Object.keys(workflow.on), ['pull_request']);
+  assert.deepEqual(Object.keys(workflow.on), ['pull_request', 'workflow_dispatch']);
   assert.deepEqual(workflow.permissions, { contents: 'read' });
   const requiredCommands = {
     build: [
@@ -96,7 +97,6 @@ export function structure() {
       'pnpm local build',
       'node tools/ci-images.mjs export',
     ],
-    installation: [],
     packages: [
       'pnpm install --frozen-lockfile',
       'pnpm secrets:install',
@@ -110,12 +110,14 @@ export function structure() {
       'pnpm "$FLEETIQ_QUALIFIER"',
       'node tools/ci-evidence.mjs "$FLEETIQ_GROUP"',
     ],
+    route: ['node tools/ci-routing.mjs'],
     structural: [
       'pnpm install --frozen-lockfile',
       'pnpm secrets:install',
       'pnpm manifests:install',
       'pnpm check',
     ],
+    verdict: [],
   };
   assert.deepEqual(
     Object.keys(workflow.jobs).sort(),
@@ -140,15 +142,9 @@ export function structure() {
     for (const command of requiredCommands[name])
       assert(commands.includes(command), `Missing CI command in ${name}: ${command}`);
   }
-  const qualifierScripts = {
-    docker: 'qualify',
-    product: 'qualify:product',
-    simulator: 'qualify:simulator',
-    development: 'qualify:development',
-  };
-  assert.deepEqual(
+  assert.equal(
     workflow.jobs.qualify.strategy.matrix.include,
-    Object.entries(qualifierScripts).map(([group, script]) => ({ group, script })),
+    `\${{ fromJSON(needs.route.outputs.qualifiers) }}`,
   );
   for (const [group, script] of Object.entries(qualifierScripts))
     assert.equal(packageFile.scripts[script], `node tools/verify.mjs ${group}`);

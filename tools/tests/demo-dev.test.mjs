@@ -312,12 +312,8 @@ test('separate development qualification is inventoried without replacing review
   const { parse } = await import('yaml');
   const qualify = parse(expectedWorkflow).jobs.qualify;
   assert(qualify.steps.some((step) => step.run === 'pnpm development:sources'));
-  assert(
-    qualify.strategy.matrix.include.some(
-      ({ group, script }) =>
-        group === 'development' && script === 'qualify:development',
-    ),
-  );
+  const { qualifierScripts } = await import('../ci-routing.mjs');
+  assert.equal(qualifierScripts.development, 'qualify:development');
   assert(
     qualify.steps.some(
       (step) => step.run === 'node tools/ci-evidence.mjs "$FLEETIQ_GROUP"',

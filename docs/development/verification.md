@@ -149,15 +149,33 @@ The uploader explicitly includes hidden files for only `.verification/*.json`;
 missing artifacts remain errors. Never widen that path to private installation
 state, environment dumps or command logs.
 
-CI builds the reviewed backend and edge once. The build job transfers the two
-Docker images and their inventory through a same-run artifact. Each qualification
-job requires that artifact by ID, checks the archive SHA-256 and candidate
-revision, then checks the loaded image IDs and provenance labels against the
-reviewed pins. Docker, installed product, simulator and development qualification
-run in parallel and upload independent receipts under their group names. The
-required `Real HTTPS installation` check passes only when the build and all
-four jobs succeed and every group attests to the same build artifact. A failed
-build prevents qualification from starting and fails the required check.
+### PR and full qualification
+
+Every PR runs Harness (including native offline manifest and policy checks) and
+an actual Helm OCI round trip. The selection job compares the checked-out GitHub
+merge commit with its exact PR base. Documentation and Kubernetes-only changes
+use those two receipts. The isolated development verifier and HMR inputs also
+require development qualification. Compose, image pins, common tooling, workflow
+and unclassified changes require all four live qualifiers. A mixed change uses
+the broadest applicable route. The job summary records the route and why it was
+selected. Use **Deployment verdict** as the status check for this workflow.
+It requires both fast job receipts and any selected live receipts. Routine PRs
+that only need offline receipts have a three-minute end-to-end target.
+
+When live qualification is selected, CI builds the reviewed backend and edge
+once. It transfers both Docker images and their inventory through the same-run
+artifact. Each selected job fetches that artifact by ID and verifies its archive
+SHA-256, checkout revision, image IDs and provenance labels against the reviewed
+pins. Selected Docker, product, simulator and development jobs run in parallel.
+A missing receipt, a failed selected job or a different image artifact fails the
+verdict. The verification artifacts identify the exact qualified bytes.
+
+Before deploying a demo, dispatch **Deployment verification** on `main` with
+`source_revision` set to the exact reviewed main commit. The workflow rejects
+other refs and mismatched commits and requires the complete live suite. Record
+the passing run and its image inventory with the selected Compose candidate.
+Use the independent Kubernetes rehearsal and its published-digest evidence for
+the Kubernetes target.
 
 The application source fetch and the development job's separate source-object
 fetch need the owner-configured repository secret `FLEETIQ_SOURCE_READ_TOKEN`
@@ -231,7 +249,7 @@ reads and different evidence fail. The Inspect action is never repeated.
 SIM-PR20 has a separate `development` inventory. Prepare network-only reviewed
 source objects with `pnpm development:sources`, build the normal artifacts, then
 run `pnpm qualify:development`. This group cannot replace structural, Docker,
-product or simulator acceptance; CI runs each independently. No development
+product or simulator acceptance. The full route runs each independently. No development
 image changes the reviewed artifact lock or passes reviewed image admission.
 
 The smoke requires absent `.local/dev-sources/ui` and `platform` directories.

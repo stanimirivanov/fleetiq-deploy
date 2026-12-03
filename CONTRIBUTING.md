@@ -4,7 +4,8 @@
 
 Use the pinned tools. Read the nearest scoped guide, implement a coherent slice,
 run the declared verification groups, inspect evidence, and include limitations
-in the pull request. CI runs only on pull requests.
+in the pull request. The deployment workflow also supports manual full qualification
+of an exact `main` revision.
 
 ## Workflow authority
 
