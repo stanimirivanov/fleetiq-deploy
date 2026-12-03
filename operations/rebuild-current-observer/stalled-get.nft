@@ -1,5 +1,5 @@
 # Load once in the reviewed reader Pod network namespace only.
-# The caller supplies the observed Gateway IPv4 and established reader TCP port.
+# The caller supplies the observed Gateway IPv4, reader IPv4 and established reader TCP port.
 table ip fleetiq_projection_reader_stall {
   set gateway {
     type ipv4_addr
@@ -10,6 +10,6 @@ table ip fleetiq_projection_reader_stall {
 
   chain input {
     type filter hook input priority filter; policy accept;
-    ip saddr @gateway tcp sport 8443 tcp dport $reader_port counter drop
+    ip saddr @gateway ip daddr $reader_ipv4 tcp sport 8443 tcp dport $reader_port counter drop
   }
 }

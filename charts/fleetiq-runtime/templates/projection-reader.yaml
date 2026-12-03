@@ -57,6 +57,9 @@ spec:
 {{- $browser := include "fleetiq.browserAuthority" $ }}
 {{- $propertyURL := printf "https://%s%s" $browser (include "fleetiq.currentPropertyPath" $.Values.rebuildCurrentObserver) }}
 {{- $stalled := eq (default "" .qualification) "stalled-get" }}
+{{- if and $stalled (ne (int $.Values.gateway.listenerPort) 8443) }}
+{{- fail "The stalled-get qualification requires gateway.listenerPort 8443" }}
+{{- end }}
 {{- $publication := $.Files.Get "projection-reader-publication.json" | mustFromJson }}
 apiVersion: v1
 kind: Pod
@@ -142,7 +145,7 @@ spec:
         {{- if $stalled }}
         # stderr provides live receipts while each response body is discarded.
         - --write-out
-        - '%{stderr}gateway-stall url=%{urlnum} http=%{http_code} connects=%{num_connects} ssl=%{ssl_verify_result} local=%{local_port} first=%{time_starttransfer} total=%{time_total} exit=%{exitcode}\n'
+        - '%{stderr}gateway-stall url=%{urlnum} http=%{http_code} connects=%{num_connects} ssl=%{ssl_verify_result} local=%{local_port} connection=%{conn_id} sent=%{time_posttransfer} first=%{time_starttransfer} total=%{time_total} exit=%{exitcode}\n'
         {{- range until 16 }}
         - --out-null
         - {{ $propertyURL | quote }}
