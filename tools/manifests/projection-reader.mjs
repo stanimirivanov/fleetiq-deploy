@@ -792,27 +792,17 @@ function checkReaderAdmission(
       assert(literal, admission);
       assert.deepEqual(JSON.parse(literal[1]), qualifiedArgs, admission);
     }
-    if (recoveryReader) {
-      assert(
-        validations[0].expression.includes(
-          `container.command == ${JSON.stringify(recoveryReader.command)}`,
-        ) &&
-          validations[0].expression.includes(
-            `container.image == ${JSON.stringify(recoveryReader.image)}`,
-          ),
-        admission,
-      );
-    } else {
-      assert.equal(
-        sha256(validations[0].expression),
-        copiedLabelAttempt
-          ? 'c9b9b77cff45eae19c53c246f3666610c8e67496bed32819083d29f3c2b0c777'
+    assert.equal(
+      sha256(validations[0].expression),
+      copiedLabelAttempt
+        ? 'c9b9b77cff45eae19c53c246f3666610c8e67496bed32819083d29f3c2b0c777'
+        : recoveryReader
+          ? 'b306f6bd2f5261a6c9c3cb5bc591d271b87737fe50da69ada99570170ff38616'
           : qualifiedArgs
             ? 'e2269e1c486d25af4ae27cb45881d56e81984806a44af58b22319653b0056e63'
             : 'b218914a5ee3a717482fb18bfb3159bf70274f64988f7fc503166c4d91b79c48',
-        admission,
-      );
-    }
+      admission,
+    );
   } else {
     assert.equal(validations[0].expression, 'false', admission);
   }

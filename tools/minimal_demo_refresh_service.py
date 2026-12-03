@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
@@ -12,12 +11,13 @@ import socket
 import stat
 import struct
 import time
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Literal, ParamSpec, TypeVar
+
+from tools.minimal_demo_recovery_io import locked_parent, trusted_parent
 
 MAX_RECORD_BYTES = 8192
 MAX_BUDGET_MS = 14_000
@@ -89,6 +89,7 @@ class ExecutionObservation:
 class ProjectionObservation:
     state: ProjectionState
     observed_at: str | None = None
+    evidence: dict | None = None
 
 
 def _utc(value: object) -> bool:
@@ -199,25 +200,6 @@ def _request(connection: socket.socket, deadline_ns: int) -> dict:
     raise ValueError("Oversized refresh record")
 
 
-@contextmanager
-def _trusted_parent(path: Path) -> Iterator[int]:
-    """Anchor file operations to real directories controlled by Operations."""
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    directory = os.open("/", flags)
-    try:
-        for component in path.parts[1:-1]:
-            child = os.open(component, flags, dir_fd=directory)
-            os.close(directory)
-            directory = child
-            info = os.fstat(directory)
-            sticky = info.st_uid == 0 and info.st_mode & stat.S_ISVTX
-            if info.st_uid not in {0, os.geteuid()} or (info.st_mode & 0o022 and not sticky):
-                raise PermissionError("Untrusted receipt directory")
-        yield directory
-    finally:
-        os.close(directory)
-
-
 @dataclass(frozen=True)
 class RefreshReceipt:
     binding: RefreshBinding
@@ -261,15 +243,8 @@ class RefreshReceipt:
         return record
 
     def read(self) -> dict | None:
-        with _trusted_parent(self.path) as directory:
+        with trusted_parent(self.path) as directory:
             return self._read(directory)
-
-    @contextmanager
-    def _locked_parent(self) -> Iterator[int]:
-        with _trusted_parent(self.path) as directory:
-            fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            # Closing the directory descriptor releases the lock.
-            yield directory
 
     def _replace(self, directory: int, record: dict) -> None:
         temporary = f".refresh-{secrets.token_hex(16)}"
@@ -293,14 +268,18 @@ class RefreshReceipt:
             except FileNotFoundError:
                 pass
 
-    def _record(self, execution: dict, projection: dict) -> dict | None:
+    def _record(
+        self, execution: dict, projection: dict, retain: Callable[[], None] | None = None,
+    ) -> dict | None:
         """Publish the new verdicts, or return a concurrently withdrawn receipt."""
-        with self._locked_parent() as directory:
+        with locked_parent(self.path) as directory:
             previous = self._read(directory)
             if previous is not None and previous["withdrawnAt"] is not None:
                 return previous
             if previous is not None and execution["verdict"] == "unresolved":
                 execution = previous["execution"]
+            if retain is not None:
+                retain()
             self._replace(directory, {
                 **self.binding.record(),
                 "execution": execution,
@@ -313,7 +292,7 @@ class RefreshReceipt:
         """Record withdrawal already verified by the authorized Operations workflow."""
         if not _utc(withdrawn_at):
             raise ValueError("Invalid refresh withdrawal time")
-        with self._locked_parent() as directory:
+        with locked_parent(self.path) as directory:
             previous = self._read(directory)
             if previous is not None and previous["withdrawnAt"] is not None:
                 return
@@ -332,6 +311,7 @@ class RefreshService:
     current_uid: Callable[[int], str]
     observe_job: Callable[[int], ExecutionObservation]
     observe_projection: Callable[[int, int], ProjectionObservation]
+    retain_projection: Callable[[dict, dict, dict], None] | None = None
 
     def __post_init__(self):
         if self.binding != self.receipt.binding:
@@ -374,17 +354,17 @@ class RefreshService:
         deadline = started + budget * NS_PER_MS
         work_deadline = deadline - min(250 * NS_PER_MS, budget * NS_PER_MS // 5)
         try:
-            live_uid = _call_before(work_deadline, self.current_uid, work_deadline)
+            previous = _call_before(work_deadline, self.receipt.read)
         except (OSError, ValueError):
             return REFUSAL, deadline
-        if live_uid != self.binding.kube_system_uid:
+        if previous is not None and previous["withdrawnAt"] is not None:
             return REFUSAL, deadline
 
         try:
-            previous = _call_before(work_deadline, self.receipt.read)
-        except OSError:
-            previous = None
-        if previous is not None and previous["withdrawnAt"] is not None:
+            live_uid = _call_before(work_deadline, self.current_uid, work_deadline)
+        except (OSError, ValueError, TypeError, KeyError):
+            return REFUSAL, deadline
+        if live_uid != self.binding.kube_system_uid:
             return REFUSAL, deadline
 
         try:
@@ -396,6 +376,7 @@ class RefreshService:
             execution = _verdict(EXECUTION["unavailable"])
         except (AttributeError, KeyError, TypeError, ValueError):
             execution = _verdict(EXECUTION["unverified"])
+        evidence = None
         if execution["verdict"] == "in-progress":
             projection = _verdict(PROJECTION["pending"])
         elif execution["verdict"] == "unresolved":
@@ -405,6 +386,7 @@ class RefreshService:
             try:
                 final = _call_before(work_deadline, self.observe_projection, terminal_tick, work_deadline)
                 projection = _verdict(PROJECTION[final.state], final.observed_at)
+                evidence = final.evidence
             except TimeoutError:
                 projection = _verdict(PROJECTION["timeout"])
             except OSError:
@@ -412,11 +394,14 @@ class RefreshService:
             except (AttributeError, KeyError, TypeError, ValueError):
                 projection = _verdict(PROJECTION["unverified"])
         custody = "recorded"
+        retain = None
+        if evidence is not None and self.retain_projection is not None:
+            retain = lambda: self.retain_projection(execution, projection, evidence)
         # Leave time to send a complete reply even if the private filesystem stalls.
         try:
             withdrawn = _call_before(
                 deadline - min(50 * NS_PER_MS, budget * NS_PER_MS // 10),
-                self.receipt._record, execution, projection,
+                self.receipt._record, execution, projection, retain,
             )
             if withdrawn is not None:
                 execution, projection = withdrawn["execution"], withdrawn["projection"]
