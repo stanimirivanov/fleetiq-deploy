@@ -199,6 +199,11 @@ const readerAttempt = {
   observerPodAddress: '10.244.1.12',
 };
 
+const stalledGetAttempt = {
+  ...readerAttempt,
+  qualification: 'stalled-get',
+};
+
 const copiedLabelAttempt = {
   phase: 'pod',
   attempt: 'attempt-04',
@@ -395,7 +400,55 @@ export function checkProjectionReaderPod(tools, apps) {
     ],
     'Expected the reviewed copied-label control without credentials',
   );
-  resources.push(copied);
+  const [stalled, ...extraStalled] = renderProjectionReader(
+    tools,
+    apps,
+    stalledGetAttempt,
+  );
+  assert.deepEqual(extraStalled, []);
+  const [stalledReader] = stalled.spec.containers;
+  assert.deepEqual(stalledReader.command, reader.command);
+  assert.deepEqual(stalledReader.args, [
+    ...reader.args.slice(0, 4),
+    '--disable',
+    '--silent',
+    '--noproxy',
+    '*',
+    '--proto',
+    '=https',
+    '--http1.1',
+    '--rate',
+    '1/3s',
+    '--max-time',
+    '35',
+    '--cacert',
+    '/etc/fleetiq/projection-reader/ca.crt',
+    '--connect-to',
+    'fleet.local.test:18443:172.18.0.4:8443',
+    '--variable',
+    'reader_token@/etc/fleetiq/projection-reader/token',
+    '--expand-header',
+    'Authorization: Bearer {{reader_token:trim}}',
+    '--write-out',
+    '%{stderr}gateway-stall url=%{urlnum} http=%{http_code} connects=%{num_connects} ssl=%{ssl_verify_result} local=%{local_port} first=%{time_starttransfer} total=%{time_total} exit=%{exitcode}\\n',
+    ...Array.from({ length: 16 }, () => ['--out-null', url]).flat(),
+  ]);
+  assert.deepEqual(stalled, {
+    ...pod,
+    spec: {
+      ...pod.spec,
+      containers: [{ ...reader, args: stalledReader.args }],
+    },
+  });
+  for (const invalid of [
+    { phase: 'account', attempt: readerAttempt.attempt, qualification: 'stalled-get' },
+    { ...copiedLabelAttempt, qualification: 'stalled-get' },
+    { ...stalledGetAttempt, audience: 'fleetiq-projection-reader-negative' },
+    { ...readerAttempt, qualification: 'arbitrary' },
+  ]) {
+    assert.throws(() => renderProjectionReader(tools, apps, invalid), /helm template/u);
+  }
+  resources.push(copied, stalled);
   return { resources: resources.length, schemas: validateSchemas(tools, resources) };
 }
 
@@ -448,6 +501,7 @@ export function checkProjectionReaderControls(tools, apps) {
   try {
     const options = [
       [readerAttempt, reader],
+      [stalledGetAttempt, reader],
       [
         copiedLabelAttempt,
         {
@@ -471,7 +525,14 @@ export function checkProjectionReaderControls(tools, apps) {
           '--set-json',
           `projectionReaderGuard=${JSON.stringify({ ...guardInputs, phase })}`,
         ]);
-        checkReaderAdmission(guard, apps, pod.metadata.name, guardInputs, admitted);
+        checkReaderAdmission(
+          guard,
+          apps,
+          pod.metadata.name,
+          guardInputs,
+          admitted,
+          selection.qualification ? pod.spec.containers[0].args : undefined,
+        );
         resources.push(...guard);
       }
     }
@@ -487,6 +548,7 @@ function checkReaderAdmission(
   pod,
   { launcher, witness, copiedLabelAttempt },
   admitted,
+  stalledArgs,
 ) {
   const admission = 'Expected the reviewed reader admission';
   const grants = 'Expected the reviewed reader grants';
@@ -553,11 +615,21 @@ function checkReaderAdmission(
   );
   assert.equal(validations?.length, 1, admission);
   if (admitted) {
+    if (stalledArgs) {
+      assert(
+        validations[0].expression.includes(
+          `container.args == ${JSON.stringify(stalledArgs)}`,
+        ),
+        admission,
+      );
+    }
     assert.equal(
       sha256(validations[0].expression),
       copiedLabelAttempt
         ? 'c9b9b77cff45eae19c53c246f3666610c8e67496bed32819083d29f3c2b0c777'
-        : 'b218914a5ee3a717482fb18bfb3159bf70274f64988f7fc503166c4d91b79c48',
+        : stalledArgs
+          ? '507727e019c1ccf2ef0f8997175fa138e9e82491779082af12808e8fa0118bc7'
+          : 'b218914a5ee3a717482fb18bfb3159bf70274f64988f7fc503166c4d91b79c48',
       admission,
     );
   } else {
