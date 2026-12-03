@@ -12,6 +12,7 @@ import {
 } from '../../local/qualification/product/channel.mjs';
 import { requiredChecks } from '../../local/qualification/product/contract.mjs';
 import { avlFrame, imei, transmit } from '../../local/qualification/product/device.mjs';
+import { qualifierScripts } from '../ci-routing.mjs';
 import { lock } from '../policy.mjs';
 import { root } from '../process.mjs';
 import { productCompose } from '../product/compose.mjs';
@@ -47,15 +48,8 @@ test('product composition is separate, internal, identity-complete and required 
   const { jobs } = parse(
     readFileSync(resolve(root, '.github/workflows/ci.yml'), 'utf8'),
   );
-  const matrix = jobs.qualify.strategy.matrix.include;
-  assert(
-    matrix.some(({ group, script }) => group === 'docker' && script === 'qualify'),
-  );
-  assert(
-    matrix.some(
-      ({ group, script }) => group === 'product' && script === 'qualify:product',
-    ),
-  );
+  assert.equal(qualifierScripts.docker, 'qualify');
+  assert.equal(qualifierScripts.product, 'qualify:product');
   assert(Object.hasOwn(jobs.qualify.outputs, 'product'));
 });
 test('Keycloak qualification is opt-in and keeps issuer and login mounts scoped', () => {

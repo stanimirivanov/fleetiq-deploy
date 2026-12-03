@@ -8,6 +8,7 @@ import {
   verifySimulatorReading,
 } from '../../local/demo/evidence.mjs';
 import { expectedWorkflow } from '../ci.mjs';
+import { qualifierScripts } from '../ci-routing.mjs';
 import { demoFailureDiagnostic } from '../demo-qualification.mjs';
 import { CommandFailure } from '../process.mjs';
 import { rejectedLogin } from '../simulator-qualification.mjs';
@@ -115,11 +116,7 @@ test('the canonical simulator gate and CI receipt cannot disappear behind a succ
   assert.deepEqual(catalogue.simulator, ['toolchain', 'policy', 'installed-simulator']);
   assert(catalogue.acceptance.includes('installed-simulator'));
   const qualify = parse(expectedWorkflow).jobs.qualify;
-  assert(
-    qualify.strategy.matrix.include.some(
-      ({ group, script }) => group === 'simulator' && script === 'qualify:simulator',
-    ),
-  );
+  assert.equal(qualifierScripts.simulator, 'qualify:simulator');
   assert(
     qualify.steps.some(
       (step) => step.run === 'node tools/ci-evidence.mjs "$FLEETIQ_GROUP"',

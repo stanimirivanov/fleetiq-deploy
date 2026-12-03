@@ -1,13 +1,41 @@
 name: Deployment verification
-run-name: FleetIQ PR ${{ github.event.pull_request.number }} from ${{ github.event.pull_request.head.sha }} to main at ${{ github.sha }}
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('FleetIQ full qualification at {0}', github.sha) || format('FleetIQ PR {0} from {1} to {2} at {3}', github.event.pull_request.number, github.event.pull_request.head.sha, github.base_ref, github.sha) }}
 on:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      source_revision:
+        description: Exact reviewed main commit to qualify
+        required: true
+        type: string
 permissions:
   contents: read
 concurrency:
-  group: deploy-${{ github.event.pull_request.number }}
+  group: deploy-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 jobs:
+  route:
+    name: Select deployment qualification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      route: ${{ steps.selection.outputs.route }}
+      qualifiers: ${{ steps.selection.outputs.qualifiers }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.18.0
+      - name: Route the verified deployment revision
+        id: selection
+        run: node tools/ci-routing.mjs
+        env:
+          FLEETIQ_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          FLEETIQ_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          FLEETIQ_SOURCE_REVISION: ${{ inputs.source_revision }}
   structural:
     name: Harness (${{ matrix.os }})
     strategy:
@@ -33,7 +61,7 @@ jobs:
         run: node tools/install-compose.mjs
       - run: pnpm check
         env:
-          FLEETIQ_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          FLEETIQ_BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
       - name: Record job verification outcome
         if: always()
         run: node tools/ci-evidence.mjs structural
@@ -49,6 +77,8 @@ jobs:
           retention-days: 7
   build:
     name: Build reviewed application images
+    needs: route
+    if: needs.route.outputs.route == 'full' || needs.route.outputs.route == 'development'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -84,21 +114,13 @@ jobs:
           retention-days: 7
   qualify:
     name: Qualification (${{ matrix.group }})
-    needs: build
+    needs: [route, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - group: docker
-            script: qualify
-          - group: product
-            script: qualify:product
-          - group: simulator
-            script: qualify:simulator
-          - group: development
-            script: qualify:development
+        include: ${{ fromJSON(needs.route.outputs.qualifiers) }}
     outputs:
       docker: ${{ steps.verified.outputs.docker }}
       product: ${{ steps.verified.outputs.product }}
@@ -156,16 +178,20 @@ jobs:
       - name: Report verified matrix result
         id: verified
         run: printf '%s=%s\n' "$FLEETIQ_GROUP" "$IMAGE_ARTIFACT_ID" >> "$GITHUB_OUTPUT"
-  installation:
-    name: Real HTTPS installation
-    needs: [build, qualify]
+  verdict:
+    name: Deployment verdict
+    needs: [route, structural, packages, build, qualify]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require all four qualification receipts for the shared build
+      - name: Require each selected verification receipt
         shell: bash
         env:
+          PLAN_RESULT: ${{ needs.route.result }}
+          ROUTE: ${{ needs.route.outputs.route }}
+          HARNESS_RESULT: ${{ needs.structural.result }}
+          OCI_RESULT: ${{ needs.packages.result }}
           BUILD_RESULT: ${{ needs.build.result }}
           QUALIFY_RESULT: ${{ needs.qualify.result }}
           IMAGE_ARTIFACT_ID: ${{ needs.build.outputs.artifact-id }}
@@ -174,13 +200,33 @@ jobs:
           SIMULATOR_RECEIPT: ${{ needs.qualify.outputs.simulator }}
           DEVELOPMENT_RECEIPT: ${{ needs.qualify.outputs.development }}
         run: |
-          test "$BUILD_RESULT" = success
-          test "$QUALIFY_RESULT" = success
-          [[ "$IMAGE_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
-          test "$DOCKER_RECEIPT" = "$IMAGE_ARTIFACT_ID"
-          test "$PRODUCT_RECEIPT" = "$IMAGE_ARTIFACT_ID"
-          test "$SIMULATOR_RECEIPT" = "$IMAGE_ARTIFACT_ID"
-          test "$DEVELOPMENT_RECEIPT" = "$IMAGE_ARTIFACT_ID"
+          {
+            printf '## Deployment verdict\n\n'
+            printf -- '- Plan: %s (%s)\n' "$PLAN_RESULT" "$ROUTE"
+            printf -- '- Harness: %s\n- OCI round trip: %s\n' "$HARNESS_RESULT" "$OCI_RESULT"
+            printf -- '- Reviewed image build: %s\n- Live qualification: %s\n' "$BUILD_RESULT" "$QUALIFY_RESULT"
+          } >> "$GITHUB_STEP_SUMMARY"
+          test "$PLAN_RESULT" = success
+          test "$HARNESS_RESULT" = success
+          test "$OCI_RESULT" = success
+          case "$ROUTE" in
+            offline)
+              test "$BUILD_RESULT" = skipped
+              test "$QUALIFY_RESULT" = skipped
+              ;;
+            full|development)
+              test "$BUILD_RESULT" = success
+              test "$QUALIFY_RESULT" = success
+              [[ "$IMAGE_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+              test "$DEVELOPMENT_RECEIPT" = "$IMAGE_ARTIFACT_ID"
+              if [[ "$ROUTE" == full ]]; then
+                test "$DOCKER_RECEIPT" = "$IMAGE_ARTIFACT_ID"
+                test "$PRODUCT_RECEIPT" = "$IMAGE_ARTIFACT_ID"
+                test "$SIMULATOR_RECEIPT" = "$IMAGE_ARTIFACT_ID"
+              fi
+              ;;
+            *) exit 1 ;;
+          esac
   packages:
     name: Immutable OCI package round trip
     runs-on: ubuntu-24.04
@@ -199,7 +245,7 @@ jobs:
       - run: pnpm manifests:install
       - run: pnpm packages:check
         env:
-          FLEETIQ_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          FLEETIQ_BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
       - name: Record job verification outcome
         if: always()
         run: node tools/ci-evidence.mjs packages
