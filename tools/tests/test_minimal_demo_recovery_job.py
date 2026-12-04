@@ -130,6 +130,9 @@ def job_and_pod():
     inputs["containers"][0].update({
         "terminationMessagePath": "/dev/termination-log", "terminationMessagePolicy": "File",
     })
+    inputs["containers"][0]["securityContext"].update({
+        "allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]},
+    })
     inputs["volumes"][0]["configMap"]["defaultMode"] = 420
     job = job_metadata()
     job.update({
@@ -253,6 +256,17 @@ class JobObserverTest(unittest.TestCase):
             "running", JOB_UID, POD_UID,
         ))
 
+    def test_core_pod_list_items_can_omit_type_metadata(self):
+        job, pod = job_and_pod()
+        del pod["apiVersion"]
+        del pod["kind"]
+        capture = self.set_live_resources(job, pod)
+
+        self.assertEqual(self.observer.observe(capture, deadline()).pod_uid, POD_UID)
+
+        pod["kind"] = "Service"
+        self.assertEqual(self.observer.observe(capture, deadline()).state, "unverified")
+
 
     def test_containerd_tag_is_display_metadata_and_runtime_id_still_binds_image(self):
         job, pod = job_and_pod()
@@ -299,7 +313,7 @@ class JobObserverTest(unittest.TestCase):
         self.assertIsNone(execution.pod_uid)
 
     def test_changed_job_or_pod_cannot_establish_execution(self):
-        for changed in ("job UID", "Job input", "Pod owner", "Pod input", "runtime image", "extra Pod"):
+        for changed in ("job UID", "Job input", "Pod owner", "Pod input", "admitted security", "runtime image", "extra Pod"):
             with self.subTest(changed=changed):
                 job, pod = job_and_pod()
                 pods = [pod]
@@ -311,6 +325,8 @@ class JobObserverTest(unittest.TestCase):
                     pod["metadata"]["ownerReferences"][0]["controller"] = False
                 elif changed == "Pod input":
                     pod["spec"]["containers"][0]["env"][1]["value"] = "different-tenant"
+                elif changed == "admitted security":
+                    job["spec"]["template"]["spec"]["containers"][0]["securityContext"].pop("capabilities")
                 elif changed == "runtime image":
                     pod["status"]["containerStatuses"][0]["imageID"] = "sha256:" + "c" * 64
                 else:

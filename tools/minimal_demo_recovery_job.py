@@ -168,6 +168,13 @@ class ApprovedJob:
             ):
                 raise UnverifiedJob("Unexpected rebuild-current invocation")
             _validate(re.compile(r"[a-zA-Z0-9/_.:-]+@sha256:[a-f0-9]{64}"), container["image"])
+            security = container.get("securityContext", {})
+            if not isinstance(security, dict) or set(security) - {"runAsUser", "runAsGroup", "readOnlyRootFilesystem"}:
+                raise UnverifiedJob("Unexpected reviewed rebuild-current container security context")
+            # The pinned provider adds these restrictions to the reviewed carrier.
+            container["securityContext"] = {
+                **security, "allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]},
+            }
 
             launcher = "demo-launch-" + approved_digest.removeprefix("sha256:")[:24]
             pod.update(
@@ -567,7 +574,7 @@ class JobObserver:
         metadata = pod["metadata"]
         owner, = metadata.get("ownerReferences", [])
         if (
-            pod.get("apiVersion") != "v1" or pod.get("kind") != "Pod"
+            pod.get("apiVersion", "v1") != "v1" or pod.get("kind", "Pod") != "Pod"
             or metadata.get("namespace") != self.approved.namespace
             or metadata.get("deletionTimestamp")
             or (owner.get("apiVersion"), owner.get("kind"), owner.get("name"), owner.get("uid"))

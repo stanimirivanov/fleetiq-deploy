@@ -144,8 +144,8 @@ class RehearsalStatus:
             "pods": f"system:serviceaccount:{consumer}-data:recovery-job-pod-witness",
             "projection": f"system:serviceaccount:{consumer}-apps:{reader_name}-status",
         }
-        audited = handoff["capabilities"]["audit"]["scope"]["metadataUsers"]
-        if not set(self.subjects.values()).issubset(audited):
+        self.audit_scope = handoff["capabilities"]["audit"]["scope"]
+        if not set(self.subjects.values()).issubset(self.audit_scope["metadataUsers"]):
             raise ValueError("The registered audit scope must include every recovery read identity")
 
     def connect(self, deadline):
@@ -456,6 +456,15 @@ def _handoff(status, capture, data):
 
 def prepare(status):
     """Run provider configure on FD 7 and publish its bounded private handoff."""
+    creator_namespace = f"{status.consumer}-demo-operations"
+    launcher = f"system:serviceaccount:{creator_namespace}:{status.approved.attempt_label}"
+    audit = status.audit_scope
+    if (
+        audit.get("namespace") != status.approved.namespace
+        or audit.get("jobCreatorNamespace") != creator_namespace
+        or launcher in audit["metadataUsers"]
+    ):
+        raise ValueError("The registered audit scope must cover the launcher and Job namespace for native CREATE")
     path = Path(status.config["jobCapture"])
     evidence = Path(status.config["evidenceDirectory"])
     with locked_capture(path) as directory:

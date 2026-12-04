@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 
 from tools.minimal_demo_recovery_io import bounded_child, bounded_output, locked_capture, read_private, write_private
-from tools.minimal_demo_recovery_status import RehearsalStatus, WRITERS, _digest, record_withdrawal
+from tools.minimal_demo_recovery_status import RehearsalStatus, WRITERS, _digest, prepare, record_withdrawal
 from tools.minimal_demo_refresh_service import RefreshBinding, RefreshReceipt
 
 
@@ -23,6 +23,24 @@ class RecoveryCustodyTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name)
+
+    def test_prepare_refuses_a_job_create_audit_scope_for_the_wrong_namespace(self):
+        status = SimpleNamespace(
+            consumer="proof",
+            approved=SimpleNamespace(namespace="proof-data", attempt_label="demo-launch-123"),
+            config={"jobCapture": self.directory / "capture.json"},
+        )
+        launcher = "system:serviceaccount:proof-demo-operations:demo-launch-123"
+        for namespace, creator, metadata in (
+            ("proof-data", "proof-data", []),
+            ("other-data", "proof-demo-operations", []),
+            ("proof-data", "proof-demo-operations", [launcher]),
+        ):
+            with self.subTest(namespace=namespace, creator=creator):
+                status.audit_scope = {"namespace": namespace, "jobCreatorNamespace": creator, "metadataUsers": metadata}
+                with self.assertRaisesRegex(ValueError, "audit scope must cover the launcher"):
+                    prepare(status)
+                self.assertEqual(list(self.directory.iterdir()), [])
 
     def test_only_omitted_analytics_deployments_can_use_absence_evidence(self):
         apps, data = "proof-apps", "proof-data"

@@ -15,7 +15,11 @@ comparison remain pending.
 Use the [registered recovery profile][registered] with provider revision
 `68654948090b3407829732d2834f3b138a4a89dd`. Review and approve the exact saved
 plan before apply. Reserve the existing owner Workflow templates and the
-synthetic Batch CREATE and metadata-only audit scopes before bootstrap.
+synthetic Batch CREATE and metadata-only audit scopes before bootstrap. Set
+`audit.namespace` to `<consumer>-data` and `audit.jobCreatorNamespace` to
+`<consumer>-demo-operations`. The Job lives in the first namespace, and its
+launcher ServiceAccount lives in the second. Keep the launcher out of
+`metadataUsers` so the earlier metadata rule does not hide the accepted Job UID.
 Retain the provider handoff and freeze the installation release while the
 attempt is active. Follow the [installed reader procedure][reader] for the
 writer fence, database authority, TokenReview mapping, verified Gateway route,
