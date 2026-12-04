@@ -1,5 +1,7 @@
 """Operations custody and provider process tests. All command fixtures are local."""
 
+import hashlib
+import json
 import os
 from pathlib import Path
 import socket
@@ -24,23 +26,77 @@ class RecoveryCustodyTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name)
 
-    def test_prepare_refuses_a_job_create_audit_scope_for_the_wrong_namespace(self):
+    def test_preparation_requires_the_qualified_job_write_audit_and_status_read_scope(self):
+        policy_path = self.directory / "audit-policy.json"
+        capture_path = self.directory / "capture.json"
+        users = [
+            "system:serviceaccount:neutral-jobs:neutral-reader",
+            "system:serviceaccount:proof-apps:attempt-status",
+            "system:serviceaccount:proof-apps:recovery-clock-witness",
+            "system:serviceaccount:proof-data:recovery-job-observer",
+            "system:serviceaccount:proof-data:recovery-job-pod-witness",
+        ]
+        scope = {
+            "namespace": "neutral-jobs", "jobCreatorNamespace": "neutral-actors",
+            "metadataUsers": users, "verifiedNeutralReader": users[0],
+        }
+        write_rule = {
+            "level": "RequestResponse", "verbs": ["create", "patch"],
+            "namespaces": ["proof-data"], "resources": [{"group": "batch", "resources": ["jobs"]}],
+        }
+        metadata = {"level": "Metadata", "users": users}
+        neutral = {
+            "level": "RequestResponse", "verbs": ["create"], "namespaces": ["neutral-jobs"],
+            "userGroups": ["system:serviceaccounts:neutral-actors"], "resources": write_rule["resources"],
+        }
+        policy = {
+            "apiVersion": "audit.k8s.io/v1", "kind": "Policy", "omitManagedFields": True,
+            "rules": [write_rule, metadata, neutral, {"level": "None"}],
+        }
+
+        def reached_target(_deadline):
+            raise RuntimeError("reached the target boundary")
+
         status = SimpleNamespace(
-            consumer="proof",
-            approved=SimpleNamespace(namespace="proof-data", attempt_label="demo-launch-123"),
-            config={"jobCapture": self.directory / "capture.json"},
+            consumer="proof", provider_revision="a2d6456c0615e8e6ca6753abb919e665764c8bce",
+            approved=SimpleNamespace(namespace="proof-data", attempt_label="demo-launch-123", launch_window_seconds=60),
+            config={"jobCapture": capture_path, "evidenceDirectory": self.directory, "auditPolicy": policy_path},
+            audit_scope=scope, connect=reached_target,
+            subjects=dict(zip(("projection", "target", "job", "pods"), users[1:])),
         )
-        launcher = "system:serviceaccount:proof-demo-operations:demo-launch-123"
-        for namespace, creator, metadata in (
-            ("proof-data", "proof-data", []),
-            ("other-data", "proof-demo-operations", []),
-            ("proof-data", "proof-demo-operations", [launcher]),
-        ):
-            with self.subTest(namespace=namespace, creator=creator):
-                status.audit_scope = {"namespace": namespace, "jobCreatorNamespace": creator, "metadataUsers": metadata}
-                with self.assertRaisesRegex(ValueError, "audit scope must cover the launcher"):
+
+        def stage(record, *, policy_scope=scope, matches=True):
+            write_private(policy_path, record)
+            status.audit_scope = policy_scope
+            status.audit_policy_sha256 = hashlib.sha256(policy_path.read_bytes()).hexdigest() if matches else "a" * 64
+
+        variants = {
+            "absent Job write rule": (policy | {"rules": policy["rules"][1:]}, scope, True),
+            "metadata before Job writes": (policy | {"rules": [metadata, write_rule, neutral, {"level": "None"}]}, scope, True),
+            "no PATCH": (policy | {"rules": [write_rule | {"verbs": ["create"]}, *policy["rules"][1:]]}, scope, True),
+            "wrong data namespace": (
+                policy | {"rules": [write_rule | {"namespaces": ["other-data"]}, *policy["rules"][1:]]},
+                scope, True,
+            ),
+            "missing status identity": (
+                policy | {"rules": [write_rule, {"level": "Metadata", "users": [users[0], *users[2:]]},
+                                    neutral, {"level": "None"}]},
+                scope | {"metadataUsers": [users[0], *users[2:]]}, True,
+            ),
+            "consumer-owned neutral namespace": (policy, scope | {"jobCreatorNamespace": "proof-apps"}, True),
+            "wrong qualified digest": (policy, scope, False),
+        }
+        for case, (record, policy_scope, matches) in variants.items():
+            with self.subTest(case=case):
+                stage(record, policy_scope=policy_scope, matches=matches)
+                with self.assertRaisesRegex(ValueError, "audit policy"):
                     prepare(status)
-                self.assertEqual(list(self.directory.iterdir()), [])
+                self.assertEqual(list(self.directory.iterdir()), [policy_path])
+
+        stage(policy)
+        with self.assertRaisesRegex(RuntimeError, "reached the target boundary"):
+            prepare(status)
+        self.assertFalse(capture_path.exists())
 
     def test_only_omitted_analytics_deployments_can_use_absence_evidence(self):
         apps, data = "proof-apps", "proof-data"
@@ -148,10 +204,7 @@ class RecoveryCustodyTest(unittest.TestCase):
         time.sleep(0.65)
         self.assertFalse(marker.exists())
 
-    def test_withdrawal_requires_both_scoped_records_and_preserves_verdicts(self):
-        import hashlib
-        import json
-
+    def withdrawal_fixture(self, *, closure=False):
         reader = "fleetiq-projection-reader-attempt-01"
         digest = "a" * 64
         grant = "dd1a4692-ca2f-4f20-9b9b-24b78c5c6e78"
@@ -162,16 +215,13 @@ class RecoveryCustodyTest(unittest.TestCase):
         binding = RefreshBinding("owner/target", cluster, digest, os.getuid())
         receipt = RefreshReceipt(binding, self.directory / "receipt.json")
         timestamp = "2026-01-01T10:00:00Z"
-        execution = {"verdict": "exited-zero", "reason": "job-terminal", "observedAt": timestamp}
-        projection = {"verdict": "unresolved", "reason": "projection-timeout", "observedAt": None}
-        receipt._record(execution, projection)
         provider_path, witness_path = (self.directory / name for name in ("provider.json", "witness.json"))
         principal = f"system:serviceaccount:proof-apps:{reader}-status"
         attempt = "demo-launch-" + digest[:24]
         approved = SimpleNamespace(
             cluster_name="registered", registration="owner/target", kube_system_uid=cluster,
             operation_digest="sha256:" + digest, attempt_label=attempt, namespace="proof-data",
-            challenge_fields={"observer": subject},
+            challenge_fields={"observer": subject}, name="approved-rebuild",
         )
         provider = {
             "format": "registered-kind-delegation.v1", "consumer": "proof", "name": "registered",
@@ -181,36 +231,193 @@ class RecoveryCustodyTest(unittest.TestCase):
             "lastCompletedPhase": "completion", "outcome": "withdrawn", "jobUID": None,
             "podUIDs": [], "resourceUIDs": {f"RoleBinding/{attempt}-observer/proof-data": grant},
         }
+        if closure:
+            provider.update(
+                profile="kind-recovery-qualification",
+                version=2,
+                reason="closed-without-accepted-job",
+                auditInterval={
+                    "startUtc": "2026-01-01T09:50:00.001Z",
+                    "cutoff": "2026-01-01T09:55:00Z",
+                    "endUtc": "2026-01-01T09:55:00.523Z",
+                    "proofDigest": "sha256:" + "b" * 64,
+                },
+            )
         bound = binding.record() | {
             "readerPodUid": pod, "readerServiceAccountUid": account,
             "propertyPath": "/api/v1/tenants/tenant-recovery-normal/assets/asset/properties/electrical.voltage/versions/1/current",
         }
         status = SimpleNamespace(
             config={"providerWithdrawalReceipt": provider_path, "statusWithdrawalEvidence": witness_path,
-                    "reader": {"statusRoleBindingUid": grant}},
+                    "reader": {"statusRoleBindingUid": grant}, "evidenceDirectory": self.directory,
+                    "jobCapture": self.directory / "job.json",
+                    "podCapture": self.directory / "pod.json"},
             consumer="proof", context="kind-registered", approved=approved, evidence_binding=lambda: bound,
+            provider_revision=("a2d6456c0615e8e6ca6753abb919e665764c8bce" if closure
+                               else "68654948090b3407829732d2834f3b138a4a89dd"),
+            binding=binding,
             reader_binding=SimpleNamespace(name=reader, namespace="proof-apps"),
             subjects={"projection": principal}, receipt=lambda: receipt,
-            get_capture=lambda: SimpleNamespace(job_uid=None),
         )
+        status.get_capture = lambda **kwargs: RehearsalStatus.get_capture(status, **kwargs)
         witness = bound | {
             "principal": principal, "namespace": "proof-apps", "roleBinding": reader + "-status",
             "roleBindingUid": grant, "roleBindingRemoved": True, "namedPodGetDenied": True,
-            "namedPodLogGetDenied": False, "withdrawnAt": timestamp,
-            "providerReceiptSha256": hashlib.sha256(
-                json.dumps(provider, sort_keys=True, separators=(",", ":")).encode(),
-            ).hexdigest(),
+            "namedPodLogGetDenied": True, "withdrawnAt": timestamp,
         }
-        write_private(provider_path, provider)
-        write_private(witness_path, witness)
+        return status, provider, witness, receipt
+
+    def write_withdrawal(self, status, provider, witness, *, witness_matches=True):
+        if witness_matches:
+            witness = witness | {"providerReceiptSha256": hashlib.sha256(
+                json.dumps(provider, sort_keys=True, separators=(",", ":")).encode(),
+            ).hexdigest()}
+        write_private(status.config["providerWithdrawalReceipt"], provider)
+        write_private(status.config["statusWithdrawalEvidence"], witness)
+
+    def retain_job_capture(self, status, job_uid):
+        job = status.approved
+        write_private(status.config["jobCapture"], {
+            "registration": job.registration, "cluster_name": job.cluster_name,
+            "kube_system_uid": job.kube_system_uid, "operation_digest": job.operation_digest,
+            "namespace": job.namespace, "name": job.name,
+            "empty_list_resource_version": "32", "initial_bookmark_resource_version": "38", "job_uid": job_uid,
+        })
+
+    def test_withdrawal_requires_both_scoped_records_and_preserves_verdicts(self):
+        status, provider, witness, receipt = self.withdrawal_fixture()
+        execution = {"verdict": "exited-zero", "reason": "job-terminal", "observedAt": witness["withdrawnAt"]}
+        projection = {"verdict": "unresolved", "reason": "projection-timeout", "observedAt": None}
+        receipt._record(execution, projection)
+        self.write_withdrawal(status, provider, witness | {"namedPodLogGetDenied": False})
         with self.assertRaisesRegex(ValueError, "status grant withdrawal"):
             record_withdrawal(status)
         self.assertIsNone(receipt.read()["withdrawnAt"])
 
-        write_private(witness_path, witness | {"namedPodLogGetDenied": True})
+        self.write_withdrawal(status, provider, witness)
         record_withdrawal(status)
-        self.assertEqual(receipt.read(), binding.record() | {
-            "execution": execution, "projection": projection, "withdrawnAt": timestamp,
+        self.assertEqual(receipt.read(), status.binding.record() | {
+            "execution": execution, "projection": projection, "withdrawnAt": witness["withdrawnAt"],
+        })
+
+    def test_completed_audited_closure_is_recorded_without_creating_a_job_verdict(self):
+        status, provider, witness, receipt = self.withdrawal_fixture(closure=True)
+        self.write_withdrawal(status, provider, witness)
+        write_private(self.directory / "configure-handoff.json", {
+            "binding": status.binding.record(), "jobName": status.approved.name,
+            "launchCutoff": "2026-01-01T09:55:00Z", "providerHandoff": {},
+        })
+
+        record_withdrawal(status)
+
+        self.assertEqual(receipt.read(), status.binding.record() | {
+            "execution": {"verdict": "unresolved", "reason": "job-unverified", "observedAt": None},
+            "projection": {"verdict": "unresolved", "reason": "job-unverified", "observedAt": None},
+            "withdrawnAt": witness["withdrawnAt"],
+        })
+
+    def test_audited_target_records_the_unversioned_terminal_receipt(self):
+        status, provider, witness, receipt = self.withdrawal_fixture(closure=True)
+        provider = {
+            key: value for key, value in provider.items()
+            if key not in {"version", "reason", "auditInterval"}
+        }
+        job_uid = "49cc0634-3c22-4c12-b6f6-ded2518812ab"
+        pod_uid = "796b6fd5-07a1-4adf-90aa-e20ae7a38ad3"
+        provider.update(jobUID=job_uid, podUIDs=[pod_uid])
+        launcher = f"RoleBinding/{status.approved.attempt_label}/{status.approved.namespace}"
+        provider["resourceUIDs"][launcher] = "8557c8b3-972b-43a8-9668-9d0d41c2e9c9"
+        self.retain_job_capture(status, job_uid)
+        write_private(status.config["podCapture"], status.binding.record() | {"jobUid": job_uid, "podUid": pod_uid})
+        self.write_withdrawal(status, provider, witness)
+
+        record_withdrawal(status)
+
+        self.assertEqual(receipt.read()["withdrawnAt"], witness["withdrawnAt"])
+
+    def test_audited_closure_refuses_incomplete_or_conflicting_proof(self):
+        status, provider, witness, receipt = self.withdrawal_fixture(closure=True)
+        interval = provider["auditInterval"]
+        missing_interval = {key: value for key, value in provider.items() if key != "auditInterval"}
+        variants = {
+            "unknown version": provider | {"version": 3},
+            "float version": provider | {"version": 2.0},
+            "wrong disposition": provider | {"reason": "unused"},
+            "incomplete withdrawal": provider | {"lastCompletedPhase": "execution-rechecked"},
+            "foreign target": provider | {"target": "owner/foreign"},
+            "foreign incarnation": provider | {"incarnation": "foreign"},
+            "foreign attempt": provider | {"operationDigest": "sha256:" + "b" * 64},
+            "missing proof": missing_interval,
+            "weak digest": provider | {"auditInterval": interval | {"proofDigest": "sha256:abc"}},
+            "extra interval field": provider | {"auditInterval": interval | {"accepted": False}},
+            "wrong timestamp type": provider | {"auditInterval": interval | {"startUtc": 42}},
+            "start at cutoff": provider | {"auditInterval": interval | {"startUtc": interval["cutoff"]}},
+            "end before cutoff": provider | {"auditInterval": interval | {"endUtc": interval["startUtc"]}},
+            "end after withdrawal": provider | {"auditInterval": interval | {"endUtc": "2026-01-01T10:01:00Z"}},
+            "accepted job": provider | {"jobUID": "796b6fd5-07a1-4adf-90aa-e20ae7a38ad3"},
+            "accepted pod": provider | {"podUIDs": ["796b6fd5-07a1-4adf-90aa-e20ae7a38ad3"]},
+        }
+        for case, record in variants.items():
+            with self.subTest(case=case):
+                self.write_withdrawal(status, record, witness)
+                with self.assertRaisesRegex(ValueError, "provider|closure|withdrawal"):
+                    record_withdrawal(status)
+                self.assertIsNone(receipt.read())
+
+    def test_audited_closure_refuses_a_cutoff_that_differs_from_the_retained_handoff(self):
+        status, provider, witness, receipt = self.withdrawal_fixture(closure=True)
+        write_private(self.directory / "configure-handoff.json", {
+            "binding": status.binding.record(), "jobName": status.approved.name,
+            "launchCutoff": "2026-01-01T09:54:00Z", "providerHandoff": {},
+        })
+        self.write_withdrawal(status, provider, witness)
+
+        with self.assertRaisesRegex(ValueError, "cutoff"):
+            record_withdrawal(status)
+        self.assertIsNone(receipt.read())
+
+    def test_audited_closure_refuses_a_witness_for_another_receipt_or_unverified_denial(self):
+        status, provider, witness, receipt = self.withdrawal_fixture(closure=True)
+        self.write_withdrawal(status, provider, witness)
+        retained = read_private(status.config["statusWithdrawalEvidence"])
+        replacement = provider | {
+            "auditInterval": provider["auditInterval"] | {"proofDigest": "sha256:" + "c" * 64},
+        }
+        for record, denial, match in ((replacement, retained, False),
+                                      (provider, witness | {"namedPodLogGetDenied": 1}, True)):
+            self.write_withdrawal(status, record, denial, witness_matches=match)
+            with self.assertRaisesRegex(ValueError, "independent status grant withdrawal"):
+                record_withdrawal(status)
+            self.assertIsNone(receipt.read())
+
+    def test_audited_closure_refuses_existing_job_or_pod_capture(self):
+        status, provider, witness, receipt = self.withdrawal_fixture(closure=True)
+        self.write_withdrawal(status, provider, witness)
+        job_uid = "49cc0634-3c22-4c12-b6f6-ded2518812ab"
+        self.retain_job_capture(status, job_uid)
+        with self.assertRaisesRegex(ValueError, "conflicting unused-attempt evidence"):
+            record_withdrawal(status)
+        self.assertIsNone(receipt.read())
+
+        status.config["jobCapture"].unlink()
+        write_private(status.config["podCapture"], status.binding.record() | {
+            "jobUid": job_uid, "podUid": "796b6fd5-07a1-4adf-90aa-e20ae7a38ad3",
+        })
+        with self.assertRaisesRegex(ValueError, "conflicting unused-attempt evidence"):
+            record_withdrawal(status)
+        self.assertIsNone(receipt.read())
+
+    def test_audited_closure_refuses_an_existing_verified_execution_verdict(self):
+        status, provider, witness, receipt = self.withdrawal_fixture(closure=True)
+        self.write_withdrawal(status, provider, witness)
+        execution = {"verdict": "exited-zero", "reason": "job-terminal", "observedAt": witness["withdrawnAt"]}
+        projection = {"verdict": "unresolved", "reason": "projection-timeout", "observedAt": None}
+        receipt._record(execution, projection)
+
+        with self.assertRaisesRegex(ValueError, "conflicts with verified execution"):
+            record_withdrawal(status)
+        self.assertEqual(receipt.read(), status.binding.record() | {
+            "execution": execution, "projection": projection, "withdrawnAt": None,
         })
 
 

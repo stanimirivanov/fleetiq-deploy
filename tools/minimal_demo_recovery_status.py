@@ -22,7 +22,10 @@ from tools.minimal_demo_recovery_projection import ProjectionWindow, ReaderBindi
 from tools.minimal_demo_refresh_service import ExecutionObservation, RefreshBinding, RefreshReceipt, RefreshService
 
 
-PROVIDER = "68654948090b3407829732d2834f3b138a4a89dd"
+PROVIDER = "a2d6456c0615e8e6ca6753abb919e665764c8bce"
+LEGACY_PROVIDER = "68654948090b3407829732d2834f3b138a4a89dd"
+RECOVERY_PROFILE = "kind-recovery-qualification"
+PROVIDER_CUTOFF = re.compile(r"[0-9]{4}(?:-[0-9]{2}){2}T[0-9]{2}(?::[0-9]{2}){2}Z")
 CLUSTER_PATH = "/api/v1/namespaces/kube-system"
 ROLES = {"target", "job", "pods", "projection"}
 SYNTHETIC_TENANTS = {"tenant-recovery-normal": "01", "tenant-recovery-lost-response": "02"}
@@ -86,10 +89,11 @@ class RehearsalStatus:
         self.target = target = handoff["target"]
         self.consumer = consumer = handoff["consumer"]
         self.context = handoff["context"]
+        self.provider_revision = handoff.get("providerRevision")
         if (
-            handoff.get("providerRevision") != PROVIDER
+            self.provider_revision not in (PROVIDER, LEGACY_PROVIDER)
             or handoff.get("outcome") != "qualified"
-            or handoff.get("profile") != "kind-recovery-qualification"
+            or handoff.get("profile") != RECOVERY_PROFILE
             or set(handoff.get("capabilities", {})) != {"network", "database", "workflows", "audit"}
             or target != operation.get("target")
             or self.context != f"kind-{target['clusterName']}"
@@ -144,7 +148,9 @@ class RehearsalStatus:
             "pods": f"system:serviceaccount:{consumer}-data:recovery-job-pod-witness",
             "projection": f"system:serviceaccount:{consumer}-apps:{reader_name}-status",
         }
-        self.audit_scope = handoff["capabilities"]["audit"]["scope"]
+        audit = handoff["capabilities"]["audit"]
+        self.audit_policy_sha256 = audit.get("policySha256")
+        self.audit_scope = audit["scope"]
         if not set(self.subjects.values()).issubset(self.audit_scope["metadataUsers"]):
             raise ValueError("The registered audit scope must include every recovery read identity")
 
@@ -363,13 +369,13 @@ class RehearsalStatus:
         return _digest(artifact)
 
 
-def _provider_identity(status):
+def _provider_identity(status, *, profile=RECOVERY_PROFILE):
     return {
         "format": "registered-kind-delegation.v1",
         "consumer": status.consumer,
         "name": status.approved.cluster_name,
         "context": status.context,
-        "profile": "kind-baseline",
+        "profile": profile,
         "target": status.approved.registration,
         "incarnation": status.approved.kube_system_uid,
         "operationDigest": status.approved.operation_digest,
@@ -454,17 +460,59 @@ def _handoff(status, capture, data):
 
 
 
+def _verify_audit_policy(status):
+    if status.provider_revision != PROVIDER:
+        raise ValueError("Preparation requires the pinned provider with delegation closure audit")
+    scope = status.audit_scope
+    namespace = scope["namespace"]
+    creator = scope["jobCreatorNamespace"]
+    users = scope["metadataUsers"]
+    consumer_namespaces = {
+        f"{status.consumer}-{suffix}" for suffix in ("apps", "data", "demo-support", "demo-operations")
+    }
+    neutral_reader = f"system:serviceaccount:{namespace}:neutral-reader"
+    neutral_creator = f"system:serviceaccount:{creator}:neutral-creator"
+    if (
+        any(
+            not isinstance(name, str) or not DNS_NAME.fullmatch(name)
+            or name == "default" or name.startswith("kube-") or name in consumer_namespaces
+            for name in (namespace, creator)
+        )
+        or scope.get("verifiedNeutralReader") != neutral_reader
+        or not isinstance(users, list) or not all(isinstance(user, str) for user in users)
+        or users != sorted(set(users))
+        or not {neutral_reader, *status.subjects.values()} <= set(users)
+        or neutral_creator in users
+    ):
+        raise ValueError("The qualified audit policy must bind the neutral namespaces and recovery read identities")
+    jobs = [{"group": "batch", "resources": ["jobs"]}]
+    expected = {
+        "apiVersion": "audit.k8s.io/v1",
+        "kind": "Policy",
+        "omitManagedFields": True,
+        "rules": [
+            {"level": "RequestResponse", "verbs": ["create", "patch"],
+             "namespaces": [status.approved.namespace], "resources": jobs},
+            {"level": "Metadata", "users": users},
+            {"level": "RequestResponse", "verbs": ["create"], "namespaces": [namespace],
+             "userGroups": [f"system:serviceaccounts:{creator}"], "resources": jobs},
+            {"level": "None"},
+        ],
+    }
+    path = status.config["auditPolicy"]
+    with trusted_parent(path) as directory, os.fdopen(open_private(path, directory), "rb") as stream:
+        content = stream.read(65_537)
+    if (
+        len(content) > 65_536
+        or hashlib.sha256(content).hexdigest() != status.audit_policy_sha256
+        or _digest(decode_record(content)) != _digest(expected)
+    ):
+        raise ValueError("The qualified audit policy must capture native Job CREATE and PATCH before scoped reads")
+
+
 def prepare(status):
     """Run provider configure on FD 7 and publish its bounded private handoff."""
-    creator_namespace = f"{status.consumer}-demo-operations"
-    launcher = f"system:serviceaccount:{creator_namespace}:{status.approved.attempt_label}"
-    audit = status.audit_scope
-    if (
-        audit.get("namespace") != status.approved.namespace
-        or audit.get("jobCreatorNamespace") != creator_namespace
-        or launcher in audit["metadataUsers"]
-    ):
-        raise ValueError("The registered audit scope must cover the launcher and Job namespace for native CREATE")
+    _verify_audit_policy(status)
     path = Path(status.config["jobCapture"])
     evidence = Path(status.config["evidenceDirectory"])
     with locked_capture(path) as directory:
@@ -508,25 +556,81 @@ def replay_watch(status):
             write_private(path, asdict(captured), directory=directory)
 
 
+def _closure_interval(provider):
+    interval = provider["auditInterval"]
+    if (
+        type(provider["version"]) is not int or provider["version"] != 2
+        or provider["reason"] != "closed-without-accepted-job"
+        or provider["jobUID"] is not None or provider["podUIDs"] != []
+        or not isinstance(interval, dict)
+        or interval.keys() != {"startUtc", "endUtc", "cutoff", "proofDigest"}
+        or not isinstance(interval["proofDigest"], str)
+        or not re.fullmatch(r"sha256:[0-9a-f]{64}", interval["proofDigest"])
+        or not isinstance(interval["cutoff"], str) or not PROVIDER_CUTOFF.fullmatch(interval["cutoff"])
+    ):
+        raise ValueError("Invalid provider closure audit proof")
+    try:
+        start, cutoff, end = (datetime.fromisoformat(interval[key]) for key in ("startUtc", "cutoff", "endUtc"))
+        if not start < cutoff <= end:
+            raise ValueError
+    except (TypeError, ValueError):
+        raise ValueError("Invalid provider closure audit proof") from None
+    return interval, end
+
+
+def _record_closed_attempt(status, interval, withdrawn_at):
+    evidence = Path(status.config["evidenceDirectory"])
+    try:
+        handoff = read_private(evidence / "configure-handoff.json")
+    except FileNotFoundError:
+        pass
+    else:
+        if (
+            handoff.get("binding") != status.binding.record()
+            or handoff.get("jobName") != status.approved.name
+            or handoff.get("launchCutoff") != interval["cutoff"]
+        ):
+            raise ValueError("Provider closure cutoff differs from the original configure handoff")
+    with locked_capture(status.config["jobCapture"]) as directory:
+        try:
+            capture = status.get_capture(directory=directory)
+        except FileNotFoundError:
+            capture = None
+        try:
+            pod = read_private(status.config["podCapture"])
+        except FileNotFoundError:
+            pod = None
+        if (capture is not None and capture.job_uid is not None) or pod is not None:
+            raise ValueError("Provider withdrawal has conflicting unused-attempt evidence")
+        status.receipt().withdraw(withdrawn_at, without_accepted_job=True)
+
+
 def record_withdrawal(status):
     """Consume the provider receipt and separately witnessed scoped denial."""
     provider = read_private(status.config["providerWithdrawalReceipt"])
     witness = read_private(status.config["statusWithdrawalEvidence"])
-    identity = _provider_identity(status)
+    closed = "version" in provider
+    profile = RECOVERY_PROFILE if status.provider_revision == PROVIDER else "kind-baseline"
+    identity = _provider_identity(status, profile=profile)
+    fields = {"lastCompletedPhase", "outcome", "resourceUIDs", "jobUID", "podUIDs"}
+    if closed:
+        fields |= {"version", "reason", "auditInterval"}
     if (
-        set(provider) != set(identity) | {"lastCompletedPhase", "outcome", "resourceUIDs", "jobUID", "podUIDs"}
+        (closed and profile != RECOVERY_PROFILE)
+        or provider.keys() != identity.keys() | fields
         or any(provider.get(key) != value for key, value in identity.items())
         or provider["lastCompletedPhase"] != "completion" or provider["outcome"] != "withdrawn"
     ):
         raise ValueError("A completed provider withdrawal of this attempt is required")
+    interval, audit_end = _closure_interval(provider) if closed else (None, None)
     job = status.approved
     launcher = f"RoleBinding/{job.attempt_label}/{job.namespace}"
     observer = f"RoleBinding/{job.attempt_label}-observer/{job.namespace}"
     uids = provider["resourceUIDs"]
     if (
-        observer not in uids or not set(uids) <= {launcher, observer}
+        not isinstance(uids, dict) or observer not in uids or not uids.keys() <= {launcher, observer}
         or (provider["jobUID"] is not None and launcher not in uids)
-        or any(not UUID.fullmatch(uid) for uid in uids.values())
+        or any(not isinstance(uid, str) or not UUID.fullmatch(uid) for uid in uids.values())
     ):
         raise ValueError("Provider withdrawal did not attest the scoped bindings")
 
@@ -538,7 +642,7 @@ def record_withdrawal(status):
             or provider["podUIDs"] != [pod["podUid"]]
         ):
             raise ValueError("Provider withdrawal disagrees with the original Job and Pod")
-    else:
+    elif not closed:
         try:
             capture = status.get_capture()
         except FileNotFoundError:
@@ -547,7 +651,8 @@ def record_withdrawal(status):
             raise ValueError("Provider withdrawal has conflicting unused-attempt evidence")
 
     binding_name = f"{status.reader_binding.name}-status"
-    if witness != (status.evidence_binding() | {
+    withdrawn_at = witness.get("withdrawnAt")
+    expected_witness = status.evidence_binding() | {
         "principal": status.subjects["projection"],
         "namespace": status.reader_binding.namespace,
         "roleBinding": binding_name,
@@ -556,10 +661,17 @@ def record_withdrawal(status):
         "namedPodGetDenied": True,
         "namedPodLogGetDenied": True,
         "providerReceiptSha256": _digest(provider),
-        "withdrawnAt": witness["withdrawnAt"],
-    }) or _stamp(witness["withdrawnAt"]) > datetime.now(timezone.utc):
+        "withdrawnAt": withdrawn_at,
+    }
+    if _digest(witness) != _digest(expected_witness) or withdrawn_at is None:
         raise ValueError("The independent status grant withdrawal is missing or mismatched")
-    status.receipt().withdraw(witness["withdrawnAt"])
+    witnessed_time = _stamp(withdrawn_at)
+    if witnessed_time > datetime.now(timezone.utc) or (audit_end is not None and audit_end > witnessed_time):
+        raise ValueError("The independent status grant withdrawal timestamp is inconsistent")
+    if interval is not None:
+        _record_closed_attempt(status, interval, withdrawn_at)
+    else:
+        status.receipt().withdraw(withdrawn_at)
 
 
 @contextmanager

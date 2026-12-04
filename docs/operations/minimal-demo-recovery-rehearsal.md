@@ -13,13 +13,17 @@ comparison remain pending.
 ## Operations preparation
 
 Use the [registered recovery profile][registered] with provider revision
-`68654948090b3407829732d2834f3b138a4a89dd`. Review and approve the exact saved
-plan before apply. Reserve the existing owner Workflow templates and the
-synthetic Batch CREATE and metadata-only audit scopes before bootstrap. Set
-`audit.namespace` to `<consumer>-data` and `audit.jobCreatorNamespace` to
-`<consumer>-demo-operations`. The Job lives in the first namespace, and its
-launcher ServiceAccount lives in the second. Keep the launcher out of
-`metadataUsers` so the earlier metadata rule does not hide the accepted Job UID.
+`a2d6456c0615e8e6ca6753abb919e665764c8bce`. Set `audit.delegationClosure` to
+`true` in the reviewed declaration. Review and approve the exact saved plan and
+its native audit policy before apply. Reserve the existing owner Workflow
+templates before bootstrap. Choose neutral witness namespaces for
+`audit.namespace` and `audit.jobCreatorNamespace` outside the consumer's
+`apps`, `data`, `demo-support` and `demo-operations` namespaces. Include the
+neutral reader and all four recovery read identities in `audit.metadataUsers`.
+The consumer Job lives in `<consumer>-data` and its launcher ServiceAccount
+lives in `<consumer>-demo-operations`. The first audit rule captures native Job
+CREATE and PATCH requests and responses in `<consumer>-data` before the scoped
+per-user metadata rule. Keep credentials and tenant data out of audited Jobs.
 Retain the provider handoff and freeze the installation release while the
 attempt is active. Follow the [installed reader procedure][reader] for the
 writer fence, database authority, TokenReview mapping, verified Gateway route,
@@ -32,8 +36,10 @@ Use `attempt-01` and `attempt-02` for the separate scoped status grants.
 
 Keep the Operations configuration in a private mode-0600 file. Set
 `registeredHandoff` to the verified provider `substrate-qualification.json`,
+`auditPolicy` to a mode-0600 copy of the exact saved `audit-policy.json` bytes,
 `operation` to the unchanged carrier `operation.json`, and `attemptDigest`
-to the provider operation digest's 64 hexadecimal digits. Use the approved
+to the provider operation digest's 64 hexadecimal digits. Preparation compares
+the policy to the qualified handoff's digest and exact ordered scope. Use the approved
 operator's Linux `operatorUid` and restricted `operatorGid`. Bind `apiServer`
 and `publicCaSha256` to the registered loopback API and its public CA bytes.
 Supply the pinned `kubectl` executable and four distinct, self-contained `kubeconfigs`. Use embedded credentials and
@@ -144,15 +150,22 @@ and ServiceAccount, Job UID, launch cutoff, terminal tick, dispatch and
 completion to the attempt. A stalled observation can retain its dispatch
 without a completion.
 
-Use the existing provider unused-or-terminal owner withdrawal. The independent
-witness verifies removal of the original status RoleBinding and denial of its
-exact named Pod and Pod-log reads. Set `providerWithdrawalReceipt` to the
-provider's completed private withdrawal receipt. Set `statusWithdrawalEvidence`
+Use the existing [provider owner withdrawal][withdrawal] for an unused or
+terminal attempt. After cutoff, the provider can close an audited attempt
+without an accepted Job and publish a completed v2 receipt. Retain the original
+target, operation and private proof under Operations custody if the provider
+leaves the attempt unresolved. The recorder checks the completed receipt's
+exact attempt, closure interval and available captured Job evidence. The
+independent witness verifies removal of the original status RoleBinding and
+denial of its exact named Pod and Pod-log reads. Set `providerWithdrawalReceipt`
+to the provider's completed private withdrawal receipt. Set `statusWithdrawalEvidence`
 to the witness record with the same reader and attempt binding as preflight.
 Include the status `principal`, `namespace`, exact `roleBinding` name and
 `roleBindingUid`, `roleBindingRemoved`, `namedPodGetDenied`,
-`namedPodLogGetDenied`, `providerReceiptSha256` computed over the provider
-record's canonical JSON and the verified UTC `withdrawnAt`.
+`namedPodLogGetDenied`, `providerReceiptSha256` computed over the entire provider
+record's UTF-8 JSON with sorted keys and compact separators, and the verified UTC
+`withdrawnAt`. The v2 receipt's `auditInterval.proofDigest` identifies the provider's
+private proof manifest separately.
 
 ```bash
 python3 -B -m tools.minimal_demo_recovery_status --record-withdrawal "$REVIEWED_CONFIG"
@@ -165,7 +178,8 @@ with [#138][baseline]. Rehearsal results and cutover stay open until the
 complete installed evidence and separately approved target retirement are
 recorded.
 
-[registered]: https://github.com/stanimirivanov/k8s-infrastructure/blob/68654948090b3407829732d2834f3b138a4a89dd/docs/registered-kind-targets.md#qualify-a-disposable-recovery-target
-[refresh]: https://github.com/stanimirivanov/k8s-infrastructure/blob/68654948090b3407829732d2834f3b138a4a89dd/docs/minimal-delegation.md#registered-read-only-refresh
+[registered]: https://github.com/stanimirivanov/k8s-infrastructure/blob/a2d6456c0615e8e6ca6753abb919e665764c8bce/docs/registered-kind-targets.md#qualify-a-disposable-recovery-target
+[refresh]: https://github.com/stanimirivanov/k8s-infrastructure/blob/a2d6456c0615e8e6ca6753abb919e665764c8bce/docs/minimal-delegation.md#registered-read-only-refresh
+[withdrawal]: https://github.com/stanimirivanov/k8s-infrastructure/blob/a2d6456c0615e8e6ca6753abb919e665764c8bce/docs/minimal-delegation.md#close-an-expired-registered-attempt
 [reader]: minimal-demo-projected-reader.md
 [baseline]: https://github.com/stanimirivanov/fleetiq-deploy/issues/138
