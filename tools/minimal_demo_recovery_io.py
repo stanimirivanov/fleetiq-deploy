@@ -13,6 +13,9 @@ import stat
 import time
 
 
+MAX_PRIVATE_RECORD_BYTES = 65_536
+
+
 def remaining(deadline):
     seconds = (deadline - time.monotonic_ns()) / 1_000_000_000
     if seconds <= 0:
@@ -69,7 +72,7 @@ def locked_capture(path):
             os.close(descriptor)
 
 
-def open_private(path, directory, *, maximum=65_536):
+def open_private(path, directory, *, maximum=MAX_PRIVATE_RECORD_BYTES):
     descriptor = os.open(
         Path(path).name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory,
     )
@@ -101,15 +104,20 @@ def decode_record(payload):
     return value
 
 
-def read_private(path, *, directory=None):
+def read_private_bytes(path, *, directory=None):
+    """Read the exact bounded bytes of a file under Operations custody."""
     if directory is None:
         with trusted_parent(path) as parent:
-            return read_private(path, directory=parent)
+            return read_private_bytes(path, directory=parent)
     with os.fdopen(open_private(path, directory), "rb") as stream:
-        content = stream.read(65_537)
-    if len(content) > 65_536:
+        content = stream.read(MAX_PRIVATE_RECORD_BYTES + 1)
+    if len(content) > MAX_PRIVATE_RECORD_BYTES:
         raise ValueError("Private recovery record exceeds its bound")
-    return decode_record(content)
+    return content
+
+
+def read_private(path, *, directory=None):
+    return decode_record(read_private_bytes(path, directory=directory))
 
 
 def write_private(path, record, *, directory=None, create=False):
@@ -117,7 +125,7 @@ def write_private(path, record, *, directory=None, create=False):
         with trusted_parent(path) as parent:
             return write_private(path, record, directory=parent, create=create)
     content = json.dumps(record, separators=(",", ":"), allow_nan=False).encode() + b"\n"
-    if len(content) > 65_536:
+    if len(content) > MAX_PRIVATE_RECORD_BYTES:
         raise ValueError("Private recovery record exceeds its bound")
     temporary = f".recovery-{secrets.token_hex(16)}"
     descriptor = os.open(

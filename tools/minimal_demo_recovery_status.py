@@ -15,7 +15,7 @@ import time
 
 from tools.minimal_demo_recovery_io import (
     bounded_child, bounded_output, decode_record, locked_capture, open_private,
-    read_private, trusted_parent, write_private,
+    read_private, read_private_bytes, trusted_parent, write_private,
 )
 from tools.minimal_demo_recovery_job import ApprovedJob, JobCapture, JobObserver, KubectlRead, UUID
 from tools.minimal_demo_recovery_projection import ProjectionWindow, ReaderBinding, ReaderEndpoint, observe_projection
@@ -25,7 +25,7 @@ from tools.minimal_demo_refresh_service import ExecutionObservation, RefreshBind
 PROVIDER = "a2d6456c0615e8e6ca6753abb919e665764c8bce"
 LEGACY_PROVIDER = "68654948090b3407829732d2834f3b138a4a89dd"
 RECOVERY_PROFILE = "kind-recovery-qualification"
-PROVIDER_CUTOFF = re.compile(r"[0-9]{4}(?:-[0-9]{2}){2}T[0-9]{2}(?::[0-9]{2}){2}Z")
+KUBERNETES_UTC_SECOND = re.compile(r"[0-9]{4}(?:-[0-9]{2}){2}T[0-9]{2}(?::[0-9]{2}){2}Z")
 CLUSTER_PATH = "/api/v1/namespaces/kube-system"
 ROLES = {"target", "job", "pods", "projection"}
 SYNTHETIC_TENANTS = {"tenant-recovery-normal": "01", "tenant-recovery-lost-response": "02"}
@@ -426,31 +426,52 @@ def _provider_command(status, deadline):
     ]
 
 
-def _handoff(status, capture, data):
-    report = decode_record(data)
+def _configure_gate(status, report):
     expected = _provider_identity(status) | {"providerRevision": PROVIDER}
-    gate = report["launchGate"]
-    launcher = gate["launcherBinding"]
-    cutoff = _stamp(gate["cutoff"])
     if (
-        any(report.get(key) != value for key, value in expected.items())
+        not isinstance(report, dict)
+        or report.keys() != expected.keys() | {"launchGate", "outcome", "lastCompletedPhase"}
+        or any(report.get(key) != value for key, value in expected.items())
         or report["outcome"] != "configured"
         or report["lastCompletedPhase"] != "activation-verified"
+    ):
+        raise ValueError("Provider configure handoff differs from the approved attempt")
+    gate = report["launchGate"]
+    if (
+        not isinstance(gate, dict)
+        or gate.keys() != {"cutoff", "emptyListResourceVersion", "initialBookmarkResourceVersion",
+                           "launcherBinding", "handoffReady"}
         or gate["handoffReady"] is not True
-        or gate["emptyListResourceVersion"] != capture.empty_list_resource_version
-        or gate["initialBookmarkResourceVersion"] != capture.initial_bookmark_resource_version
+    ):
+        raise ValueError("Provider configure handoff has an invalid launch gate")
+    launcher = gate["launcherBinding"]
+    if (
+        not isinstance(launcher, dict) or launcher.keys() != {"uid", "creationTimestamp", "verifiedAt"}
+        or not isinstance(launcher["uid"], str)
         or not UUID.fullmatch(launcher["uid"])
-        or not _stamp(launcher["creationTimestamp"]) <= _stamp(launcher["verifiedAt"]) < cutoff
-        or datetime.now(timezone.utc) >= cutoff
+        or not isinstance(launcher["creationTimestamp"], str)
+        or not KUBERNETES_UTC_SECOND.fullmatch(launcher["creationTimestamp"])
+        or not _stamp(launcher["creationTimestamp"]) <= _stamp(launcher["verifiedAt"]) < _stamp(gate["cutoff"])
+    ):
+        raise ValueError("Provider configure handoff has an invalid launcher binding")
+    return gate
+
+
+def _same_cursor(gate, capture):
+    return (
+        gate["emptyListResourceVersion"] == capture.empty_list_resource_version
+        and gate["initialBookmarkResourceVersion"] == capture.initial_bookmark_resource_version
+    )
+
+
+def _handoff(status, capture, data):
+    report = decode_record(data)
+    gate = _configure_gate(status, report)
+    if (
+        not _same_cursor(gate, capture)
+        or datetime.now(timezone.utc) >= _stamp(gate["cutoff"])
     ):
         raise ValueError("Provider configure did not publish the approved live handoff")
-    if (
-        set(report) != set(expected) | {"launchGate", "outcome", "lastCompletedPhase"}
-        or set(gate) != {"cutoff", "emptyListResourceVersion", "initialBookmarkResourceVersion",
-                         "launcherBinding", "handoffReady"}
-        or set(launcher) != {"uid", "creationTimestamp", "verifiedAt"}
-    ):
-        raise ValueError("Unexpected provider launch handoff fields")
     return {
         "binding": status.binding.record(),
         "jobName": status.approved.name,
@@ -460,22 +481,18 @@ def _handoff(status, capture, data):
 
 
 
-def _verify_audit_policy(status):
-    if status.provider_revision != PROVIDER:
-        raise ValueError("Preparation requires the pinned provider with delegation closure audit")
+def _qualified_delegation_profile(status):
+    """Resolve the delegation profile from the exact policy bound by qualification."""
     scope = status.audit_scope
     namespace = scope["namespace"]
     creator = scope["jobCreatorNamespace"]
     users = scope["metadataUsers"]
-    consumer_namespaces = {
-        f"{status.consumer}-{suffix}" for suffix in ("apps", "data", "demo-support", "demo-operations")
-    }
     neutral_reader = f"system:serviceaccount:{namespace}:neutral-reader"
     neutral_creator = f"system:serviceaccount:{creator}:neutral-creator"
     if (
         any(
             not isinstance(name, str) or not DNS_NAME.fullmatch(name)
-            or name == "default" or name.startswith("kube-") or name in consumer_namespaces
+            or name == "default" or name.startswith("kube-")
             for name in (namespace, creator)
         )
         or scope.get("verifiedNeutralReader") != neutral_reader
@@ -491,28 +508,40 @@ def _verify_audit_policy(status):
         "kind": "Policy",
         "omitManagedFields": True,
         "rules": [
-            {"level": "RequestResponse", "verbs": ["create", "patch"],
-             "namespaces": [status.approved.namespace], "resources": jobs},
             {"level": "Metadata", "users": users},
             {"level": "RequestResponse", "verbs": ["create"], "namespaces": [namespace],
              "userGroups": [f"system:serviceaccounts:{creator}"], "resources": jobs},
             {"level": "None"},
         ],
     }
-    path = status.config["auditPolicy"]
-    with trusted_parent(path) as directory, os.fdopen(open_private(path, directory), "rb") as stream:
-        content = stream.read(65_537)
+    closure_rule = {
+        "level": "RequestResponse", "verbs": ["create", "patch"],
+        "namespaces": [status.approved.namespace], "resources": jobs,
+    }
+    path = status.config.get("auditPolicy")
+    if path is None:
+        raise ValueError("The exact qualified audit policy is required")
+    content = read_private_bytes(path)
+    if hashlib.sha256(content).hexdigest() != status.audit_policy_sha256:
+        raise ValueError("The audit policy differs from the exact qualified bytes")
+    actual = _digest(decode_record(content))
+    if actual == _digest(expected):
+        return "kind-baseline"
+    consumer_namespaces = {
+        f"{status.consumer}-{suffix}" for suffix in ("apps", "data", "demo-support", "demo-operations")
+    }
     if (
-        len(content) > 65_536
-        or hashlib.sha256(content).hexdigest() != status.audit_policy_sha256
-        or _digest(decode_record(content)) != _digest(expected)
+        actual != _digest(expected | {"rules": [closure_rule, *expected["rules"]]})
+        or {namespace, creator} & consumer_namespaces
     ):
-        raise ValueError("The qualified audit policy must capture native Job CREATE and PATCH before scoped reads")
+        raise ValueError("The qualified audit policy differs from the reviewed delegation closure scope")
+    return RECOVERY_PROFILE
 
 
 def prepare(status):
     """Run provider configure on FD 7 and publish its bounded private handoff."""
-    _verify_audit_policy(status)
+    if status.provider_revision != PROVIDER or _qualified_delegation_profile(status) != RECOVERY_PROFILE:
+        raise ValueError("Preparation requires the pinned provider and the qualified delegation closure audit policy")
     path = Path(status.config["jobCapture"])
     evidence = Path(status.config["evidenceDirectory"])
     with locked_capture(path) as directory:
@@ -566,7 +595,7 @@ def _closure_interval(provider):
         or interval.keys() != {"startUtc", "endUtc", "cutoff", "proofDigest"}
         or not isinstance(interval["proofDigest"], str)
         or not re.fullmatch(r"sha256:[0-9a-f]{64}", interval["proofDigest"])
-        or not isinstance(interval["cutoff"], str) or not PROVIDER_CUTOFF.fullmatch(interval["cutoff"])
+        or not isinstance(interval["cutoff"], str) or not KUBERNETES_UTC_SECOND.fullmatch(interval["cutoff"])
     ):
         raise ValueError("Invalid provider closure audit proof")
     try:
@@ -578,19 +607,31 @@ def _closure_interval(provider):
     return interval, end
 
 
-def _record_closed_attempt(status, interval, withdrawn_at):
+def _verify_closure_handoff(status, handoff, capture, interval, launcher_uid):
+    if (
+        handoff.keys() != {"binding", "jobName", "launchCutoff", "providerHandoff"}
+        or handoff["binding"] != status.binding.record()
+        or handoff["jobName"] != status.approved.name
+        or handoff["launchCutoff"] != interval["cutoff"]
+    ):
+        raise ValueError("Provider closure binding or cutoff differs from the original configure handoff")
+    gate = _configure_gate(status, handoff["providerHandoff"])
+    launcher = gate["launcherBinding"]
+    if (
+        gate["cutoff"] != interval["cutoff"]
+        or (capture is not None and not _same_cursor(gate, capture))
+        or (launcher_uid is not None and launcher["uid"] != launcher_uid)
+    ):
+        raise ValueError("Provider closure evidence conflicts with the original configure handoff")
+    # Kubernetes records creationTimestamp to whole seconds. The native
+    # audit boundary can precede activation within that same recorded second.
+    start_second = datetime.fromisoformat(interval["startUtc"]).replace(microsecond=0)
+    if start_second > _stamp(launcher["creationTimestamp"]):
+        raise ValueError("Provider audit interval starts after the recorded launcher activation")
+
+
+def _record_closed_attempt(status, interval, withdrawn_at, launcher_uid):
     evidence = Path(status.config["evidenceDirectory"])
-    try:
-        handoff = read_private(evidence / "configure-handoff.json")
-    except FileNotFoundError:
-        pass
-    else:
-        if (
-            handoff.get("binding") != status.binding.record()
-            or handoff.get("jobName") != status.approved.name
-            or handoff.get("launchCutoff") != interval["cutoff"]
-        ):
-            raise ValueError("Provider closure cutoff differs from the original configure handoff")
     with locked_capture(status.config["jobCapture"]) as directory:
         try:
             capture = status.get_capture(directory=directory)
@@ -602,6 +643,12 @@ def _record_closed_attempt(status, interval, withdrawn_at):
             pod = None
         if (capture is not None and capture.job_uid is not None) or pod is not None:
             raise ValueError("Provider withdrawal has conflicting unused-attempt evidence")
+        try:
+            handoff = read_private(evidence / "configure-handoff.json")
+        except FileNotFoundError:
+            pass
+        else:
+            _verify_closure_handoff(status, handoff, capture, interval, launcher_uid)
         status.receipt().withdraw(withdrawn_at, without_accepted_job=True)
 
 
@@ -610,7 +657,7 @@ def record_withdrawal(status):
     provider = read_private(status.config["providerWithdrawalReceipt"])
     witness = read_private(status.config["statusWithdrawalEvidence"])
     closed = "version" in provider
-    profile = RECOVERY_PROFILE if status.provider_revision == PROVIDER else "kind-baseline"
+    profile = _qualified_delegation_profile(status) if status.provider_revision == PROVIDER else "kind-baseline"
     identity = _provider_identity(status, profile=profile)
     fields = {"lastCompletedPhase", "outcome", "resourceUIDs", "jobUID", "podUIDs"}
     if closed:
@@ -669,7 +716,7 @@ def record_withdrawal(status):
     if witnessed_time > datetime.now(timezone.utc) or (audit_end is not None and audit_end > witnessed_time):
         raise ValueError("The independent status grant withdrawal timestamp is inconsistent")
     if interval is not None:
-        _record_closed_attempt(status, interval, withdrawn_at)
+        _record_closed_attempt(status, interval, withdrawn_at, uids.get(launcher))
     else:
         status.receipt().withdraw(withdrawn_at)
 

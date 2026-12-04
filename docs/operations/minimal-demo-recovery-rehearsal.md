@@ -18,12 +18,23 @@ Use the [registered recovery profile][registered] with provider revision
 its native audit policy before apply. Reserve the existing owner Workflow
 templates before bootstrap. Choose neutral witness namespaces for
 `audit.namespace` and `audit.jobCreatorNamespace` outside the consumer's
-`apps`, `data`, `demo-support` and `demo-operations` namespaces. Include the
-neutral reader and all four recovery read identities in `audit.metadataUsers`.
-The consumer Job lives in `<consumer>-data` and its launcher ServiceAccount
-lives in `<consumer>-demo-operations`. The first audit rule captures native Job
-CREATE and PATCH requests and responses in `<consumer>-data` before the scoped
-per-user metadata rule. Keep credentials and tenant data out of audited Jobs.
+`apps`, `data`, `demo-support` and `demo-operations` namespaces. Set
+`audit.metadataUsers` before saving the plan. Include the neutral reader and
+all five FleetIQ read identities.
+
+- `system:serviceaccount:<audit.namespace>:neutral-reader`
+- `system:serviceaccount:<consumer>-apps:recovery-clock-witness`
+- `system:serviceaccount:<consumer>-data:recovery-job-observer`
+- `system:serviceaccount:<consumer>-data:recovery-job-pod-witness`
+- `system:serviceaccount:<consumer>-apps:fleetiq-projection-reader-attempt-01-status`
+- `system:serviceaccount:<consumer>-apps:fleetiq-projection-reader-attempt-02-status`
+
+Each attempt uses the three shared read identities and its own reader-status
+ServiceAccount. The consumer Job lives in `<consumer>-data` and its launcher
+ServiceAccount lives in `<consumer>-demo-operations`. The first audit rule
+captures native Job CREATE and PATCH requests and responses in
+`<consumer>-data` before the scoped per-user metadata rule. Keep credentials
+and tenant data out of audited Jobs.
 Retain the provider handoff and freeze the installation release while the
 attempt is active. Follow the [installed reader procedure][reader] for the
 writer fence, database authority, TokenReview mapping, verified Gateway route,
@@ -127,7 +138,7 @@ just kind delegation "$TARGET" refresh "$ATTEMPT_SHA256"
 
 The witness independently records the accepted CREATE UID, correlates it to
 the retained watched UID and sole owned Pod, and checks the audit interval for
-all four read identities. Include the exact nonpersisted
+the four read identities used by that attempt. Include the exact nonpersisted
 `authentication.k8s.io/v1/selfsubjectreviews` checks if the service authenticates
 its read roles during a measured window. Time every invocation at the operator boundary.
 Require an active execution verdict and pending projection promptly while the
@@ -154,9 +165,14 @@ Use the existing [provider owner withdrawal][withdrawal] for an unused or
 terminal attempt. After cutoff, the provider can close an audited attempt
 without an accepted Job and publish a completed v2 receipt. Retain the original
 target, operation and private proof under Operations custody if the provider
-leaves the attempt unresolved. The recorder checks the completed receipt's
-exact attempt, closure interval and available captured Job evidence. The
-independent witness verifies removal of the original status RoleBinding and
+leaves the attempt unresolved. The recorder binds the completed receipt to
+the exact attempt and the qualified audit policy bytes. It checks the closure
+interval and available captured Job evidence. If the original configure
+handoff was retained, the audit interval must match its cutoff and start in
+or before the recorded second of launcher binding creation. If configure
+was interrupted before publishing the handoff, the completed provider summary
+and independent witness can establish withdrawal. The witness verifies
+removal of the original status RoleBinding and
 denial of its exact named Pod and Pod-log reads. Set `providerWithdrawalReceipt`
 to the provider's completed private withdrawal receipt. Set `statusWithdrawalEvidence`
 to the witness record with the same reader and attempt binding as preflight.
