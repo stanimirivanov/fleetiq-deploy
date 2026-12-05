@@ -13,7 +13,7 @@ comparison remain pending.
 ## Operations preparation
 
 Use the [registered recovery profile][registered] with provider revision
-`67b6ad6b5612df1847f8dc916160c05604a4139a`. Set `audit.delegationClosure` to
+`e63865a8b02074ebc979b15e270c7b627e6fa64e`. Set `audit.delegationClosure` to
 `true` in the reviewed declaration. Review and approve the exact saved plan and
 its native audit policy before apply. Reserve the existing owner Workflow
 templates before bootstrap. Choose neutral witness namespaces for
@@ -197,8 +197,8 @@ with [#138][baseline]. Rehearsal results and cutover stay open until the
 complete installed evidence and separately approved target retirement are
 recorded.
 
-[registered]: https://github.com/stanimirivanov/k8s-infrastructure/blob/67b6ad6b5612df1847f8dc916160c05604a4139a/docs/registered-kind-targets.md#qualify-a-disposable-recovery-target
-[refresh]: https://github.com/stanimirivanov/k8s-infrastructure/blob/67b6ad6b5612df1847f8dc916160c05604a4139a/docs/minimal-delegation.md#registered-read-only-refresh
-[withdrawal]: https://github.com/stanimirivanov/k8s-infrastructure/blob/67b6ad6b5612df1847f8dc916160c05604a4139a/docs/minimal-delegation.md#close-an-expired-registered-attempt
+[registered]: https://github.com/stanimirivanov/k8s-infrastructure/blob/e63865a8b02074ebc979b15e270c7b627e6fa64e/docs/registered-kind-targets.md#qualify-a-disposable-recovery-target
+[refresh]: https://github.com/stanimirivanov/k8s-infrastructure/blob/e63865a8b02074ebc979b15e270c7b627e6fa64e/docs/minimal-delegation.md#registered-read-only-refresh
+[withdrawal]: https://github.com/stanimirivanov/k8s-infrastructure/blob/e63865a8b02074ebc979b15e270c7b627e6fa64e/docs/minimal-delegation.md#close-an-expired-registered-attempt
 [reader]: minimal-demo-projected-reader.md
 [baseline]: https://github.com/stanimirivanov/fleetiq-deploy/issues/138

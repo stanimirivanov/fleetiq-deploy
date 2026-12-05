@@ -17,7 +17,8 @@ from tools.minimal_demo_recovery_status import RehearsalStatus, WRITERS, _digest
 from tools.minimal_demo_refresh_service import RefreshBinding, RefreshReceipt
 
 
-CURRENT_PROVIDER = "67b6ad6b5612df1847f8dc916160c05604a4139a"
+CURRENT_PROVIDER = "e63865a8b02074ebc979b15e270c7b627e6fa64e"
+POPULATED_LOG_PROVIDER = "67b6ad6b5612df1847f8dc916160c05604a4139a"
 PREVIOUS_CLOSURE_PROVIDER = "a2d6456c0615e8e6ca6753abb919e665764c8bce"
 LEGACY_PROVIDER = "68654948090b3407829732d2834f3b138a4a89dd"
 UNKNOWN_PROVIDER = "0" * 40
@@ -87,7 +88,7 @@ class RecoveryCustodyTest(unittest.TestCase):
                 "scope": fixture.audit_scope, "policySha256": fixture.audit_policy_sha256,
             }},
         }
-        for revision in (CURRENT_PROVIDER, PREVIOUS_CLOSURE_PROVIDER, LEGACY_PROVIDER):
+        for revision in (CURRENT_PROVIDER, POPULATED_LOG_PROVIDER, PREVIOUS_CLOSURE_PROVIDER, LEGACY_PROVIDER):
             with self.subTest(revision=revision), ExitStack() as files:
                 write_private(registered_path, handoff | {"providerRevision": revision})
                 self.assertEqual(RehearsalStatus(config, files).provider_revision, revision)
@@ -168,7 +169,7 @@ class RecoveryCustodyTest(unittest.TestCase):
             prepare(status)
         self.assertFalse(capture_path.exists())
 
-        for revision in (PREVIOUS_CLOSURE_PROVIDER, LEGACY_PROVIDER, UNKNOWN_PROVIDER):
+        for revision in (POPULATED_LOG_PROVIDER, PREVIOUS_CLOSURE_PROVIDER, LEGACY_PROVIDER, UNKNOWN_PROVIDER):
             with self.subTest(revision=revision):
                 status.provider_revision = revision
                 with self.assertRaisesRegex(ValueError, "pinned provider"):
