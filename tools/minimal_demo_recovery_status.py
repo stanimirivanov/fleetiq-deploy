@@ -22,7 +22,8 @@ from tools.minimal_demo_recovery_projection import ProjectionWindow, ReaderBindi
 from tools.minimal_demo_refresh_service import ExecutionObservation, RefreshBinding, RefreshReceipt, RefreshService
 
 
-PROVIDER = "a2d6456c0615e8e6ca6753abb919e665764c8bce"
+PROVIDER = "67b6ad6b5612df1847f8dc916160c05604a4139a"
+PREVIOUS_CLOSURE_PROVIDER = "a2d6456c0615e8e6ca6753abb919e665764c8bce"
 LEGACY_PROVIDER = "68654948090b3407829732d2834f3b138a4a89dd"
 RECOVERY_PROFILE = "kind-recovery-qualification"
 KUBERNETES_UTC_SECOND = re.compile(r"[0-9]{4}(?:-[0-9]{2}){2}T[0-9]{2}(?::[0-9]{2}){2}Z")
@@ -91,7 +92,7 @@ class RehearsalStatus:
         self.context = handoff["context"]
         self.provider_revision = handoff.get("providerRevision")
         if (
-            self.provider_revision not in (PROVIDER, LEGACY_PROVIDER)
+            self.provider_revision not in (PROVIDER, PREVIOUS_CLOSURE_PROVIDER, LEGACY_PROVIDER)
             or handoff.get("outcome") != "qualified"
             or handoff.get("profile") != RECOVERY_PROFILE
             or set(handoff.get("capabilities", {})) != {"network", "database", "workflows", "audit"}
@@ -427,7 +428,7 @@ def _provider_command(status, deadline):
 
 
 def _configure_gate(status, report):
-    expected = _provider_identity(status) | {"providerRevision": PROVIDER}
+    expected = _provider_identity(status) | {"providerRevision": status.provider_revision}
     if (
         not isinstance(report, dict)
         or report.keys() != expected.keys() | {"launchGate", "outcome", "lastCompletedPhase"}
@@ -657,7 +658,9 @@ def record_withdrawal(status):
     provider = read_private(status.config["providerWithdrawalReceipt"])
     witness = read_private(status.config["statusWithdrawalEvidence"])
     closed = "version" in provider
-    profile = _qualified_delegation_profile(status) if status.provider_revision == PROVIDER else "kind-baseline"
+    profile = "kind-baseline"
+    if status.provider_revision in (PROVIDER, PREVIOUS_CLOSURE_PROVIDER):
+        profile = _qualified_delegation_profile(status)
     identity = _provider_identity(status, profile=profile)
     fields = {"lastCompletedPhase", "outcome", "resourceUIDs", "jobUID", "podUIDs"}
     if closed:

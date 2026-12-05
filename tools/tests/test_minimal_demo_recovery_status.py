@@ -1,5 +1,6 @@
 """Operations custody and provider process tests. All command fixtures are local."""
 
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -16,6 +17,12 @@ from tools.minimal_demo_recovery_status import RehearsalStatus, WRITERS, _digest
 from tools.minimal_demo_refresh_service import RefreshBinding, RefreshReceipt
 
 
+CURRENT_PROVIDER = "67b6ad6b5612df1847f8dc916160c05604a4139a"
+PREVIOUS_CLOSURE_PROVIDER = "a2d6456c0615e8e6ca6753abb919e665764c8bce"
+LEGACY_PROVIDER = "68654948090b3407829732d2834f3b138a4a89dd"
+UNKNOWN_PROVIDER = "0" * 40
+
+
 def deadline(seconds=1):
     return time.monotonic_ns() + int(seconds * 1_000_000_000)
 
@@ -25,6 +32,69 @@ class RecoveryCustodyTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name)
+
+    def test_status_accepts_only_reviewed_registered_provider_revisions(self):
+        fixture, _, _, _ = self.withdrawal_fixture(closure=True)
+        target = {
+            "registration": fixture.approved.registration, "clusterName": fixture.approved.cluster_name,
+            "kubeSystemUid": fixture.approved.kube_system_uid,
+        }
+        operation = {
+            "target": target, "observer": fixture.approved.challenge_fields["observer"],
+            "namespace": fixture.approved.namespace, "name": fixture.approved.name,
+            "deadlineSeconds": 300, "launchWindowSeconds": 60,
+            "podSpec": {"securityContext": {}, "containers": [{
+                "name": "rebuild-current", "command": ["/usr/local/bin/fleetiq-server"],
+                "args": ["rebuild-current"], "image": "registry.test/fleetiq/server@sha256:" + "a" * 64,
+                "imagePullPolicy": "Never", "env": [{
+                    "name": "FLEETIQ_PROJECTION_REBUILD_TENANT", "value": "tenant-recovery-normal",
+                }],
+            }]},
+        }
+        registered_path = self.directory / "registered.json"
+        operation_path = self.directory / "operation.json"
+        reader_path = self.directory / "reader.json"
+        write_private(operation_path, operation)
+        reader_name = fixture.reader_binding.name
+        program_path = Path(__file__).resolve().parents[2] / "charts/fleetiq-runtime/files/projection-reader-recovery.py"
+        program = program_path.read_text().removesuffix("\n")
+        write_private(reader_path, {
+            "apiVersion": "v1", "kind": "Pod",
+            "metadata": {"name": reader_name, "namespace": fixture.reader_binding.namespace},
+            "spec": {
+                "serviceAccountName": reader_name, "automountServiceAccountToken": False,
+                "activeDeadlineSeconds": 600, "containers": [{
+                    "name": "reader", "command": ["python3", "-I", "-u", "-c"],
+                    "args": [program, "", "", "", fixture.evidence_binding()["propertyPath"]],
+                }],
+            },
+        })
+        reader_uid = fixture.evidence_binding()["readerPodUid"]
+        config = {
+            "registeredHandoff": registered_path, "operation": operation_path,
+            "attemptDigest": _digest({"consumer": fixture.consumer, **operation}),
+            "operatorUid": os.geteuid() + 1, "kubectl": "/reviewed/kubectl",
+            "reader": fixture.config["reader"] | {
+                "name": reader_name, "uid": reader_uid, "workerUid": reader_uid,
+                "serviceAccountUid": fixture.evidence_binding()["readerServiceAccountUid"],
+                "approvedPod": reader_path,
+            },
+        }
+        handoff = {
+            "target": target, "consumer": fixture.consumer, "context": fixture.context,
+            "outcome": "qualified", "profile": "kind-recovery-qualification",
+            "capabilities": {"network": {}, "database": {}, "workflows": {}, "audit": {
+                "scope": fixture.audit_scope, "policySha256": fixture.audit_policy_sha256,
+            }},
+        }
+        for revision in (CURRENT_PROVIDER, PREVIOUS_CLOSURE_PROVIDER, LEGACY_PROVIDER):
+            with self.subTest(revision=revision), ExitStack() as files:
+                write_private(registered_path, handoff | {"providerRevision": revision})
+                self.assertEqual(RehearsalStatus(config, files).provider_revision, revision)
+
+        write_private(registered_path, handoff | {"providerRevision": UNKNOWN_PROVIDER})
+        with ExitStack() as files, self.assertRaisesRegex(ValueError, "exact qualified registered handoff"):
+            RehearsalStatus(config, files)
 
     def test_preparation_requires_the_qualified_job_write_audit_and_status_read_scope(self):
         policy_path = self.directory / "audit-policy.json"
@@ -58,7 +128,7 @@ class RecoveryCustodyTest(unittest.TestCase):
             raise RuntimeError("reached the target boundary")
 
         status = SimpleNamespace(
-            consumer="proof", provider_revision="a2d6456c0615e8e6ca6753abb919e665764c8bce",
+            consumer="proof", provider_revision=CURRENT_PROVIDER,
             approved=SimpleNamespace(namespace="proof-data", attempt_label="demo-launch-123", launch_window_seconds=60),
             config={"jobCapture": capture_path, "evidenceDirectory": self.directory, "auditPolicy": policy_path},
             audit_scope=scope, connect=reached_target,
@@ -97,6 +167,13 @@ class RecoveryCustodyTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "reached the target boundary"):
             prepare(status)
         self.assertFalse(capture_path.exists())
+
+        for revision in (PREVIOUS_CLOSURE_PROVIDER, LEGACY_PROVIDER, UNKNOWN_PROVIDER):
+            with self.subTest(revision=revision):
+                status.provider_revision = revision
+                with self.assertRaisesRegex(ValueError, "pinned provider"):
+                    prepare(status)
+                self.assertFalse(capture_path.exists())
 
     def test_only_omitted_analytics_deployments_can_use_absence_evidence(self):
         apps, data = "proof-apps", "proof-data"
@@ -232,7 +309,7 @@ class RecoveryCustodyTest(unittest.TestCase):
         status.config["auditPolicy"] = path
         status.audit_policy_sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
 
-    def withdrawal_fixture(self, *, closure=False, current_provider=False):
+    def withdrawal_fixture(self, *, closure=False, audit_capable=False):
         reader = "fleetiq-projection-reader-attempt-01"
         digest = "a" * 64
         grant = "dd1a4692-ca2f-4f20-9b9b-24b78c5c6e78"
@@ -281,8 +358,7 @@ class RecoveryCustodyTest(unittest.TestCase):
                     "jobCapture": self.directory / "job.json",
                     "podCapture": self.directory / "pod.json"},
             consumer="proof", context="kind-registered", approved=approved, evidence_binding=lambda: bound,
-            provider_revision=("a2d6456c0615e8e6ca6753abb919e665764c8bce" if closure or current_provider
-                               else "68654948090b3407829732d2834f3b138a4a89dd"),
+            provider_revision=PREVIOUS_CLOSURE_PROVIDER if closure or audit_capable else LEGACY_PROVIDER,
             binding=binding,
             reader_binding=SimpleNamespace(name=reader, namespace="proof-apps"),
             subjects={
@@ -293,7 +369,7 @@ class RecoveryCustodyTest(unittest.TestCase):
             },
             receipt=lambda: receipt,
         )
-        if closure or current_provider:
+        if closure or audit_capable:
             self.stage_withdrawal_audit_policy(status, closure=closure)
         status.get_capture = lambda **kwargs: RehearsalStatus.get_capture(status, **kwargs)
         witness = bound | {
@@ -375,6 +451,7 @@ class RecoveryCustodyTest(unittest.TestCase):
 
     def test_completed_closure_after_interrupted_configure_needs_no_local_handoff(self):
         status, provider, witness, receipt = self.withdrawal_fixture(closure=True)
+        status.provider_revision = CURRENT_PROVIDER
         self.retain_job_capture(status, None)
         self.write_withdrawal(status, provider, witness)
 
@@ -431,8 +508,8 @@ class RecoveryCustodyTest(unittest.TestCase):
             record_withdrawal(status)
         self.assertIsNone(receipt.read())
 
-    def test_current_provider_ordinary_target_records_only_the_legacy_profile(self):
-        status, provider, witness, receipt = self.withdrawal_fixture(current_provider=True)
+    def test_audited_provider_ordinary_target_records_only_the_legacy_profile(self):
+        status, provider, witness, receipt = self.withdrawal_fixture(audit_capable=True)
         self.stage_withdrawal_audit_policy(status, closure=False, namespace="proof-data", creator="proof-apps")
         self.write_withdrawal(status, provider | {"profile": "kind-recovery-qualification"}, witness)
         with self.assertRaisesRegex(ValueError, "completed provider withdrawal"):
@@ -525,6 +602,7 @@ class RecoveryCustodyTest(unittest.TestCase):
         self.write_withdrawal(status, provider, witness)
 
         variants = {
+            "different provider revision": {"providerRevision": CURRENT_PROVIDER},
             "foreign operation": {"operationDigest": "sha256:" + "b" * 64},
             "nested cutoff": {"launchGate": original_gate | {"cutoff": "2026-01-01T09:54:00Z"}},
             "other cursor": {"launchGate": original_gate | {"initialBookmarkResourceVersion": "39"}},

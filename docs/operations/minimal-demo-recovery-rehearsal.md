@@ -13,7 +13,7 @@ comparison remain pending.
 ## Operations preparation
 
 Use the [registered recovery profile][registered] with provider revision
-`a2d6456c0615e8e6ca6753abb919e665764c8bce`. Set `audit.delegationClosure` to
+`67b6ad6b5612df1847f8dc916160c05604a4139a`. Set `audit.delegationClosure` to
 `true` in the reviewed declaration. Review and approve the exact saved plan and
 its native audit policy before apply. Reserve the existing owner Workflow
 templates before bootstrap. Choose neutral witness namespaces for
@@ -50,12 +50,15 @@ Keep the Operations configuration in a private mode-0600 file. Set
 `auditPolicy` to a mode-0600 copy of the exact saved `audit-policy.json` bytes,
 `operation` to the unchanged carrier `operation.json`, and `attemptDigest`
 to the provider operation digest's 64 hexadecimal digits. Preparation compares
-the policy to the qualified handoff's digest and exact ordered scope. Use the approved
-operator's Linux `operatorUid` and restricted `operatorGid`. Bind `apiServer`
-and `publicCaSha256` to the registered loopback API and its public CA bytes.
-Supply the pinned `kubectl` executable and four distinct, self-contained `kubeconfigs`. Use embedded credentials and
-CA data in private mode-0600 files. The service refuses executable auth
-plugins, impersonation, external credential paths and TLS overrides.
+the policy to the qualified handoff's digest and exact ordered scope. For an
+existing attempt, keep the original qualified handoff and audit policy to read
+its status and record withdrawal. Use the approved operator's Linux
+`operatorUid` and restricted `operatorGid`. Bind `apiServer` and
+`publicCaSha256` to the registered loopback API and its public CA bytes.
+Supply the pinned `kubectl` executable and four distinct, self-contained
+`kubeconfigs`. Use embedded credentials and CA data in private mode-0600
+files. The service refuses executable auth plugins, impersonation, external
+credential paths and TLS overrides.
 If the worker reports a local kind import alias in the Pod's image ID, record
 the exact `runtimeKindImportAlias` from the worker image inventory. It must
 carry the digest of the image pinned in the unchanged Job carrier.
@@ -194,8 +197,8 @@ with [#138][baseline]. Rehearsal results and cutover stay open until the
 complete installed evidence and separately approved target retirement are
 recorded.
 
-[registered]: https://github.com/stanimirivanov/k8s-infrastructure/blob/a2d6456c0615e8e6ca6753abb919e665764c8bce/docs/registered-kind-targets.md#qualify-a-disposable-recovery-target
-[refresh]: https://github.com/stanimirivanov/k8s-infrastructure/blob/a2d6456c0615e8e6ca6753abb919e665764c8bce/docs/minimal-delegation.md#registered-read-only-refresh
-[withdrawal]: https://github.com/stanimirivanov/k8s-infrastructure/blob/a2d6456c0615e8e6ca6753abb919e665764c8bce/docs/minimal-delegation.md#close-an-expired-registered-attempt
+[registered]: https://github.com/stanimirivanov/k8s-infrastructure/blob/67b6ad6b5612df1847f8dc916160c05604a4139a/docs/registered-kind-targets.md#qualify-a-disposable-recovery-target
+[refresh]: https://github.com/stanimirivanov/k8s-infrastructure/blob/67b6ad6b5612df1847f8dc916160c05604a4139a/docs/minimal-delegation.md#registered-read-only-refresh
+[withdrawal]: https://github.com/stanimirivanov/k8s-infrastructure/blob/67b6ad6b5612df1847f8dc916160c05604a4139a/docs/minimal-delegation.md#close-an-expired-registered-attempt
 [reader]: minimal-demo-projected-reader.md
 [baseline]: https://github.com/stanimirivanov/fleetiq-deploy/issues/138
