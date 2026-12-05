@@ -1,6 +1,7 @@
 """Operations custody and provider process tests. All command fixtures are local."""
 
 from contextlib import ExitStack
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -11,10 +12,17 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from tools.minimal_demo_recovery_io import bounded_child, bounded_output, locked_capture, read_private, write_private
+from tools.minimal_demo_recovery_job import ApprovedJob, JobObserver
 from tools.minimal_demo_recovery_status import RehearsalStatus, WRITERS, _digest, prepare, record_withdrawal
 from tools.minimal_demo_refresh_service import RefreshBinding, RefreshReceipt
+from tools.tests.minimal_demo_recovery_projection_test import AFTER, BEFORE, CLOCK, complete, dispatch, logs
+from tools.tests.test_minimal_demo_recovery_job import (
+    BOOKMARK, CLUSTER, DIGEST, JOB_LIST_PATH, JOB_UID, NAME, NAMESPACE, OPERATION, POD_UID,
+    REGISTRATION, TARGET_PATH, UID, ReadAPI, challenge, job_and_pod,
+)
 
 
 CURRENT_PROVIDER = "e63865a8b02074ebc979b15e270c7b627e6fa64e"
@@ -33,6 +41,181 @@ class RecoveryCustodyTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name)
+
+    def normal_preparation(self, *, reader_seconds=600):
+        fixture, _, _, _ = self.withdrawal_fixture()
+        status = RehearsalStatus.__new__(RehearsalStatus)
+        status.__dict__.update(fixture.__dict__)
+        del status.get_capture, status.evidence_binding
+        reader = fixture.evidence_binding()
+        status.reader_binding.uid = reader["readerPodUid"]
+        status.config["reader"]["serviceAccountUid"] = reader["readerServiceAccountUid"]
+        status.property_path = reader["propertyPath"]
+        status.consumer = "rehearsal"
+        status.context = f"kind-{CLUSTER}"
+        status.provider_revision = CURRENT_PROVIDER
+        status.approved = ApprovedJob.from_operation(OPERATION, status.consumer, DIGEST)
+        status.binding = RefreshBinding(REGISTRATION, UID, DIGEST.removeprefix("sha256:"), os.geteuid() + 1)
+        status.config.update({
+            "normalCompletionSignal": True, "socket": self.directory / "status.sock",
+            "operatorGid": os.getegid(), "before": BEFORE, "expected": AFTER,
+        })
+        self.stage_withdrawal_audit_policy(status, closure=True)
+        reader_expires = datetime.now(timezone.utc) + timedelta(seconds=reader_seconds)
+        status.connect = status.verify_account = status.verify_status_grant = lambda _: None
+        status.verify_installed_state = lambda _: "c" * 64
+        status.endpoint = SimpleNamespace(
+            expires_at=lambda _: reader_expires,
+            verify_lifetime=lambda *_: reader_expires,
+            read=lambda _: (CLOCK, logs(
+                dispatch(1, time.monotonic_ns() - 2_000_000),
+                complete(1, time.monotonic_ns() - 1_000_000, BEFORE),
+            )),
+        )
+        job, pod = job_and_pod()
+        target = ReadAPI({TARGET_PATH: {
+            "apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "kube-system", "uid": UID},
+        }})
+        jobs = ReadAPI({
+            JOB_LIST_PATH: {"apiVersion": "batch/v1", "kind": "JobList", "metadata": {"resourceVersion": "125"}, "items": []},
+            f"/apis/batch/v1/namespaces/{NAMESPACE}/jobs/{NAME}": job,
+        }, [BOOKMARK, {"type": "ADDED", "object": job}])
+        pods = ReadAPI()
+        status.observer = JobObserver(status.approved, target, jobs, pods)
+        signal = self.directory / "normal-job-terminal.json"
+        cutoff = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(seconds=60)
+        def stamp(value):
+            return value.isoformat().replace("+00:00", "Z")
+
+        observed_provider = {
+            "format": "registered-kind-delegation.v1", "consumer": status.consumer,
+            "name": CLUSTER, "context": status.context, "profile": "kind-recovery-qualification",
+            "target": REGISTRATION, "incarnation": UID, "operationDigest": DIGEST,
+            "observer": {"subject": challenge()["observer"], "roleBinding": status.approved.attempt_label + "-observer"},
+            "providerRevision": CURRENT_PROVIDER, "outcome": "configured", "lastCompletedPhase": "activation-verified",
+            "launchGate": {
+                "cutoff": stamp(cutoff), "emptyListResourceVersion": "125", "initialBookmarkResourceVersion": "132",
+                "handoffReady": True, "launcherBinding": {
+                    "uid": UID, "creationTimestamp": stamp(cutoff - timedelta(seconds=60)),
+                    "verifiedAt": stamp(cutoff - timedelta(seconds=59)),
+                },
+            },
+        }
+        checkout = self.directory / "provider"
+        command = checkout / "clusters/local-kind/registered-kind/run.sh"
+        command.parent.mkdir(parents=True)
+        command.write_text(
+            f"printf '%s\\n' '{json.dumps(challenge())}' >&7\n"
+            "read -r acknowledgment <&7\n"
+            f"printf '%s\\n' '{json.dumps(observed_provider)}'\n"
+        )
+        status.config.update({
+            "providerCheckout": checkout, "environmentCheckout": self.directory,
+            "operation": self.directory / "operation.json",
+        })
+        fake_git = patch(
+            "tools.minimal_demo_recovery_status.bounded_output",
+            side_effect=[CURRENT_PROVIDER.encode(), b""],
+        )
+        return status, job, pod, jobs, pods, signal, fake_git
+
+    def finish_job(self, job, pod, *, exit_code=0):
+        condition, count, phase = ("Complete", "succeeded", "Succeeded") if exit_code == 0 else ("Failed", "failed", "Failed")
+        job["status"] = {count: 1, "conditions": [{"type": condition, "status": "True"}]}
+        pod["status"]["phase"] = phase
+        pod["status"]["containerStatuses"][0]["state"] = {"terminated": {
+            "exitCode": exit_code, "startedAt": "2026-01-01T10:00:00Z", "finishedAt": "2026-01-01T10:00:01Z",
+        }}
+
+    def test_normal_preparation_signals_only_after_the_original_job_is_terminal(self):
+        status, job, pod, _, pods, signal, fake_git = self.normal_preparation()
+        pod_list = {"kind": "PodList", "apiVersion": "v1", "metadata": {}, "items": [pod]}
+        reads = 0
+
+        def read_pods(_path, _deadline):
+            nonlocal reads
+            self.assertFalse(signal.exists())
+            reads += 1
+            if reads == 2:
+                self.finish_job(job, pod)
+            return pod_list
+
+        pods.get = read_pods
+        with fake_git:
+            prepare(status)
+
+        record = json.loads(signal.read_text())
+        self.assertEqual(record.keys(), {
+            "version", "target", "kubeSystemUid", "attemptDigest", "readerPodUid", "readerServiceAccountUid",
+            "execution", "observedAt", "refreshStartBefore",
+        })
+        self.assertEqual(record["execution"], "exited-zero")
+        self.assertEqual(record["target"], REGISTRATION)
+        self.assertEqual(record["kubeSystemUid"], UID)
+        self.assertEqual(record["attemptDigest"], DIGEST.removeprefix("sha256:"))
+        self.assertEqual(record["readerPodUid"], status.evidence_binding()["readerPodUid"])
+        self.assertLess(datetime.fromisoformat(record["observedAt"]), datetime.fromisoformat(record["refreshStartBefore"]))
+        self.assertEqual(signal.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(signal.stat().st_gid, status.config["operatorGid"])
+        private_evidence = self.directory / "normal-job-terminal-evidence.json"
+        self.assertEqual(private_evidence.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(read_private(private_evidence), record | {"jobUid": JOB_UID, "podUid": POD_UID})
+
+    def test_normal_preparation_can_signal_a_nonzero_terminal_job(self):
+        status, job, pod, _, pods, signal, fake_git = self.normal_preparation()
+        self.finish_job(job, pod, exit_code=1)
+        pods.resources[f"/api/v1/namespaces/{NAMESPACE}/pods"] = {
+            "apiVersion": "v1", "kind": "PodList", "metadata": {}, "items": [pod],
+        }
+        with fake_git:
+            prepare(status)
+        self.assertEqual(json.loads(signal.read_text())["execution"], "exited-nonzero")
+
+    def test_normal_preparation_refuses_a_terminal_replacement_until_the_reader_reserve(self):
+        status, job, pod, _, pods, signal, fake_git = self.normal_preparation(reader_seconds=16)
+
+        def read_pods(_path, _deadline):
+            if status.config["podCapture"].exists():
+                self.finish_job(job, pod)
+                pod["metadata"]["uid"] = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+            return {"apiVersion": "v1", "kind": "PodList", "metadata": {}, "items": [pod]}
+
+        pods.get = read_pods
+        with fake_git, self.assertRaises(TimeoutError):
+            prepare(status)
+
+        self.assertEqual(read_private(status.config["podCapture"])["podUid"], POD_UID)
+        self.assertFalse(signal.exists())
+        self.assertFalse((self.directory / "normal-job-terminal-evidence.json").exists())
+
+    def test_normal_preparation_without_the_original_job_never_signals(self):
+        status, _, _, jobs, _, signal, fake_git = self.normal_preparation()
+        jobs.events.pop()
+        with fake_git, self.assertRaises(TimeoutError):
+            prepare(status)
+        self.assertIsNone(status.get_capture().job_uid)
+        self.assertFalse(signal.exists())
+
+    def test_normal_preparation_refuses_a_substituted_signal_before_configure(self):
+        status, _, _, _, _, signal, fake_git = self.normal_preparation()
+        canary = self.directory / "canary"
+        canary.write_text("unchanged")
+        signal.symlink_to(canary)
+        with fake_git as git, self.assertRaisesRegex(ValueError, "signal already exists"):
+            prepare(status)
+        git.assert_not_called()
+        self.assertEqual(canary.read_text(), "unchanged")
+        self.assertTrue(signal.is_symlink())
+        self.assertFalse(status.config["jobCapture"].exists())
+
+    def test_preparation_without_opt_in_stops_after_the_original_job_capture(self):
+        status, _, _, _, _, signal, fake_git = self.normal_preparation()
+        del status.config["normalCompletionSignal"]
+        with fake_git:
+            prepare(status)
+        self.assertEqual(status.get_capture().job_uid, JOB_UID)
+        self.assertFalse(status.config["podCapture"].exists())
+        self.assertFalse(signal.exists())
 
     def test_status_accepts_only_reviewed_registered_provider_revisions(self):
         fixture, _, _, _ = self.withdrawal_fixture(closure=True)
@@ -92,6 +275,19 @@ class RecoveryCustodyTest(unittest.TestCase):
             with self.subTest(revision=revision), ExitStack() as files:
                 write_private(registered_path, handoff | {"providerRevision": revision})
                 self.assertEqual(RehearsalStatus(config, files).provider_revision, revision)
+
+        with ExitStack() as files:
+            RehearsalStatus(config | {"normalCompletionSignal": True}, files)
+        with ExitStack() as files, self.assertRaisesRegex(ValueError, "only for the normal rehearsal"):
+            RehearsalStatus(config | {"normalCompletionSignal": "true"}, files)
+
+        operation["podSpec"]["containers"][0]["env"][0]["value"] = "tenant-recovery-lost-response"
+        write_private(operation_path, operation)
+        with ExitStack() as files, self.assertRaisesRegex(ValueError, "only for the normal rehearsal"):
+            RehearsalStatus(config | {
+                "attemptDigest": _digest({"consumer": fixture.consumer, **operation}),
+                "normalCompletionSignal": True,
+            }, files)
 
         write_private(registered_path, handoff | {"providerRevision": UNKNOWN_PROVIDER})
         with ExitStack() as files, self.assertRaisesRegex(ValueError, "exact qualified registered handoff"):
@@ -302,7 +498,7 @@ class RecoveryCustodyTest(unittest.TestCase):
         if closure:
             rules.insert(0, {
                 "level": "RequestResponse", "verbs": ["create", "patch"],
-                "namespaces": ["proof-data"], "resources": jobs,
+                "namespaces": [status.approved.namespace], "resources": jobs,
             })
         path = self.directory / "audit-policy.json"
         write_private(path, {"apiVersion": "audit.k8s.io/v1", "kind": "Policy",

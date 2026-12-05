@@ -120,10 +120,10 @@ def read_private(path, *, directory=None):
     return decode_record(read_private_bytes(path, directory=directory))
 
 
-def write_private(path, record, *, directory=None, create=False):
+def write_private(path, record, *, directory=None, create=False, gid=None):
     if directory is None:
         with trusted_parent(path) as parent:
-            return write_private(path, record, directory=parent, create=create)
+            return write_private(path, record, directory=parent, create=create, gid=gid)
     content = json.dumps(record, separators=(",", ":"), allow_nan=False).encode() + b"\n"
     if len(content) > MAX_PRIVATE_RECORD_BYTES:
         raise ValueError("Private recovery record exceeds its bound")
@@ -135,6 +135,9 @@ def write_private(path, record, *, directory=None, create=False):
     try:
         with os.fdopen(descriptor, "wb") as stream:
             stream.write(content)
+            if gid is not None:
+                os.fchown(stream.fileno(), -1, gid)
+                os.fchmod(stream.fileno(), 0o640)
             stream.flush()
             os.fsync(stream.fileno())
         if create:

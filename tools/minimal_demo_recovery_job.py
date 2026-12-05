@@ -437,12 +437,13 @@ class JobObserver:
     def capture(
         self, peer: socket.socket, readiness_deadline_ns: int, deadline_ns: int,
         retain: Callable[[JobCapture], None],
-        *, armed: Callable[[JobCapture], None] | None = None,
+        *, armed: Callable[[JobCapture], int | None] | None = None,
     ) -> JobCapture:
         """Answer the existing FD-7 handshake and retain the independent watch UID.
 
         Run concurrently with provider configure. The caller preflights the installed
         capabilities and starts configure with the other anonymous stream endpoint.
+        The armed callback can tighten the launch deadline to the provider cutoff.
         """
         ready_ns = min(readiness_deadline_ns, deadline_ns)
         pending = None
@@ -485,7 +486,9 @@ class JobObserver:
                 peer.sendall(record)
                 pending = capture
                 if armed is not None:
-                    armed(capture)
+                    cutoff = armed(capture)
+                    if cutoff is not None:
+                        deadline_ns = min(deadline_ns, cutoff)
                 uid = self._added_job(watch, deadline_ns)
                 _remaining(deadline_ns)
                 capture = replace(capture, job_uid=uid)

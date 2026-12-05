@@ -145,9 +145,29 @@ the four read identities used by that attempt. Include the exact nonpersisted
 `authentication.k8s.io/v1/selfsubjectreviews` checks if the service authenticates
 its read roles during a measured window. Time every invocation at the operator boundary.
 Require an active execution verdict and pending projection promptly while the
-Job runs. After terminal execution, the first eligible GET must dispatch
-strictly after Job verification. First qualify the injected fault against the
-Python recovery reader in isolation on the same Pod and exact property, with the
+Job runs.
+
+For automated terminal timing in the normal case, Operations may set
+`normalCompletionSignal` to `true` in the private configuration. Use a fresh
+socket directory under Operations custody with operator group traversal. The
+same `--prepare` process retains the original watch capture, then uses its
+scoped reads to observe the exact Job and sole Pod. It stops at the fixed
+launch cutoff plus the reviewed Job and termination allowances, with at least
+15 seconds reserved on the original reader.
+
+The normal qualification arrangement waits for the Operations-owned
+`normal-job-terminal.json` beside the approved socket. The file is created
+once with mode 0640 and the approved operator group. The arrangement checks
+the target, attempt digest, reader binding, terminal state and
+`refreshStartBefore` timestamp, then invokes the existing refresh once as the
+operator and times it from that boundary. The signal schedules the refresh.
+The standard refresh independently verifies the original terminal execution
+and projection. Operations retains the Job and Pod UIDs in a separate
+mode-0600 `normal-job-terminal-evidence.json` in `evidenceDirectory`.
+
+The first eligible protected GET must dispatch strictly after the timed
+refresh's own terminal Job verification. First qualify the injected fault
+against the Python recovery reader in isolation on the same Pod and exact property, with the
 Job gate closed, writer fence held, unchanged Gateway route and verified TLS.
 Witness an initial HTTPS 200, a real response still outstanding at the deadline,
 and a fresh HTTPS 200 after release. The prior curl and Compose results cover

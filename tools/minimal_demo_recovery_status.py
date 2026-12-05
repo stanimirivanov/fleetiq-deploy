@@ -4,7 +4,7 @@ import argparse
 import base64
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -15,9 +15,11 @@ import time
 
 from tools.minimal_demo_recovery_io import (
     bounded_child, bounded_output, decode_record, locked_capture, open_private,
-    read_private, read_private_bytes, trusted_parent, write_private,
+    read_private, read_private_bytes, remaining, trusted_parent, write_private,
 )
-from tools.minimal_demo_recovery_job import ApprovedJob, JobCapture, JobObserver, KubectlRead, UUID
+from tools.minimal_demo_recovery_job import (
+    ApprovedJob, ExecutionObservation as JobExecution, JobCapture, JobObserver, KubectlRead, UUID,
+)
 from tools.minimal_demo_recovery_projection import ProjectionWindow, ReaderBinding, ReaderEndpoint, observe_projection
 from tools.minimal_demo_refresh_service import ExecutionObservation, RefreshBinding, RefreshReceipt, RefreshService
 
@@ -41,16 +43,23 @@ WRITERS = (
 OPTIONAL_ANALYTICS = ("analytics-worker", "alertmanager")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 DNS_NAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+NORMAL_SIGNAL = "normal-job-terminal.json"
+NORMAL_EVIDENCE = "normal-job-terminal-evidence.json"
 
 
-def _utc():
-    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+def _utc(value=None):
+    return (value or datetime.now(timezone.utc)).isoformat().replace("+00:00", "Z")
 
 
 def _stamp(value):
     if not isinstance(value, str) or not value.endswith("Z"):
         raise ValueError("A UTC evidence timestamp is required")
     return datetime.fromisoformat(value)
+
+
+def _deadline_at(stamp):
+    tick = time.monotonic_ns()
+    return tick + int((stamp - datetime.now(timezone.utc)).total_seconds() * 1_000_000_000)
 
 
 def _digest(record):
@@ -116,6 +125,9 @@ class RehearsalStatus:
             item["value"] for item in operation["podSpec"]["containers"][0]["env"]
             if item["name"] == "FLEETIQ_PROJECTION_REBUILD_TENANT"
         ]
+        normal_signal = config.get("normalCompletionSignal", False)
+        if type(normal_signal) is not bool or (normal_signal and tenant != "tenant-recovery-normal"):
+            raise ValueError("The completion signal is only for the normal rehearsal case")
         self.property_path = f"/api/v1/tenants/{tenant}/assets/asset/properties/electrical.voltage/versions/1/current"
         reader = config["reader"]
         reader_name = f"fleetiq-projection-reader-attempt-{SYNTHETIC_TENANTS[tenant]}"
@@ -203,6 +215,11 @@ class RehearsalStatus:
             capture = self.get_capture()
         except FileNotFoundError:
             return ExecutionObservation("unverified")
+        result = self.observe_original_job(capture, deadline)
+        observed_at = _utc() if result.state in ("running", "exited-zero", "exited-nonzero") else None
+        return ExecutionObservation(result.state, observed_at)
+
+    def observe_original_job(self, capture, deadline):
         path = self.config["podCapture"]
         binding = self.binding.record() | {"jobUid": capture.job_uid}
         try:
@@ -211,13 +228,18 @@ class RehearsalStatus:
             pod_uid = None
         else:
             if not isinstance(record.get("podUid"), str) or record != binding | {"podUid": record["podUid"]}:
-                return ExecutionObservation("unverified")
+                return JobExecution("unverified")
             pod_uid = record["podUid"]
         result = self.observer.observe(capture, deadline, original_pod_uid=pod_uid)
         if pod_uid is None and result.pod_uid is not None:
-            write_private(path, binding | {"podUid": result.pod_uid}, create=True)
-        observed_at = _utc() if result.state in ("running", "exited-zero", "exited-nonzero") else None
-        return ExecutionObservation(result.state, observed_at)
+            original = binding | {"podUid": result.pod_uid}
+            try:
+                write_private(path, original, create=True)
+            except FileExistsError:
+                # The concurrent refresh may have independently retained the same Pod.
+                if read_private(path) != original:
+                    return JobExecution("unverified")
+        return result
 
     def verify_account(self, deadline):
         namespace = self.reader_binding.namespace
@@ -397,7 +419,7 @@ def _preflight(status, deadline, *, startup_allowance=0):
     status.verify_account(deadline)
     status.verify_status_grant(deadline)
     installed = status.verify_installed_state(deadline)
-    status.endpoint.verify_lifetime(
+    reader_expires = status.endpoint.verify_lifetime(
         deadline, datetime.now(timezone.utc), status.approved.launch_window_seconds + startup_allowance,
     )
     clock, evidence = status.endpoint.read(deadline)
@@ -411,7 +433,7 @@ def _preflight(status, deadline, *, startup_allowance=0):
         "observedTick": now,
         "observation": asdict(before),
         "installedEvidenceSha256": installed,
-    }
+    }, reader_expires
 
 
 def _provider_command(status, deadline):
@@ -543,12 +565,10 @@ def _qualified_delegation_profile(status):
     return RECOVERY_PROFILE
 
 
-def prepare(status):
-    """Run provider configure on FD 7 and publish its bounded private handoff."""
-    if status.provider_revision != PROVIDER or _qualified_delegation_profile(status) != RECOVERY_PROFILE:
-        raise ValueError("Preparation requires the pinned provider and the qualified delegation closure audit policy")
+def _prepare_capture(status, *, stop_at_cutoff):
     path = Path(status.config["jobCapture"])
     evidence = Path(status.config["evidenceDirectory"])
+    launch_cutoff = None
     with locked_capture(path) as directory:
         try:
             os.stat(path.name, dir_fd=directory, follow_symlinks=False)
@@ -559,7 +579,7 @@ def prepare(status):
         start = time.monotonic_ns()
         gate = start + 30_000_000_000
         watch = gate + status.approved.launch_window_seconds * 1_000_000_000
-        _preflight(status, gate, startup_allowance=30)
+        _, reader_expires = _preflight(status, gate, startup_allowance=30)
         command = _provider_command(status, gate)
         observer, peer = socket.socketpair()
         with observer, peer, bounded_child(command, gate, descriptors=((peer.fileno(), 7),), provider=True) as process:
@@ -568,15 +588,74 @@ def prepare(status):
             def retain(capture):
                 initial = capture.job_uid is None
                 if initial:
-                    baseline = _preflight(status, gate)
+                    baseline, _ = _preflight(status, gate)
                     write_private(evidence / "projection-before.json", baseline, create=True)
                 write_private(path, asdict(capture), directory=directory, create=initial)
 
             def armed(capture):
+                nonlocal launch_cutoff
                 handoff = _handoff(status, capture, process.output(8192, gate))
+                launch_cutoff = _stamp(handoff["launchCutoff"])
                 write_private(evidence / "configure-handoff.json", handoff, create=True)
+                return _deadline_at(launch_cutoff) if stop_at_cutoff else None
 
-            status.observer.capture(observer, gate, watch, retain, armed=armed)
+            capture = status.observer.capture(observer, gate, watch, retain, armed=armed)
+    return capture, launch_cutoff, reader_expires
+
+
+def _signal_normal_completion(status, capture, cutoff, reader_expires, signal, directory):
+    job_seconds = status.approved.deadline_seconds + status.approved.pod_spec["terminationGracePeriodSeconds"]
+    # Leave the operator the full refresh budget within the original reader lifetime.
+    refresh_start_before = min(cutoff + timedelta(seconds=job_seconds), reader_expires - timedelta(seconds=15))
+    deadline = _deadline_at(refresh_start_before)
+    while True:
+        remaining(deadline)
+        result = status.observe_original_job(capture, deadline)
+        if result.state in {"exited-zero", "exited-nonzero"}:
+            break
+        time.sleep(min(0.5, remaining(deadline)))
+
+    observed_at = datetime.now(timezone.utc)
+    status.verify_account(deadline)
+    if status.endpoint.expires_at(deadline) != reader_expires:
+        raise ValueError("The original reader lifetime changed after preparation")
+    remaining(deadline)
+    if datetime.now(timezone.utc) >= refresh_start_before:
+        raise TimeoutError("The original reader cannot cover a terminal refresh")
+    record = status.binding.record() | {
+        "readerPodUid": status.reader_binding.uid,
+        "readerServiceAccountUid": status.config["reader"]["serviceAccountUid"],
+        "execution": result.state,
+        "observedAt": _utc(observed_at),
+        "refreshStartBefore": _utc(refresh_start_before),
+    }
+    evidence = Path(status.config["evidenceDirectory"]) / NORMAL_EVIDENCE
+    write_private(evidence, record | {"jobUid": result.job_uid, "podUid": result.pod_uid}, create=True)
+    remaining(deadline)
+    write_private(signal, record, directory=directory, create=True, gid=status.config["operatorGid"])
+
+
+def prepare(status):
+    """Run provider configure on FD 7 and optionally signal the original normal Job's completion."""
+    if status.provider_revision != PROVIDER or _qualified_delegation_profile(status) != RECOVERY_PROFILE:
+        raise ValueError("Preparation requires the pinned provider and the qualified delegation closure audit policy")
+    if not status.config.get("normalCompletionSignal", False):
+        _prepare_capture(status, stop_at_cutoff=False)
+        return
+    socket_path = Path(status.config["socket"])
+    gid = status.config["operatorGid"]
+    if socket_path.name == NORMAL_SIGNAL or type(gid) is not int or not 0 <= gid < 2**32 - 1:
+        raise ValueError("The normal completion signal requires the reviewed operator socket and group")
+    signal = socket_path.with_name(NORMAL_SIGNAL)
+    with trusted_parent(signal) as directory:
+        try:
+            os.stat(signal.name, dir_fd=directory, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise ValueError("The normal completion signal already exists")
+        capture, launch_cutoff, reader_expires = _prepare_capture(status, stop_at_cutoff=True)
+        _signal_normal_completion(status, capture, launch_cutoff, reader_expires, signal, directory)
 
 
 def replay_watch(status):
