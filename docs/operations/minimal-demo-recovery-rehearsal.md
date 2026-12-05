@@ -13,9 +13,28 @@ comparison remain pending.
 ## Operations preparation
 
 Use the [registered recovery profile][registered] with provider revision
-`68654948090b3407829732d2834f3b138a4a89dd`. Review and approve the exact saved
-plan before apply. Reserve the existing owner Workflow templates and the
-synthetic Batch CREATE and metadata-only audit scopes before bootstrap.
+`e63865a8b02074ebc979b15e270c7b627e6fa64e`. Set `audit.delegationClosure` to
+`true` in the reviewed declaration. Review and approve the exact saved plan and
+its native audit policy before apply. Reserve the existing owner Workflow
+templates before bootstrap. Choose neutral witness namespaces for
+`audit.namespace` and `audit.jobCreatorNamespace` outside the consumer's
+`apps`, `data`, `demo-support` and `demo-operations` namespaces. Set
+`audit.metadataUsers` before saving the plan. Include the neutral reader and
+all five FleetIQ read identities.
+
+- `system:serviceaccount:<audit.namespace>:neutral-reader`
+- `system:serviceaccount:<consumer>-apps:recovery-clock-witness`
+- `system:serviceaccount:<consumer>-data:recovery-job-observer`
+- `system:serviceaccount:<consumer>-data:recovery-job-pod-witness`
+- `system:serviceaccount:<consumer>-apps:fleetiq-projection-reader-attempt-01-status`
+- `system:serviceaccount:<consumer>-apps:fleetiq-projection-reader-attempt-02-status`
+
+Each attempt uses the three shared read identities and its own reader-status
+ServiceAccount. The consumer Job lives in `<consumer>-data` and its launcher
+ServiceAccount lives in `<consumer>-demo-operations`. The first audit rule
+captures native Job CREATE and PATCH requests and responses in
+`<consumer>-data` before the scoped per-user metadata rule. Keep credentials
+and tenant data out of audited Jobs.
 Retain the provider handoff and freeze the installation release while the
 attempt is active. Follow the [installed reader procedure][reader] for the
 writer fence, database authority, TokenReview mapping, verified Gateway route,
@@ -28,13 +47,21 @@ Use `attempt-01` and `attempt-02` for the separate scoped status grants.
 
 Keep the Operations configuration in a private mode-0600 file. Set
 `registeredHandoff` to the verified provider `substrate-qualification.json`,
+`auditPolicy` to a mode-0600 copy of the exact saved `audit-policy.json` bytes,
 `operation` to the unchanged carrier `operation.json`, and `attemptDigest`
-to the provider operation digest's 64 hexadecimal digits. Use the approved
-operator's Linux `operatorUid` and restricted `operatorGid`. Bind `apiServer`
-and `publicCaSha256` to the registered loopback API and its public CA bytes.
-Supply the pinned `kubectl` executable and four distinct, self-contained `kubeconfigs`. Use embedded credentials and
-CA data in private mode-0600 files. The service refuses executable auth
-plugins, impersonation, external credential paths and TLS overrides.
+to the provider operation digest's 64 hexadecimal digits. Preparation compares
+the policy to the qualified handoff's digest and exact ordered scope. For an
+existing attempt, keep the original qualified handoff and audit policy to read
+its status and record withdrawal. Use the approved operator's Linux
+`operatorUid` and restricted `operatorGid`. Bind `apiServer` and
+`publicCaSha256` to the registered loopback API and its public CA bytes.
+Supply the pinned `kubectl` executable and four distinct, self-contained
+`kubeconfigs`. Use embedded credentials and CA data in private mode-0600
+files. The service refuses executable auth plugins, impersonation, external
+credential paths and TLS overrides.
+If the worker reports a local kind import alias in the Pod's image ID, record
+the exact `runtimeKindImportAlias` from the worker image inventory. It must
+carry the digest of the image pinned in the unchanged Job carrier.
 
 | Config key | Reviewed Kubernetes identity |
 | --- | --- |
@@ -57,14 +84,17 @@ with `readerPodUid`, `readerServiceAccountUid` and the exact `propertyPath`.
 Set the witness `reviewedAt` UTC time and `cnpgCluster` name. The `objects` map
 binds each exact Kubernetes GET path to its reviewed `uid` and `specSha256`.
 Compute each fingerprint from UTF-8 JSON over just the live object's `spec`,
-with sorted keys and compact separators. Include the ten maintenance
-Deployments, the protected observer Deployment and HTTPRoute, the exact
-CloudNativePG Cluster and the observer's two Cilium policies. Use the reviewed
-`workers-maintenance` render for this disposable fixture. It supplies all eight
-worker and router Deployment objects at zero, even when analytics and archive
-are disabled. The status path requires those objects and has only named GET
-access. An installation where those controller objects are omitted is outside
-this rehearsal. Retain the independent `writerFence` controls
+with sorted keys and compact separators. Include the ten maintenance Deployment
+paths, the protected observer Deployment and HTTPRoute, the exact CloudNativePG
+Cluster and the observer's two Cilium policies. Use the reviewed
+`workers-maintenance` render. For this disposable fixture with analytics
+disabled, omit the `fleetiq-analytics-worker` and `fleetiq-alertmanager`
+Deployments to leave one slot for the observer and one for the provider
+admission probe. Record `{ "kind": "absent" }` for each omitted Deployment only
+after a named GET returns 404 and the witness confirms that its Pods and
+database sessions are absent. The status service rechecks both names with its
+scoped GET grant. Every other maintenance Deployment requires an observed zero
+replica count. Retain the independent `writerFence` controls
 `routineLaunchesFenced`, `oldWriterPodsGone` and `oldWriterSessionsGone` from
 the existing maintenance witness. Retain the witnessed `cnpgAccess` over the dedicated
 `fleetiq_rebuild_current_observer` role. Record `protectedReadAllowed`,
@@ -111,13 +141,35 @@ just kind delegation "$TARGET" refresh "$ATTEMPT_SHA256"
 
 The witness independently records the accepted CREATE UID, correlates it to
 the retained watched UID and sole owned Pod, and checks the audit interval for
-all four read identities. Include the exact nonpersisted
+the four read identities used by that attempt. Include the exact nonpersisted
 `authentication.k8s.io/v1/selfsubjectreviews` checks if the service authenticates
 its read roles during a measured window. Time every invocation at the operator boundary.
 Require an active execution verdict and pending projection promptly while the
-Job runs. After terminal execution, the first eligible GET must dispatch
-strictly after Job verification. First qualify the injected fault against the
-Python recovery reader in isolation on the same Pod and exact property, with the
+Job runs.
+
+For automated terminal timing in the normal case, Operations may set
+`normalCompletionSignal` to `true` in the private configuration. Use a fresh
+socket directory under Operations custody with operator group traversal. The
+same `--prepare` process retains the original watch capture, including Jobs
+accepted before the launch cutoff that appear later within the bounded watch
+window. It then uses scoped reads to observe the exact Job and sole Pod.
+Terminal observation stops at the fixed launch cutoff plus the reviewed Job
+and termination allowances, with at least 15 seconds reserved on the original
+reader.
+
+The normal qualification arrangement waits for the Operations-owned
+`normal-job-terminal.json` beside the approved socket. The file is created
+once with mode 0640 and the approved operator group. The arrangement checks
+the target, attempt digest, reader binding, terminal state and
+`refreshStartBefore` timestamp, then invokes the existing refresh once as the
+operator and times it from that boundary. The signal schedules the refresh.
+The standard refresh independently verifies the original terminal execution
+and projection. Operations retains the Job and Pod UIDs in a separate
+mode-0600 `normal-job-terminal-evidence.json` in `evidenceDirectory`.
+
+The first eligible protected GET must dispatch strictly after the timed
+refresh's own terminal Job verification. First qualify the injected fault
+against the Python recovery reader in isolation on the same Pod and exact property, with the
 Job gate closed, writer fence held, unchanged Gateway route and verified TLS.
 Witness an initial HTTPS 200, a real response still outstanding at the deadline,
 and a fresh HTTPS 200 after release. The prior curl and Compose results cover
@@ -134,15 +186,27 @@ and ServiceAccount, Job UID, launch cutoff, terminal tick, dispatch and
 completion to the attempt. A stalled observation can retain its dispatch
 without a completion.
 
-Use the existing provider unused-or-terminal owner withdrawal. The independent
-witness verifies removal of the original status RoleBinding and denial of its
-exact named Pod and Pod-log reads. Set `providerWithdrawalReceipt` to the
-provider's completed private withdrawal receipt. Set `statusWithdrawalEvidence`
+Use the existing [provider owner withdrawal][withdrawal] for an unused or
+terminal attempt. After cutoff, the provider can close an audited attempt
+without an accepted Job and publish a completed v2 receipt. Retain the original
+target, operation and private proof under Operations custody if the provider
+leaves the attempt unresolved. The recorder binds the completed receipt to
+the exact attempt and the qualified audit policy bytes. It checks the closure
+interval and available captured Job evidence. If the original configure
+handoff was retained, the audit interval must match its cutoff and start in
+or before the recorded second of launcher binding creation. If configure
+was interrupted before publishing the handoff, the completed provider summary
+and independent witness can establish withdrawal. The witness verifies
+removal of the original status RoleBinding and
+denial of its exact named Pod and Pod-log reads. Set `providerWithdrawalReceipt`
+to the provider's completed private withdrawal receipt. Set `statusWithdrawalEvidence`
 to the witness record with the same reader and attempt binding as preflight.
 Include the status `principal`, `namespace`, exact `roleBinding` name and
 `roleBindingUid`, `roleBindingRemoved`, `namedPodGetDenied`,
-`namedPodLogGetDenied`, `providerReceiptSha256` computed over the provider
-record's canonical JSON and the verified UTC `withdrawnAt`.
+`namedPodLogGetDenied`, `providerReceiptSha256` computed over the entire provider
+record's UTF-8 JSON with sorted keys and compact separators, and the verified UTC
+`withdrawnAt`. The v2 receipt's `auditInterval.proofDigest` identifies the provider's
+private proof manifest separately.
 
 ```bash
 python3 -B -m tools.minimal_demo_recovery_status --record-withdrawal "$REVIEWED_CONFIG"
@@ -155,7 +219,8 @@ with [#138][baseline]. Rehearsal results and cutover stay open until the
 complete installed evidence and separately approved target retirement are
 recorded.
 
-[registered]: https://github.com/stanimirivanov/k8s-infrastructure/blob/68654948090b3407829732d2834f3b138a4a89dd/docs/registered-kind-targets.md#qualify-a-disposable-recovery-target
-[refresh]: https://github.com/stanimirivanov/k8s-infrastructure/blob/68654948090b3407829732d2834f3b138a4a89dd/docs/minimal-delegation.md#registered-read-only-refresh
+[registered]: https://github.com/stanimirivanov/k8s-infrastructure/blob/e63865a8b02074ebc979b15e270c7b627e6fa64e/docs/registered-kind-targets.md#qualify-a-disposable-recovery-target
+[refresh]: https://github.com/stanimirivanov/k8s-infrastructure/blob/e63865a8b02074ebc979b15e270c7b627e6fa64e/docs/minimal-delegation.md#registered-read-only-refresh
+[withdrawal]: https://github.com/stanimirivanov/k8s-infrastructure/blob/e63865a8b02074ebc979b15e270c7b627e6fa64e/docs/minimal-delegation.md#close-an-expired-registered-attempt
 [reader]: minimal-demo-projected-reader.md
 [baseline]: https://github.com/stanimirivanov/fleetiq-deploy/issues/138

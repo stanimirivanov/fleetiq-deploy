@@ -13,6 +13,13 @@ import stat
 import time
 
 
+MAX_PRIVATE_RECORD_BYTES = 65_536
+
+
+class _TwoPrivateLinks(PermissionError):
+    """The file could still have its temporary link from create-only publication."""
+
+
 def remaining(deadline):
     seconds = (deadline - time.monotonic_ns()) / 1_000_000_000
     if seconds <= 0:
@@ -69,18 +76,20 @@ def locked_capture(path):
             os.close(descriptor)
 
 
-def open_private(path, directory, *, maximum=65_536):
+def open_private(path, directory, *, maximum=MAX_PRIVATE_RECORD_BYTES):
     descriptor = os.open(
         Path(path).name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory,
     )
     try:
         info = os.fstat(descriptor)
         if (
-            not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            not stat.S_ISREG(info.st_mode) or info.st_nlink not in (1, 2)
             or info.st_uid not in (0, os.geteuid()) or info.st_mode & 0o7077
             or info.st_size > maximum
         ):
             raise PermissionError("Untrusted private recovery file")
+        if info.st_nlink == 2:
+            raise _TwoPrivateLinks("Untrusted private recovery file")
         return descriptor
     except BaseException:
         os.close(descriptor)
@@ -101,23 +110,42 @@ def decode_record(payload):
     return value
 
 
-def read_private(path, *, directory=None):
+def read_private_bytes(path, *, directory=None):
+    """Read the exact bounded bytes of a file under Operations custody."""
     if directory is None:
         with trusted_parent(path) as parent:
-            return read_private(path, directory=parent)
+            return read_private_bytes(path, directory=parent)
     with os.fdopen(open_private(path, directory), "rb") as stream:
-        content = stream.read(65_537)
-    if len(content) > 65_536:
+        content = stream.read(MAX_PRIVATE_RECORD_BYTES + 1)
+    if len(content) > MAX_PRIVATE_RECORD_BYTES:
         raise ValueError("Private recovery record exceeds its bound")
-    return decode_record(content)
+    return content
 
 
-def write_private(path, record, *, directory=None, create=False):
+def read_private(path, *, directory=None, publication_deadline=None):
+    """Optionally wait briefly for a concurrent create to detach its temporary link."""
+    if publication_deadline is not None:
+        publication_deadline = min(publication_deadline, time.monotonic_ns() + 250_000_000)
+    while True:
+        try:
+            return decode_record(read_private_bytes(path, directory=directory))
+        except _TwoPrivateLinks:
+            if publication_deadline is None:
+                raise
+            wait = (publication_deadline - time.monotonic_ns()) / 1_000_000_000
+            if wait <= 0:
+                raise
+            time.sleep(min(0.01, wait))
+
+
+def write_private(path, record, *, directory=None, create=False, gid=None, before_publish=None):
     if directory is None:
         with trusted_parent(path) as parent:
-            return write_private(path, record, directory=parent, create=create)
+            return write_private(
+                path, record, directory=parent, create=create, gid=gid, before_publish=before_publish,
+            )
     content = json.dumps(record, separators=(",", ":"), allow_nan=False).encode() + b"\n"
-    if len(content) > 65_536:
+    if len(content) > MAX_PRIVATE_RECORD_BYTES:
         raise ValueError("Private recovery record exceeds its bound")
     temporary = f".recovery-{secrets.token_hex(16)}"
     descriptor = os.open(
@@ -127,8 +155,13 @@ def write_private(path, record, *, directory=None, create=False):
     try:
         with os.fdopen(descriptor, "wb") as stream:
             stream.write(content)
+            if gid is not None:
+                os.fchown(stream.fileno(), -1, gid)
+                os.fchmod(stream.fileno(), 0o640)
             stream.flush()
             os.fsync(stream.fileno())
+        if before_publish is not None:
+            before_publish()
         if create:
             os.link(temporary, leaf, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
             os.unlink(temporary, dir_fd=directory)
@@ -161,21 +194,21 @@ class BoundedChild:
         remaining(deadline)
         return status
 
-    def chunk(self, size, deadline):
+    def chunk(self, size, deadline, *, check=True):
         poller = select.poll()
         poller.register(self.stdout, select.POLLIN | select.POLLERR | select.POLLHUP | select.POLLNVAL)
         if not poller.poll(math.ceil(remaining(deadline) * 1000)):
             raise TimeoutError("Recovery subprocess exceeded its deadline")
         content = os.read(self.stdout, min(65_536, size))
-        if not content and self.wait(deadline) != 0:
+        if not content and self.wait(deadline) != 0 and check:
             raise OSError("Recovery subprocess did not complete successfully")
         remaining(deadline)
         return content
 
-    def output(self, maximum, deadline):
+    def output(self, maximum, deadline, *, check=True):
         result = bytearray()
         while len(result) <= maximum:
-            chunk = self.chunk(maximum + 1 - len(result), deadline)
+            chunk = self.chunk(maximum + 1 - len(result), deadline, check=check)
             if not chunk:
                 return bytes(result)
             result.extend(chunk)
@@ -218,8 +251,8 @@ class BoundedChild:
 
 
 @contextmanager
-def bounded_child(argv, deadline, *, descriptors=(), provider=False):
-    """Separate process session, private bounded stdout and discarded stderr."""
+def bounded_child(argv, deadline, *, descriptors=(), provider=False, capture_diagnostics=False):
+    """Use a separate process session and keep command output private."""
     remaining(deadline)
     with open(os.devnull, "rb+") as null:
         stdout, output = os.pipe2(os.O_CLOEXEC)
@@ -229,7 +262,7 @@ def bounded_child(argv, deadline, *, descriptors=(), provider=False):
                 (os.POSIX_SPAWN_CLOSE, stdout),
                 (os.POSIX_SPAWN_DUP2, null.fileno(), 0),
                 (os.POSIX_SPAWN_DUP2, output, 1),
-                (os.POSIX_SPAWN_DUP2, null.fileno(), 2),
+                (os.POSIX_SPAWN_DUP2, output if capture_diagnostics else null.fileno(), 2),
             ]
             for source, target in descriptors:
                 duplicate = fcntl.fcntl(source, fcntl.F_DUPFD_CLOEXEC, 10)
