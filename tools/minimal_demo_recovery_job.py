@@ -24,6 +24,7 @@ INITIAL_EVENTS_END = "k8s.io/initial-events-end"
 TARGET_PATH = "/api/v1/namespaces/kube-system"
 NS_PER_SECOND = 1_000_000_000
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
+KIND_IMPORT_REPOSITORY = re.compile(r"docker\.io/library/import-[0-9]{4}-[0-9]{2}-[0-9]{2}")
 DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 RESOURCE_VERSION = re.compile(r"[a-zA-Z0-9._:-]{1,253}")
 UUID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
@@ -167,6 +168,13 @@ class ApprovedJob:
             ):
                 raise UnverifiedJob("Unexpected rebuild-current invocation")
             _validate(re.compile(r"[a-zA-Z0-9/_.:-]+@sha256:[a-f0-9]{64}"), container["image"])
+            security = container.get("securityContext", {})
+            if not isinstance(security, dict) or set(security) - {"runAsUser", "runAsGroup", "readOnlyRootFilesystem"}:
+                raise UnverifiedJob("Unexpected reviewed rebuild-current container security context")
+            # The pinned provider adds these restrictions to the reviewed carrier.
+            container["securityContext"] = {
+                **security, "allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]},
+            }
 
             launcher = "demo-launch-" + approved_digest.removeprefix("sha256:")[:24]
             pod.update(
@@ -317,6 +325,7 @@ class JobObserver:
         self, approved: ApprovedJob, target_reader: JobRead,
         job_reader: JobWatchRead, pod_reader: JobRead, *,
         runtime_image_config_digest: str | None = None,
+        runtime_kind_import_alias: str | None = None,
     ) -> None:
         if target_reader is job_reader or target_reader is pod_reader or job_reader is pod_reader:
             raise ValueError("Use separate target, Job observer and Pod witness read clients")
@@ -330,6 +339,14 @@ class JobObserver:
         self._runtime_image_ids = {_repo_digest(container["image"])}
         if runtime_image_config_digest is not None:
             self._runtime_image_ids.add(_validate(DIGEST, runtime_image_config_digest))
+        if runtime_kind_import_alias is not None:
+            if not isinstance(runtime_kind_import_alias, str):
+                raise UnverifiedJob("The reviewed kind alias must be an image reference")
+            repository, _, digest = runtime_kind_import_alias.partition("@")
+            _validate(KIND_IMPORT_REPOSITORY, repository)
+            if digest != container["image"].rsplit("@", 1)[1]:
+                raise UnverifiedJob("The reviewed kind alias must carry the approved image digest")
+            self._runtime_image_ids.add(runtime_kind_import_alias)
 
     def _verify_target(self, deadline_ns: int) -> None:
         target = self._target_reader.get(TARGET_PATH, deadline_ns)
@@ -426,6 +443,7 @@ class JobObserver:
 
         Run concurrently with provider configure. The caller preflights the installed
         capabilities and starts configure with the other anonymous stream endpoint.
+        Keep watching after the provider cutoff because an accepted Job can appear later.
         """
         ready_ns = min(readiness_deadline_ns, deadline_ns)
         pending = None
@@ -557,7 +575,7 @@ class JobObserver:
         metadata = pod["metadata"]
         owner, = metadata.get("ownerReferences", [])
         if (
-            pod.get("apiVersion") != "v1" or pod.get("kind") != "Pod"
+            pod.get("apiVersion", "v1") != "v1" or pod.get("kind", "Pod") != "Pod"
             or metadata.get("namespace") != self.approved.namespace
             or metadata.get("deletionTimestamp")
             or (owner.get("apiVersion"), owner.get("kind"), owner.get("name"), owner.get("uid"))
@@ -715,7 +733,7 @@ class KubectlRead:
         self.kubeconfig_fd = kubeconfig_fd
 
     @contextmanager
-    def _open(self, path: str, deadline_ns: int) -> Iterator[_KubectlOutput]:
+    def _open(self, path: str, deadline_ns: int, *, capture_diagnostics=False) -> Iterator[_KubectlOutput]:
         if not path.startswith(("/api/", "/apis/")) or any(ord(char) < 33 for char in path):
             raise ValueError("Kubernetes reads require an absolute Kubernetes API path")
         timeout_ms = math.ceil(_remaining(deadline_ns) * 1000)
@@ -725,7 +743,9 @@ class KubectlRead:
         ]
         descriptors = () if self.kubeconfig_fd is None else ((self.kubeconfig_fd, 8),)
         try:
-            with bounded_child(command, deadline_ns, descriptors=descriptors) as process:
+            with bounded_child(
+                command, deadline_ns, descriptors=descriptors, capture_diagnostics=capture_diagnostics,
+            ) as process:
                 yield _KubectlOutput(process, deadline_ns)
         except TimeoutError:
             raise
@@ -735,6 +755,20 @@ class KubectlRead:
     def get(self, path: str, deadline_ns: int) -> dict:
         with self._open(path, deadline_ns) as output:
             return _parse_object(output.document(deadline_ns))
+
+    def deployment_absent(self, namespace: str, name: str, deadline_ns: int) -> bool:
+        _validate(DNS_LABEL, namespace)
+        _validate(DNS_LABEL, name)
+        path = f"/apis/apps/v1/namespaces/{namespace}/deployments/{name}"
+        with self._open(path, deadline_ns, capture_diagnostics=True) as output:
+            result = output.process.output(2 * 1024 * 1024, deadline_ns, check=False)
+            status = output.process.wait(deadline_ns)
+        if status == 0:
+            return False
+        not_found = f'Error from server (NotFound): deployments.apps "{name}" not found\n'.encode()
+        if status == 1 and result == not_found:
+            return True
+        raise ReadUnavailable("Could not verify the named Deployment is absent")
 
     def text(self, path: str, deadline_ns: int) -> str:
         with self._open(path, deadline_ns) as output:

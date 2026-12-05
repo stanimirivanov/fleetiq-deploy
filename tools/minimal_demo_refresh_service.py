@@ -288,12 +288,14 @@ class RefreshReceipt:
             })
         return None
 
-    def withdraw(self, withdrawn_at: str) -> None:
+    def withdraw(self, withdrawn_at: str, *, without_accepted_job: bool = False) -> None:
         """Record withdrawal already verified by the authorized Operations workflow."""
         if not _utc(withdrawn_at):
             raise ValueError("Invalid refresh withdrawal time")
         with locked_parent(self.path) as directory:
             previous = self._read(directory)
+            if without_accepted_job and previous is not None and previous["execution"]["verdict"] != "unresolved":
+                raise ValueError("Provider closure conflicts with verified execution")
             if previous is not None and previous["withdrawnAt"] is not None:
                 return
             record = previous if previous is not None else {

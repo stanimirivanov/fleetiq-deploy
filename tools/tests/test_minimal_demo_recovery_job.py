@@ -130,6 +130,9 @@ def job_and_pod():
     inputs["containers"][0].update({
         "terminationMessagePath": "/dev/termination-log", "terminationMessagePolicy": "File",
     })
+    inputs["containers"][0]["securityContext"].update({
+        "allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]},
+    })
     inputs["volumes"][0]["configMap"]["defaultMode"] = 420
     job = job_metadata()
     job.update({
@@ -253,6 +256,17 @@ class JobObserverTest(unittest.TestCase):
             "running", JOB_UID, POD_UID,
         ))
 
+    def test_core_pod_list_items_can_omit_type_metadata(self):
+        job, pod = job_and_pod()
+        del pod["apiVersion"]
+        del pod["kind"]
+        capture = self.set_live_resources(job, pod)
+
+        self.assertEqual(self.observer.observe(capture, deadline()).pod_uid, POD_UID)
+
+        pod["kind"] = "Service"
+        self.assertEqual(self.observer.observe(capture, deadline()).state, "unverified")
+
 
     def test_containerd_tag_is_display_metadata_and_runtime_id_still_binds_image(self):
         job, pod = job_and_pod()
@@ -270,6 +284,23 @@ class JobObserverTest(unittest.TestCase):
         )
         self.assertEqual(observer.observe(capture, deadline()).state, "running")
 
+    def test_only_the_reviewed_kind_import_alias_can_establish_execution(self):
+        job, pod = job_and_pod()
+        runtime_image = pod["status"]["containerStatuses"][0]
+        alias = "docker.io/library/import-2026-12-03@" + IMAGE.split("@", 1)[1]
+        runtime_image["imageID"] = alias
+        capture = self.set_live_resources(job, pod)
+        self.assertEqual(self.observer.observe(capture, deadline()).state, "unverified")
+        observer = JobObserver(
+            self.approved, self.target, self.jobs, self.pods, runtime_kind_import_alias=alias,
+        )
+        self.assertEqual(observer.observe(capture, deadline()).state, "running")
+        runtime_image["imageID"] = alias.replace("2026-12-03", "2026-12-04")
+        self.assertEqual(observer.observe(capture, deadline()).state, "unverified")
+        for invalid in (alias.replace("docker.io/library", "registry.local/fleetiq"), alias[:-1] + "b"):
+            with self.assertRaises(UnverifiedJob):
+                JobObserver(self.approved, self.target, self.jobs, self.pods, runtime_kind_import_alias=invalid)
+
 
     def test_same_owner_pod_replacement_cannot_replace_the_retained_pod_uid(self):
         job, pod = job_and_pod()
@@ -282,7 +313,7 @@ class JobObserverTest(unittest.TestCase):
         self.assertIsNone(execution.pod_uid)
 
     def test_changed_job_or_pod_cannot_establish_execution(self):
-        for changed in ("job UID", "Job input", "Pod owner", "Pod input", "runtime image", "extra Pod"):
+        for changed in ("job UID", "Job input", "Pod owner", "Pod input", "admitted security", "runtime image", "extra Pod"):
             with self.subTest(changed=changed):
                 job, pod = job_and_pod()
                 pods = [pod]
@@ -294,6 +325,8 @@ class JobObserverTest(unittest.TestCase):
                     pod["metadata"]["ownerReferences"][0]["controller"] = False
                 elif changed == "Pod input":
                     pod["spec"]["containers"][0]["env"][1]["value"] = "different-tenant"
+                elif changed == "admitted security":
+                    job["spec"]["template"]["spec"]["containers"][0]["securityContext"].pop("capabilities")
                 elif changed == "runtime image":
                     pod["status"]["containerStatuses"][0]["imageID"] = "sha256:" + "c" * 64
                 else:
@@ -435,6 +468,35 @@ class JobObserverTest(unittest.TestCase):
 
 
 class KubectlReadTest(unittest.TestCase):
+    def test_only_exact_raw_deployment_not_found_proves_absence(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            binary = Path(temporary, "kubectl")
+            binary.write_text(f"#!{sys.executable}\n" + """
+import sys
+args = sys.argv[1:]
+assert args[:4] == ['--kubeconfig', '/approved/private-config', '--context', 'reviewed']
+assert args[4].startswith('--request-timeout=')
+assert args[5:7] == ['get', '--raw']
+prefix = '/apis/apps/v1/namespaces/proof-apps/deployments/'
+assert len(args) == 8 and args[7].startswith(prefix)
+name = args[7][len(prefix):]
+if name == 'fleet-present':
+    print('{"kind":"Deployment"}')
+elif name == 'fleet-missing':
+    print(f'Error from server (NotFound): deployments.apps "{name}" not found', file=sys.stderr)
+    sys.exit(1)
+else:
+    print('Error from server (Forbidden)', file=sys.stderr)
+    sys.exit(1)
+""")
+            binary.chmod(0o700)
+            reader = KubectlRead(binary, "/approved/private-config", "reviewed")
+
+            self.assertTrue(reader.deployment_absent("proof-apps", "fleet-missing", deadline()))
+            self.assertFalse(reader.deployment_absent("proof-apps", "fleet-present", deadline()))
+            with self.assertRaises(OSError):
+                reader.deployment_absent("proof-apps", "fleet-denied", deadline())
+
     def test_explicit_context_and_bounded_raw_reads_and_streams(self):
         with tempfile.TemporaryDirectory() as temporary:
             binary = Path(temporary, "kubectl")

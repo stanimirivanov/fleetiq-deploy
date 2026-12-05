@@ -5,7 +5,7 @@ import re
 import time
 from dataclasses import asdict, dataclass, replace
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
 
@@ -147,15 +147,20 @@ class ReaderEndpoint:
             raise ValueError("Reader clock identity changed during observation")
         return clock, logs
 
-    def verify_lifetime(self, deadline, now, launch_window):
+    def expires_at(self, deadline):
         self._check_clock(deadline)
         pod = self._check_pod(deadline)
         started = datetime.fromisoformat(pod.get("status", {}).get("startTime", ""))
-        age = (now - started).total_seconds()
+        return started + timedelta(seconds=pod["spec"]["activeDeadlineSeconds"])
+
+    def verify_lifetime(self, deadline, now, launch_window):
+        expires = self.expires_at(deadline)
+        remaining = (expires - now).total_seconds()
         # The provider gates the launch, then allows a 300-second Job, 60 seconds
         # for termination and two 15-second refreshes on the original reader.
-        if not 0 <= age < 600 or 600 - age < launch_window + 300 + 60 + 30:
+        if not launch_window + 300 + 60 + 30 <= remaining <= 600:
             raise ValueError("Reader lifetime cannot cover the approved attempt")
+        return expires
 
 
 def _object(pairs):
