@@ -16,6 +16,10 @@ import time
 MAX_PRIVATE_RECORD_BYTES = 65_536
 
 
+class _TwoPrivateLinks(PermissionError):
+    """The file could still have its temporary link from create-only publication."""
+
+
 def remaining(deadline):
     seconds = (deadline - time.monotonic_ns()) / 1_000_000_000
     if seconds <= 0:
@@ -79,11 +83,13 @@ def open_private(path, directory, *, maximum=MAX_PRIVATE_RECORD_BYTES):
     try:
         info = os.fstat(descriptor)
         if (
-            not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            not stat.S_ISREG(info.st_mode) or info.st_nlink not in (1, 2)
             or info.st_uid not in (0, os.geteuid()) or info.st_mode & 0o7077
             or info.st_size > maximum
         ):
             raise PermissionError("Untrusted private recovery file")
+        if info.st_nlink == 2:
+            raise _TwoPrivateLinks("Untrusted private recovery file")
         return descriptor
     except BaseException:
         os.close(descriptor)
@@ -116,14 +122,28 @@ def read_private_bytes(path, *, directory=None):
     return content
 
 
-def read_private(path, *, directory=None):
-    return decode_record(read_private_bytes(path, directory=directory))
+def read_private(path, *, directory=None, publication_deadline=None):
+    """Optionally wait briefly for a concurrent create to detach its temporary link."""
+    if publication_deadline is not None:
+        publication_deadline = min(publication_deadline, time.monotonic_ns() + 250_000_000)
+    while True:
+        try:
+            return decode_record(read_private_bytes(path, directory=directory))
+        except _TwoPrivateLinks:
+            if publication_deadline is None:
+                raise
+            wait = (publication_deadline - time.monotonic_ns()) / 1_000_000_000
+            if wait <= 0:
+                raise
+            time.sleep(min(0.01, wait))
 
 
-def write_private(path, record, *, directory=None, create=False, gid=None):
+def write_private(path, record, *, directory=None, create=False, gid=None, before_publish=None):
     if directory is None:
         with trusted_parent(path) as parent:
-            return write_private(path, record, directory=parent, create=create, gid=gid)
+            return write_private(
+                path, record, directory=parent, create=create, gid=gid, before_publish=before_publish,
+            )
     content = json.dumps(record, separators=(",", ":"), allow_nan=False).encode() + b"\n"
     if len(content) > MAX_PRIVATE_RECORD_BYTES:
         raise ValueError("Private recovery record exceeds its bound")
@@ -140,6 +160,8 @@ def write_private(path, record, *, directory=None, create=False, gid=None):
                 os.fchmod(stream.fileno(), 0o640)
             stream.flush()
             os.fsync(stream.fileno())
+        if before_publish is not None:
+            before_publish()
         if create:
             os.link(temporary, leaf, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
             os.unlink(temporary, dir_fd=directory)

@@ -150,10 +150,12 @@ Job runs.
 For automated terminal timing in the normal case, Operations may set
 `normalCompletionSignal` to `true` in the private configuration. Use a fresh
 socket directory under Operations custody with operator group traversal. The
-same `--prepare` process retains the original watch capture, then uses its
-scoped reads to observe the exact Job and sole Pod. It stops at the fixed
-launch cutoff plus the reviewed Job and termination allowances, with at least
-15 seconds reserved on the original reader.
+same `--prepare` process retains the original watch capture, including Jobs
+accepted before the launch cutoff that appear later within the bounded watch
+window. It then uses scoped reads to observe the exact Job and sole Pod.
+Terminal observation stops at the fixed launch cutoff plus the reviewed Job
+and termination allowances, with at least 15 seconds reserved on the original
+reader.
 
 The normal qualification arrangement waits for the Operations-owned
 `normal-job-terminal.json` beside the approved socket. The file is created

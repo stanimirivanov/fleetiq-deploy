@@ -1,21 +1,25 @@
 """Operations custody and provider process tests. All command fixtures are local."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
 import socket
+import stat
 import sys
 import tempfile
+from threading import Barrier, Event
 import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from tools.minimal_demo_recovery_io import bounded_child, bounded_output, locked_capture, read_private, write_private
-from tools.minimal_demo_recovery_job import ApprovedJob, JobObserver
+from tools.minimal_demo_recovery_job import ApprovedJob, JobCapture, JobObserver
 from tools.minimal_demo_recovery_status import RehearsalStatus, WRITERS, _digest, prepare, record_withdrawal
 from tools.minimal_demo_refresh_service import RefreshBinding, RefreshReceipt
 from tools.tests.minimal_demo_recovery_projection_test import AFTER, BEFORE, CLOCK, complete, dispatch, logs
@@ -161,6 +165,43 @@ class RecoveryCustodyTest(unittest.TestCase):
         self.assertEqual(private_evidence.stat().st_mode & 0o777, 0o600)
         self.assertEqual(read_private(private_evidence), record | {"jobUid": JOB_UID, "podUid": POD_UID})
 
+    def test_normal_preparation_accepts_a_pre_cutoff_job_delivered_after_cutoff(self):
+        status, job, pod, jobs, pods, signal, fake_git = self.normal_preparation()
+        self.finish_job(job, pod)
+        pods.resources[f"/api/v1/namespaces/{NAMESPACE}/pods"] = {
+            "apiVersion": "v1", "kind": "PodList", "metadata": {}, "items": [pod],
+        }
+        watch_read = jobs.read
+        monotonic_ns = time.monotonic_ns
+        elapsed = timedelta()
+
+        class WatchClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime.now(tz) + elapsed
+
+        def deliver_after_cutoff(deadline_ns):
+            nonlocal elapsed
+            if jobs.events[0]["type"] == "ADDED":
+                cutoff = datetime.fromisoformat(read_private(self.directory / "configure-handoff.json")["launchCutoff"])
+                stamped = cutoff - timedelta(seconds=1)
+                job["metadata"]["creationTimestamp"] = stamped.isoformat().replace("+00:00", "Z")
+                elapsed = cutoff - datetime.now(timezone.utc) + timedelta(seconds=1)
+                if time.monotonic_ns() >= deadline_ns:
+                    raise TimeoutError("The Job watch expired before the API delivered the original ADDED")
+            return watch_read(deadline_ns)
+
+        jobs.read = deliver_after_cutoff
+        with (
+            fake_git,
+            patch("tools.minimal_demo_recovery_status.datetime", WatchClock),
+            patch.object(time, "monotonic_ns", lambda: monotonic_ns() + int(elapsed.total_seconds() * 1_000_000_000)),
+        ):
+            prepare(status)
+
+        self.assertEqual(status.get_capture().job_uid, JOB_UID)
+        self.assertEqual(json.loads(signal.read_text())["execution"], "exited-zero")
+
     def test_normal_preparation_can_signal_a_nonzero_terminal_job(self):
         status, job, pod, _, pods, signal, fake_git = self.normal_preparation()
         self.finish_job(job, pod, exit_code=1)
@@ -170,6 +211,33 @@ class RecoveryCustodyTest(unittest.TestCase):
         with fake_git:
             prepare(status)
         self.assertEqual(json.loads(signal.read_text())["execution"], "exited-nonzero")
+
+    def test_normal_preparation_never_publishes_a_signal_that_expires_while_staging(self):
+        status, job, pod, _, pods, signal, fake_git = self.normal_preparation(reader_seconds=30)
+        self.finish_job(job, pod)
+        pods.resources[f"/api/v1/namespaces/{NAMESPACE}/pods"] = {
+            "apiVersion": "v1", "kind": "PodList", "metadata": {}, "items": [pod],
+        }
+        fsync = os.fsync
+        monotonic_ns = time.monotonic_ns
+        elapsed_ns = 0
+
+        def sync_with_delay(descriptor):
+            nonlocal elapsed_ns
+            fsync(descriptor)
+            if os.fstat(descriptor).st_mode & 0o777 == 0o640:
+                elapsed_ns = 20_000_000_000
+
+        with (
+            fake_git,
+            patch.object(os, "fsync", sync_with_delay),
+            patch.object(time, "monotonic_ns", lambda: monotonic_ns() + elapsed_ns),
+            self.assertRaises(TimeoutError),
+        ):
+            prepare(status)
+
+        self.assertFalse(signal.exists())
+        self.assertEqual(list(self.directory.glob(".recovery-*")), [])
 
     def test_normal_preparation_refuses_a_terminal_replacement_until_the_reader_reserve(self):
         status, job, pod, _, pods, signal, fake_git = self.normal_preparation(reader_seconds=16)
@@ -187,6 +255,42 @@ class RecoveryCustodyTest(unittest.TestCase):
         self.assertEqual(read_private(status.config["podCapture"])["podUid"], POD_UID)
         self.assertFalse(signal.exists())
         self.assertFalse((self.directory / "normal-job-terminal-evidence.json").exists())
+
+    def test_concurrent_job_observations_retain_the_same_original_pod(self):
+        status, job, pod, _, pods, _, _ = self.normal_preparation()
+        self.finish_job(job, pod)
+        capture = JobCapture(*status.approved.binding(), "125", "132", JOB_UID)
+        write_private(status.config["jobCapture"], asdict(capture))
+        pod_capture = status.config["podCapture"]
+        pod_reads = Barrier(2, timeout=2)
+        saw_staged_link = Event()
+        link, fstat = os.link, os.fstat
+
+        def read_pods(_path, _deadline):
+            pod_reads.wait()
+            return {"apiVersion": "v1", "kind": "PodList", "metadata": {}, "items": [pod]}
+
+        def publish_with_pending_cleanup(source, destination, **kwargs):
+            link(source, destination, **kwargs)
+            if destination == pod_capture.name:
+                self.assertTrue(saw_staged_link.wait(2))
+
+        def inspect_pending_link(descriptor):
+            info = fstat(descriptor)
+            if stat.S_ISREG(info.st_mode) and info.st_nlink == 2 and info.st_ino == pod_capture.stat().st_ino:
+                saw_staged_link.set()
+            return info
+
+        pods.get = read_pods
+        with (
+            ThreadPoolExecutor(max_workers=2) as observers,
+            patch.object(os, "link", publish_with_pending_cleanup),
+            patch.object(os, "fstat", inspect_pending_link),
+        ):
+            observations = [observers.submit(status.job, deadline(3)) for _ in range(2)]
+            self.assertEqual([task.result(timeout=3).state for task in observations], ["exited-zero"] * 2)
+
+        self.assertEqual(read_private(pod_capture), status.binding.record() | {"jobUid": JOB_UID, "podUid": POD_UID})
 
     def test_normal_preparation_without_the_original_job_never_signals(self):
         status, _, _, jobs, _, signal, fake_git = self.normal_preparation()
@@ -445,6 +549,13 @@ class RecoveryCustodyTest(unittest.TestCase):
         alias.symlink_to(self.directory, target_is_directory=True)
         with self.assertRaises(OSError):
             read_private(alias / target.name)
+
+    def test_private_record_with_a_persistent_second_link_remains_untrusted(self):
+        target = self.directory / "capture.json"
+        write_private(target, {"cursor": "original"}, create=True)
+        os.link(target, self.directory / "second-link.json")
+        with self.assertRaises(PermissionError):
+            read_private(target, publication_deadline=deadline(0.02))
 
     def test_provider_fd_seven_uses_bounded_private_output(self):
         observer, provider = socket.socketpair()

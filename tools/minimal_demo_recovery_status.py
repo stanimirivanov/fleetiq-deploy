@@ -223,7 +223,7 @@ class RehearsalStatus:
         path = self.config["podCapture"]
         binding = self.binding.record() | {"jobUid": capture.job_uid}
         try:
-            record = read_private(path)
+            record = read_private(path, publication_deadline=deadline)
         except FileNotFoundError:
             pod_uid = None
         else:
@@ -237,7 +237,7 @@ class RehearsalStatus:
                 write_private(path, original, create=True)
             except FileExistsError:
                 # The concurrent refresh may have independently retained the same Pod.
-                if read_private(path) != original:
+                if read_private(path, publication_deadline=deadline) != original:
                     return JobExecution("unverified")
         return result
 
@@ -565,7 +565,7 @@ def _qualified_delegation_profile(status):
     return RECOVERY_PROFILE
 
 
-def _prepare_capture(status, *, stop_at_cutoff):
+def _prepare_capture(status):
     path = Path(status.config["jobCapture"])
     evidence = Path(status.config["evidenceDirectory"])
     launch_cutoff = None
@@ -597,7 +597,6 @@ def _prepare_capture(status, *, stop_at_cutoff):
                 handoff = _handoff(status, capture, process.output(8192, gate))
                 launch_cutoff = _stamp(handoff["launchCutoff"])
                 write_private(evidence / "configure-handoff.json", handoff, create=True)
-                return _deadline_at(launch_cutoff) if stop_at_cutoff else None
 
             capture = status.observer.capture(observer, gate, watch, retain, armed=armed)
     return capture, launch_cutoff, reader_expires
@@ -619,9 +618,13 @@ def _signal_normal_completion(status, capture, cutoff, reader_expires, signal, d
     status.verify_account(deadline)
     if status.endpoint.expires_at(deadline) != reader_expires:
         raise ValueError("The original reader lifetime changed after preparation")
-    remaining(deadline)
-    if datetime.now(timezone.utc) >= refresh_start_before:
-        raise TimeoutError("The original reader cannot cover a terminal refresh")
+
+    def check_refresh_budget():
+        remaining(deadline)
+        if datetime.now(timezone.utc) >= refresh_start_before:
+            raise TimeoutError("The original reader cannot cover a terminal refresh")
+
+    check_refresh_budget()
     record = status.binding.record() | {
         "readerPodUid": status.reader_binding.uid,
         "readerServiceAccountUid": status.config["reader"]["serviceAccountUid"],
@@ -631,8 +634,11 @@ def _signal_normal_completion(status, capture, cutoff, reader_expires, signal, d
     }
     evidence = Path(status.config["evidenceDirectory"]) / NORMAL_EVIDENCE
     write_private(evidence, record | {"jobUid": result.job_uid, "podUid": result.pod_uid}, create=True)
-    remaining(deadline)
-    write_private(signal, record, directory=directory, create=True, gid=status.config["operatorGid"])
+    check_refresh_budget()
+    write_private(
+        signal, record, directory=directory, create=True, gid=status.config["operatorGid"],
+        before_publish=check_refresh_budget,
+    )
 
 
 def prepare(status):
@@ -640,7 +646,7 @@ def prepare(status):
     if status.provider_revision != PROVIDER or _qualified_delegation_profile(status) != RECOVERY_PROFILE:
         raise ValueError("Preparation requires the pinned provider and the qualified delegation closure audit policy")
     if not status.config.get("normalCompletionSignal", False):
-        _prepare_capture(status, stop_at_cutoff=False)
+        _prepare_capture(status)
         return
     socket_path = Path(status.config["socket"])
     gid = status.config["operatorGid"]
@@ -654,7 +660,7 @@ def prepare(status):
             pass
         else:
             raise ValueError("The normal completion signal already exists")
-        capture, launch_cutoff, reader_expires = _prepare_capture(status, stop_at_cutoff=True)
+        capture, launch_cutoff, reader_expires = _prepare_capture(status)
         _signal_normal_completion(status, capture, launch_cutoff, reader_expires, signal, directory)
 
 
