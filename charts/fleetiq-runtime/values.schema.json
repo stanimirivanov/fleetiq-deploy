@@ -26,7 +26,7 @@
   },
   "properties": {
     "projectionReader": {
-      "description": "Explicit account or one-shot Pod render for a registered projection attempt.",
+      "description": "Explicit account or bounded Pod render for a registered projection attempt.",
       "type": "object",
       "additionalProperties": false,
       "required": ["phase", "attempt"],
@@ -35,6 +35,12 @@
         "attempt": { "type": "string", "pattern": "^attempt-[0-9]{2}$" },
         "audience": {
           "enum": ["fleetiq-projection-reader", "fleetiq-projection-reader-negative"]
+        },
+        "qualification": { "enum": ["stalled-get", "recovery"] },
+        "readerImage": {
+          "type": "string",
+          "maxLength": 512,
+          "pattern": "^[a-z0-9][a-z0-9.-]*(?::[0-9]+)?/[a-z0-9_.-]+(?:/[a-z0-9_.-]+)*(?::[a-zA-Z0-9_.-]+)?@sha256:[a-f0-9]{64}$"
         },
         "gatewayAddress": { "type": "string", "format": "ipv4" },
         "observerServiceAddress": { "type": "string", "format": "ipv4" },
@@ -49,19 +55,31 @@
           "not": {
             "anyOf": [
               { "required": ["audience"] },
+              { "required": ["qualification"] },
+              { "required": ["readerImage"] },
               { "required": ["observerServiceAddress"] },
               { "required": ["observerPodAddress"] }
             ]
           }
         },
         "else": {
-          "required": ["audience", "observerServiceAddress", "observerPodAddress"]
+          "required": ["audience", "observerServiceAddress", "observerPodAddress"],
+          "if": { "required": ["qualification"] },
+          "then": {
+            "properties": { "audience": { "const": "fleetiq-projection-reader" } },
+            "if": { "properties": { "qualification": { "const": "recovery" } } },
+            "then": { "required": ["readerImage"] },
+            "else": { "not": { "required": ["readerImage"] } }
+          },
+          "else": { "not": { "required": ["readerImage"] } }
         }
       },
       "else": {
+        "properties": { "qualification": { "const": "recovery" } },
         "not": {
           "anyOf": [
             { "required": ["audience"] },
+            { "required": ["readerImage"] },
             { "required": ["gatewayAddress"] },
             { "required": ["observerServiceAddress"] },
             { "required": ["observerPodAddress"] },

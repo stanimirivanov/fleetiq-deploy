@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { stringify } from 'yaml';
@@ -9,12 +9,13 @@ import { sha256, toolsLock } from './toolchain.mjs';
 
 const file = (...parts) => resolve(root, ...parts);
 
-function renderProjectedRuntime(tools, apps, flags = []) {
+function renderProjectedRuntime(tools, apps, flags = [], scope = {}) {
   const observer = {
     tenant: 'pilot:tenant',
     asset: 'asset-1',
     property: 'temperature',
     version: 2,
+    ...scope,
     tokenReview: {
       clusterUid: '5bea20f1-c9e2-459b-9980-dd3c0021bcce',
       serviceAccountUid: 'ac94f079-4ac8-4086-b4e7-cf747d124c85',
@@ -181,13 +182,19 @@ export function checkProjectionObserver(tools, apps) {
   return { resources: resources.length, schemas: validateSchemas(tools, resources) };
 }
 
-function renderProjectionReader(tools, apps, projectionReader) {
-  return renderProjectedRuntime(tools, apps, [
-    '--show-only',
-    'templates/projection-reader.yaml',
-    '--set-json',
-    `projectionReader=${JSON.stringify(projectionReader)}`,
-  ]);
+function renderProjectionReader(tools, apps, projectionReader, flags = [], scope) {
+  return renderProjectedRuntime(
+    tools,
+    apps,
+    [
+      '--show-only',
+      'templates/projection-reader.yaml',
+      '--set-json',
+      `projectionReader=${JSON.stringify(projectionReader)}`,
+      ...flags,
+    ],
+    scope,
+  );
 }
 
 const readerAttempt = {
@@ -197,6 +204,24 @@ const readerAttempt = {
   gatewayAddress: '172.18.0.4',
   observerServiceAddress: '10.96.40.2',
   observerPodAddress: '10.244.1.12',
+};
+
+const stalledGetAttempt = {
+  ...readerAttempt,
+  qualification: 'stalled-get',
+};
+
+const recoveryScope = {
+  tenant: 'tenant-recovery-normal',
+  asset: 'asset',
+  property: 'electrical.voltage',
+  version: 1,
+};
+
+const recoveryAttempt = {
+  ...readerAttempt,
+  qualification: 'recovery',
+  readerImage: `registry.invalid/staged-python@sha256:${'a'.repeat(64)}`,
 };
 
 const copiedLabelAttempt = {
@@ -261,6 +286,64 @@ export function checkProjectionReaderPod(tools, apps) {
     },
     'Expected the exact reader egress policy',
   );
+  const recoveryAccount = {
+    phase: 'account',
+    attempt: 'attempt-01',
+    qualification: 'recovery',
+  };
+  assert.throws(
+    () => renderProjectionReader(tools, apps, recoveryAccount),
+    /helm template/u,
+    'The status grant is limited to the scoped synthetic rehearsal',
+  );
+  const recoverySetup = renderProjectionReader(
+    tools,
+    apps,
+    recoveryAccount,
+    [],
+    recoveryScope,
+  );
+  const statusName = `${name}-status`;
+  const statusMetadata = { namespace: apps, name: statusName };
+  assert.deepEqual(
+    recoverySetup.filter(({ metadata }) => metadata.name === name),
+    setup,
+  );
+  assert.deepEqual(
+    recoverySetup.filter(({ metadata }) => metadata.name !== name),
+    [
+      {
+        apiVersion: 'v1',
+        kind: 'ServiceAccount',
+        metadata: statusMetadata,
+        automountServiceAccountToken: false,
+      },
+      {
+        apiVersion: 'rbac.authorization.k8s.io/v1',
+        kind: 'Role',
+        metadata: statusMetadata,
+        rules: [
+          {
+            apiGroups: [''],
+            resources: ['pods', 'pods/log'],
+            resourceNames: [name],
+            verbs: ['get'],
+          },
+        ],
+      },
+      {
+        apiVersion: 'rbac.authorization.k8s.io/v1',
+        kind: 'RoleBinding',
+        metadata: statusMetadata,
+        roleRef: {
+          apiGroup: 'rbac.authorization.k8s.io',
+          kind: 'Role',
+          name: statusName,
+        },
+        subjects: [{ kind: 'ServiceAccount', namespace: apps, name: statusName }],
+      },
+    ],
+  );
   const [pod, ...unexpected] = renderProjectionReader(tools, apps, readerAttempt);
   assert.deepEqual(unexpected, []);
   const resources = [...setup, pod];
@@ -299,19 +382,25 @@ export function checkProjectionReaderPod(tools, apps) {
     reader.image,
     'docker.io/curlimages/curl:8.23.0@sha256:a134550be58ab783810e613ae96fd253c38f7bdd16d9bf9be350700c7a29ac06',
   );
-  const gatewayArgs = [
+  const transportArgs = [
     '--disable',
     '--silent',
     '--noproxy',
     '*',
     '--proto',
     '=https',
-    '--max-time',
-    '8',
+  ];
+  const gatewayArgs = [
     '--cacert',
     '/etc/fleetiq/projection-reader/ca.crt',
     '--connect-to',
     'fleet.local.test:18443:172.18.0.4:8443',
+  ];
+  const bearerArgs = [
+    '--variable',
+    'reader_token@/etc/fleetiq/projection-reader/token',
+    '--expand-header',
+    'Authorization: Bearer {{reader_token:trim}}',
   ];
   const url =
     'https://fleet.local.test:18443/api/v1/tenants/pilot:tenant/assets/asset-1/properties/temperature/versions/2/current';
@@ -324,11 +413,11 @@ export function checkProjectionReaderPod(tools, apps) {
       'reader',
       'http://10.96.40.2:8080/',
       'http://10.244.1.12:8080/',
+      ...transportArgs,
+      '--max-time',
+      '8',
       ...gatewayArgs,
-      '--variable',
-      'reader_token@/etc/fleetiq/projection-reader/token',
-      '--expand-header',
-      'Authorization: Bearer {{reader_token:trim}}',
+      ...bearerArgs,
       '--output',
       '/dev/null',
       '--write-out',
@@ -386,6 +475,9 @@ export function checkProjectionReaderPod(tools, apps) {
     [
       'curl "$@" || :; exec sleep 600',
       'copied-label',
+      ...transportArgs,
+      '--max-time',
+      '8',
       ...gatewayArgs,
       '--output',
       '/dev/null',
@@ -395,7 +487,128 @@ export function checkProjectionReaderPod(tools, apps) {
     ],
     'Expected the reviewed copied-label control without credentials',
   );
-  resources.push(copied);
+  const alternateListener = ['--set', 'gateway.listenerPort=9443'];
+  const [alternateReader] = renderProjectionReader(
+    tools,
+    apps,
+    readerAttempt,
+    alternateListener,
+  );
+  assert(
+    alternateReader.spec.containers[0].args.includes(
+      'fleet.local.test:18443:172.18.0.4:9443',
+    ),
+  );
+  assert.throws(
+    () => renderProjectionReader(tools, apps, stalledGetAttempt, alternateListener),
+    /helm template/u,
+    'The stalled GET fixture must match the reviewed Gateway listener port',
+  );
+  const [stalled, ...extraStalled] = renderProjectionReader(
+    tools,
+    apps,
+    stalledGetAttempt,
+  );
+  assert.deepEqual(extraStalled, []);
+  const [stalledReader] = stalled.spec.containers;
+  assert.deepEqual(stalledReader.command, reader.command);
+  assert.deepEqual(stalledReader.args, [
+    ...reader.args.slice(0, 4),
+    ...transportArgs,
+    '--http1.1',
+    '--rate',
+    '1/3s',
+    '--max-time',
+    '35',
+    ...gatewayArgs,
+    ...bearerArgs,
+    '--write-out',
+    '%{stderr}gateway-stall url=%{urlnum} http=%{http_code} connects=%{num_connects} ssl=%{ssl_verify_result} local=%{local_port} connection=%{conn_id} sent=%{time_posttransfer} first=%{time_starttransfer} total=%{time_total} exit=%{exitcode}\\n',
+    ...Array.from({ length: 16 }, () => ['--out-null', url]).flat(),
+  ]);
+  assert.deepEqual(stalled, {
+    ...pod,
+    spec: {
+      ...pod.spec,
+      containers: [{ ...reader, args: stalledReader.args }],
+    },
+  });
+  for (const tenant of ['tenant-recovery-normal', 'tenant-recovery-lost-response']) {
+    const [recoveryPod, ...extraRecovery] = renderProjectionReader(
+      tools,
+      apps,
+      recoveryAttempt,
+      [],
+      { ...recoveryScope, tenant },
+    );
+    assert.deepEqual(extraRecovery, []);
+    const [recoveryReader] = recoveryPod.spec.containers;
+    assert.deepEqual(recoveryReader.command, ['python3', '-I', '-u', '-c']);
+    assert.deepEqual(recoveryReader.args.slice(1), [
+      'fleet.local.test',
+      '18443',
+      '172.18.0.4',
+      `/api/v1/tenants/${tenant}/assets/asset/properties/electrical.voltage/versions/1/current`,
+    ]);
+    assert.equal(
+      recoveryReader.args[0],
+      readFileSync(
+        file('charts/fleetiq-runtime/files/projection-reader-recovery.py'),
+        'utf8',
+      ).trimEnd(),
+    );
+    assert.deepEqual(recoveryPod, {
+      ...pod,
+      spec: {
+        ...pod.spec,
+        containers: [
+          {
+            ...reader,
+            image: recoveryAttempt.readerImage,
+            command: recoveryReader.command,
+            args: recoveryReader.args,
+          },
+        ],
+      },
+    });
+    resources.push(recoveryPod);
+  }
+  for (const scope of [
+    { ...recoveryScope, tenant: 'tenant-lifecycle' },
+    { ...recoveryScope, asset: 'other' },
+    { ...recoveryScope, property: 'electrical.current' },
+    { ...recoveryScope, version: 2 },
+  ]) {
+    assert.throws(
+      () => renderProjectionReader(tools, apps, recoveryAttempt, [], scope),
+      /helm template/u,
+    );
+  }
+  for (const [selection, flags] of [
+    [recoveryAttempt, alternateListener],
+    [{ ...recoveryAttempt, readerImage: 'registry.invalid/staged-python:latest' }, []],
+    [{ ...readerAttempt, qualification: 'recovery' }, []],
+    [{ ...stalledGetAttempt, readerImage: recoveryAttempt.readerImage }, []],
+    [{ ...recoveryAttempt, audience: 'fleetiq-projection-reader-negative' }, []],
+  ]) {
+    assert.throws(
+      () => renderProjectionReader(tools, apps, selection, flags, recoveryScope),
+      /helm template/u,
+    );
+  }
+  for (const invalid of [
+    { phase: 'account', attempt: readerAttempt.attempt, qualification: 'stalled-get' },
+    { ...copiedLabelAttempt, qualification: 'stalled-get' },
+    { ...stalledGetAttempt, audience: 'fleetiq-projection-reader-negative' },
+    { ...readerAttempt, qualification: 'arbitrary' },
+  ]) {
+    assert.throws(() => renderProjectionReader(tools, apps, invalid), /helm template/u);
+  }
+  resources.push(
+    copied,
+    stalled,
+    ...recoverySetup.filter(({ metadata }) => metadata.name === statusName),
+  );
   return { resources: resources.length, schemas: validateSchemas(tools, resources) };
 }
 
@@ -448,6 +661,8 @@ export function checkProjectionReaderControls(tools, apps) {
   try {
     const options = [
       [readerAttempt, reader],
+      [stalledGetAttempt, reader],
+      [recoveryAttempt, reader],
       [
         copiedLabelAttempt,
         {
@@ -461,7 +676,14 @@ export function checkProjectionReaderControls(tools, apps) {
     ];
     const resources = [...reviewer];
     for (const [selection, guardInputs] of options) {
-      const [pod] = renderProjectionReader(tools, apps, selection);
+      const recovery = selection.qualification === 'recovery';
+      const [pod] = renderProjectionReader(
+        tools,
+        apps,
+        selection,
+        [],
+        recovery ? recoveryScope : undefined,
+      );
       const approvedPod = resolve(directory, `${selection.attempt}.yaml`);
       writeFileSync(approvedPod, stringify(pod));
       for (const phase of ['admit', 'retire']) {
@@ -471,7 +693,15 @@ export function checkProjectionReaderControls(tools, apps) {
           '--set-json',
           `projectionReaderGuard=${JSON.stringify({ ...guardInputs, phase })}`,
         ]);
-        checkReaderAdmission(guard, apps, pod.metadata.name, guardInputs, admitted);
+        checkReaderAdmission(
+          guard,
+          apps,
+          pod.metadata.name,
+          guardInputs,
+          admitted,
+          selection.qualification ? pod.spec.containers[0].args : undefined,
+          recovery ? pod.spec.containers[0] : undefined,
+        );
         resources.push(...guard);
       }
     }
@@ -487,6 +717,8 @@ function checkReaderAdmission(
   pod,
   { launcher, witness, copiedLabelAttempt },
   admitted,
+  qualifiedArgs,
+  recoveryReader,
 ) {
   const admission = 'Expected the reviewed reader admission';
   const grants = 'Expected the reviewed reader grants';
@@ -553,11 +785,22 @@ function checkReaderAdmission(
   );
   assert.equal(validations?.length, 1, admission);
   if (admitted) {
+    if (qualifiedArgs) {
+      const literal = /container\.args == (\[.*\]) &&\s+container\.volumeMounts/u.exec(
+        validations[0].expression,
+      );
+      assert(literal, admission);
+      assert.deepEqual(JSON.parse(literal[1]), qualifiedArgs, admission);
+    }
     assert.equal(
       sha256(validations[0].expression),
       copiedLabelAttempt
         ? 'c9b9b77cff45eae19c53c246f3666610c8e67496bed32819083d29f3c2b0c777'
-        : 'b218914a5ee3a717482fb18bfb3159bf70274f64988f7fc503166c4d91b79c48',
+        : recoveryReader
+          ? 'b306f6bd2f5261a6c9c3cb5bc591d271b87737fe50da69ada99570170ff38616'
+          : qualifiedArgs
+            ? 'e2269e1c486d25af4ae27cb45881d56e81984806a44af58b22319653b0056e63'
+            : 'b218914a5ee3a717482fb18bfb3159bf70274f64988f7fc503166c4d91b79c48',
       admission,
     );
   } else {
