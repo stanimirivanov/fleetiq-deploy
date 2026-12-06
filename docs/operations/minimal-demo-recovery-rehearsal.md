@@ -129,16 +129,51 @@ bookmark, the latest protected before-read and sufficient time in the original
 original private capture. The retained or live Job UID must originate from
 that watch.
 
-## Submission and recovery
+## Single-operator submission and recovery
+
+### Before opening the launch window
+
+Use one Operations shell and one shell under the approved restricted launcher
+account. Have both open before preparing the attempt. In the launcher shell,
+enter the reviewed provider checkout and check that the pinned `kubectl`
+is executable and the launcher kubeconfig and rendered Job are readable. Use the
+reviewed `TARGET` registration key and `ATTEMPT_SHA256` for every refresh.
+For the lost-response drill, record the reviewed qualification fault and its
+launcher endpoint before arming. Keep the Job gate closed until that path is
+ready. The fault must withhold the result of the same accepted native CREATE
+and preserve the target binding and verified TLS.
+
+Start the status service and watched preparation from the Operations shell.
+Use the private `configure-handoff.json` to confirm the matching target, Job,
+attempt, `providerHandoff.launchGate.handoffReady` and future `launchCutoff`.
+Submit only while that handoff is current. If the cutoff lapses before launch,
+set aside the expired launch and use the registered withdrawal procedure for
+that attempt. A later launch requires a fresh reviewed preparation.
+
+### Submit once and use the same refresh
 
 Run normal submission and the approved post-acceptance response-loss drill
-serially. One operator can perform the launcher, Operations and qualification
-steps using the approved authority for each action. Use the restricted Linux
-account for the native Job CREATE once per case and for the existing refresh:
+serially. Use the restricted launcher shell for the native CREATE once per
+case. The three paths are supplied by the reviewed handoff for that case.
 
 ```bash
-just kind delegation "$TARGET" refresh "$ATTEMPT_SHA256"
+"$KUBECTL" --kubeconfig="$LAUNCHER_KUBECONFIG" --request-timeout=8s \
+  create --validate=false -f "$REVIEWED_JOB" -o name
 ```
+
+With a confirmed submission or an ambiguous result such as EOF, recover status
+through the same read-only command from the reviewed provider checkout.
+The watch and audit supply the original Job identity.
+
+```bash
+time -p just kind delegation "$TARGET" refresh "$ATTEMPT_SHA256"
+```
+
+During a witnessed active interval, expect `in-progress` and
+`projection-pending` once the original Job has been verified. A refresh
+before the Job can be verified may return `job-unverified`. Use the same
+target and attempt for subsequent reads, including after the injected
+protected-read stall clears.
 
 Use the scoped audit access to correlate the accepted CREATE UID with the
 retained watched UID and sole owned Pod. Check the audit interval for the four
@@ -148,7 +183,7 @@ its read roles during a measured window. Time every invocation at the operator b
 Require an active execution verdict and pending projection promptly while the
 Job runs.
 
-For automated terminal timing in the normal case, Operations may set
+For the normal-case terminal notification, Operations may set
 `normalCompletionSignal` to `true` in the private configuration. Use a fresh
 socket directory under Operations custody with operator group traversal. The
 same `--prepare` process retains the original watch capture, including Jobs
@@ -158,15 +193,15 @@ Terminal observation stops at the fixed launch cutoff plus the reviewed Job
 and termination allowances, with at least 15 seconds reserved on the original
 reader.
 
-The normal qualification arrangement waits for the Operations-owned
-`normal-job-terminal.json` beside the approved socket. The file is created
-once with mode 0640 and the approved operator group. The arrangement checks
-the target, attempt digest, reader binding, terminal state and
-`refreshStartBefore` timestamp, then invokes the existing refresh once as the
-operator and times it from that boundary. The signal schedules the refresh.
-The standard refresh independently verifies the original terminal execution
-and projection. Operations retains the Job and Pod UIDs in a separate
-mode-0600 `normal-job-terminal-evidence.json` in `evidenceDirectory`.
+In the launcher shell, read the Operations-owned `normal-job-terminal.json`
+beside the approved socket as soon as it appears. The file is created once
+with mode 0640 and the approved operator group. Match the target, attempt
+digest and reader binding to the handoff. Run the timed refresh before
+`refreshStartBefore`. If that time has passed, retain the available execution
+evidence and record the expired projection observation. The standard refresh
+verifies the original terminal execution and projection itself. Operations
+retains the Job and Pod UIDs in a separate mode-0600
+`normal-job-terminal-evidence.json` in `evidenceDirectory`.
 
 The first eligible protected GET must dispatch strictly after the timed
 refresh's own terminal Job verification. First qualify the injected fault
@@ -215,10 +250,32 @@ python3 -B -m tools.minimal_demo_recovery_status --record-withdrawal "$REVIEWED_
 
 The Operations action records verified withdrawal and preserves both verdicts.
 Recheck retained access through the same provider refresh. Verify each scoped
-grant and the fault have been withdrawn. Compare routine commands and handoffs
-with [#138][baseline]. Rehearsal results and cutover stay open until the
-complete installed evidence and separately approved target retirement are
-recorded.
+grant and the fault have been withdrawn.
+
+## Operator effort compared with #138
+
+The [#138 baseline][baseline] counts human-issued commands, manual inputs and
+each transfer of authority across logical roles. Compare per attempt and count
+shared target setup separately. The baseline counts below come from the draft
+guide. The installed timings cover the stated refresh invocations.
+
+| Phase | #138 source baseline | Single-operator path and evidence |
+| --- | --- | --- |
+| Target preparation | Target, publication, image, writer fence and initial scope checks. No full invocation count. | Registered target, approved plan and scoped installation checks. Shared target setup and its elapsed time were outside the timed refreshes. |
+| Attempt preparation | Four named provider steps plus deployment, network, credential and observer work. | The status service and watched preparation have two invocations. Preparation opens the watch and records the before-read and original UID. Reviewed renders, grants, the authority handoff and readbacks are still counted. A complete preparation command count is unavailable. |
+| Submission | At least four launcher commands including one CREATE, plus manual checks. | One native CREATE per accepted case. Count the handoff and file checks before opening the window. Both live CREATEs were accepted about two seconds after the binding verification timestamps during queued operation. |
+| Normal status | At least six observation commands, with a watch and another GET when active. | One timed terminal refresh, plus reading the completion signal when using it manually. Both verdicts in 3.15 seconds. The queued rehearsal automated that timing step. |
+| Lost-response recovery | At least six observer commands plus two checksums and a fresh target GET. | Same refresh command after EOF and no new CREATE. The first read took 0.44 seconds. The stall returned a projection timeout with verified execution in 13.74 seconds. A fresh read verified both verdicts in 3.35 seconds. The stall and release were qualification work. |
+| Withdrawal | Four owner groups and no full invocation count. | Provider withdrawal, scoped access and route cleanup, one FleetIQ withdrawal record, and a final read-only status check. Existing evidence records scoped withdrawal and retained verdicts. A complete command and authority-transfer count is unavailable. |
+
+The rehearsals verified the native CREATE and refresh called by the queue.
+The queue synchronized arming and refresh timing. It did not supply the Job
+UID or calculate verdicts. The direct commands and trusted readiness records
+above describe the manual sequence. The two final timed results came from
+two targets. A single wrapper-free installed run with complete preparation and
+withdrawal counts is still needed to demonstrate fewer total commands and
+authority handoffs than #138. Keep cutover open until that comparison and the
+remaining installed evidence are recorded.
 
 [registered]: https://github.com/stanimirivanov/k8s-infrastructure/blob/e63865a8b02074ebc979b15e270c7b627e6fa64e/docs/registered-kind-targets.md#qualify-a-disposable-recovery-target
 [refresh]: https://github.com/stanimirivanov/k8s-infrastructure/blob/e63865a8b02074ebc979b15e270c7b627e6fa64e/docs/minimal-delegation.md#registered-read-only-refresh
