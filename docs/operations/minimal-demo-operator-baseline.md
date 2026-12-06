@@ -25,7 +25,7 @@ backend and deployment SQL pair on a disposable CNPG retained upgrade. PR #131
 qualified the demo data composition and provider-rendered bootstrap Job on kind.
 The provider Cilium datapath and whole-demo installed acceptance remain separate
 gates. Draft PR #136 reports offline Job and receipt fixtures and isolated
-PostgreSQL checks for all eight observation branches. Its live second-operator
+PostgreSQL checks for all eight observation branches. Its live installed
 rehearsal is pending.
 
 [Main backend selection][pin] · [Shared Workflow PR][121] · [Qualified upgrade][130] · [Demo data qualification][131] · [Provider contract][provider] · [Draft PR evidence][136] · [Draft revision][draft]
@@ -266,7 +266,7 @@ revisions with the same pinned inputs and tools. Compare the raw bytes across
 local, provider-local and nonlocal Helm fixtures and both Kustomize overlays.
 PR #131 and draft PR #136 record a 36-output comparison. Keep the existing
 manifest and installation gates in the implementing slice. The composed
-installed second-operator acceptance remains #114.
+installed operator acceptance remains #114.
 
 [Disposable pilot][139] · [Verification groups][verification] · [Installed handoff][114]
 

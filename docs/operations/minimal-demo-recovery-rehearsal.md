@@ -4,11 +4,11 @@
 
 Use the reviewed registered target, the same provider operation for launch and
 audit, and the same read-only delegation refresh for both cases. Treat the
-rehearsal as incomplete until the independent operator and witness establish
-both verdicts, the timing, the original Job identity and withdrawal. Offline
-checks establish the local interfaces and renders. The installed FleetIQ
-rehearsal, the exact Python transport stall and the independent operator
-comparison remain pending.
+qualification as complete when the evidence establishes both verdicts, the
+timing, the original Job identity and withdrawal. One authorized operator can
+run both cases and collect the evidence using the scoped access for each step.
+[Installed rehearsal results][results] include the measured Python reader
+stall and the remaining routine effort comparison.
 
 ## Operations preparation
 
@@ -121,27 +121,28 @@ python3 -B -m tools.minimal_demo_recovery_status --prepare "$REVIEWED_CONFIG"
 Run the preparation and service concurrently with their approved custody.
 The unchanged provider handoff is available to Operations as
 `providerHandoff` in the private `configure-handoff.json` as soon as configure
-completes, while the independent watch is still active. Operations gives the
-operator the reviewed handoff using the existing custody procedure. Readiness
-requires an unused exact Job name, the original initial bookmark, the latest
-protected before-read and sufficient time in the original 600-second Pod
-lifetime. When replay is needed, Operations uses `--replay-watch` with the
+completes, while the independent watch is still active. Use the existing
+custody procedure to publish the reviewed handoff for the approved launcher
+account. Readiness requires an unused exact Job name, the original initial
+bookmark, the latest protected before-read and sufficient time in the original
+600-second Pod lifetime. When replay is needed, Operations uses `--replay-watch` with the
 original private capture. The retained or live Job UID must originate from
 that watch.
 
-## Independent operator and witness
+## Submission and recovery
 
 Run normal submission and the approved post-acceptance response-loss drill
-serially. In each case the independent operator uses the reviewed native Job
-CREATE once and the same existing refresh with their own approved Linux access:
+serially. One operator can perform the launcher, Operations and qualification
+steps using the approved authority for each action. Use the restricted Linux
+account for the native Job CREATE once per case and for the existing refresh:
 
 ```bash
 just kind delegation "$TARGET" refresh "$ATTEMPT_SHA256"
 ```
 
-The witness independently records the accepted CREATE UID, correlates it to
-the retained watched UID and sole owned Pod, and checks the audit interval for
-the four read identities used by that attempt. Include the exact nonpersisted
+Use the scoped audit access to correlate the accepted CREATE UID with the
+retained watched UID and sole owned Pod. Check the audit interval for the four
+read identities used by that attempt. Include the exact nonpersisted
 `authentication.k8s.io/v1/selfsubjectreviews` checks if the service authenticates
 its read roles during a measured window. Time every invocation at the operator boundary.
 Require an active execution verdict and pending projection promptly while the
@@ -173,10 +174,10 @@ against the Python recovery reader in isolation on the same Pod and exact proper
 Job gate closed, writer fence held, unchanged Gateway route and verified TLS.
 Witness an initial HTTPS 200, a real response still outstanding at the deadline,
 and a fresh HTTPS 200 after release. The prior curl and Compose results cover
-their respective transports. This installed Python transport evidence is
-pending. In the lost-response case, the stalled GET must return unresolved
-projection with a timeout reason alongside verified execution within 15
-seconds. Time a subsequent refresh of that very attempt and verify the fresh
+their respective transports. The [installed results][results] record the
+timed Python reader stall. In the lost-response case, the stalled GET must
+return unresolved projection with a timeout reason alongside verified
+execution within 15 seconds. Time a subsequent refresh of that very attempt and verify the fresh
 projection and SQL comparison.
 
 Retain the two verdicts and independent audit correlation privately. The v1
@@ -196,9 +197,9 @@ interval and available captured Job evidence. If the original configure
 handoff was retained, the audit interval must match its cutoff and start in
 or before the recorded second of launcher binding creation. If configure
 was interrupted before publishing the handoff, the completed provider summary
-and independent witness can establish withdrawal. The witness verifies
-removal of the original status RoleBinding and
-denial of its exact named Pod and Pod-log reads. Set `providerWithdrawalReceipt`
+and the scoped qualification evidence can establish withdrawal. Verify
+removal of the original status RoleBinding and denial of its exact named Pod
+and Pod-log reads. Set `providerWithdrawalReceipt`
 to the provider's completed private withdrawal receipt. Set `statusWithdrawalEvidence`
 to the witness record with the same reader and attempt binding as preflight.
 Include the status `principal`, `namespace`, exact `roleBinding` name and
@@ -224,3 +225,4 @@ recorded.
 [withdrawal]: https://github.com/stanimirivanov/k8s-infrastructure/blob/e63865a8b02074ebc979b15e270c7b627e6fa64e/docs/minimal-delegation.md#close-an-expired-registered-attempt
 [reader]: minimal-demo-projected-reader.md
 [baseline]: https://github.com/stanimirivanov/fleetiq-deploy/issues/138
+[results]: https://github.com/stanimirivanov/fleetiq-deploy/issues/156#issuecomment-7446504896

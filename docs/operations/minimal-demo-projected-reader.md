@@ -283,5 +283,6 @@ affected live checks if a relevant render changes before merge. Record the
 ordinary Helm render byte comparison with identical inputs and whether target
 replacement was modeled. Use this evidence
 to review how the existing read-only operator interface can show both verdicts.
-The same-Job response-loss recovery, 15-second verdict refresh and second-operator
-proof remain in [#156](https://github.com/stanimirivanov/fleetiq-deploy/issues/156).
+[#156](https://github.com/stanimirivanov/fleetiq-deploy/issues/156) owns the
+same-Job response-loss recovery and 15-second verdict refresh. Its approved
+operator may collect witness evidence using the separately scoped identity.

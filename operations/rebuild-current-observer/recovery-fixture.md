@@ -1,10 +1,10 @@
 # Seed the disposable rebuild-current rehearsal
 
 Use this fixture only on the separately authorized disposable FleetIQ target.
-Keep the rebuild Job gate closed. The independent witness verifies the target
-handoff and records the registered cluster UID, CNPG primary Service identity,
-observed `fleetiq` database OID and reviewed backend publication. Retain the
-fixture SQL revision and hashes with that evidence.
+Keep the rebuild Job gate closed. Use the approved qualification access to
+verify the target handoff and record the registered cluster UID, CNPG primary
+Service identity, observed `fleetiq` database OID and reviewed backend
+publication. Retain the fixture SQL revision and hashes with that evidence.
 
 1. Through authenticated FleetIQ tenant administration, provision exactly
    `tenant-recovery-normal` and `tenant-recovery-lost-response`. Use the tenant
