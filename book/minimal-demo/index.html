@@ -310,15 +310,12 @@
 
         <h3 id="argo">Prepare, suspend and restore Argo</h3>
         <p>
-          Stop before Argo installation without reviewed workload and releases
-          namespace identities, owner labels and the exact template allowlist.
-          FleetIQ Deploy owns these inputs and any guarded namespace
-          reconciliation. Infrastructure owns the provider input contract.
-          The FleetIQ network renderer supplies the workload namespace trio.
-          Wait for reviewed releases Namespace and delegation inputs before proceeding.
-          <a href="https://github.com/stanimirivanov/fleetiq-deploy/blob/51c0200dfd8a706c4249f3c08ca182f174a3ffa4/docs/operations/minimal-demo-network.md#render-and-stage">Render and stage</a>
-          (<a href="../../docs/operations/minimal-demo-network.md">local guide</a>) ·
-          <a href="https://github.com/stanimirivanov/fleetiq-deploy/issues/194">Namespace and delegation input work</a>
+          After the namespace delegation gate, render the reviewed apps and
+          releases Namespace declarations and exact template allowlist offline.
+          Use the separately approved namespace installer to verify or add the
+          apps owner label and verify or create the releases Namespace. Give
+          the exact generated delegation file to the provider install preview.
+          <a href="../../docs/operations/minimal-demo-argo.md">Prepare minimal-demo Argo delegation</a>
         </p>
         <p>
           Use <code>make delegated-argo-asset-check</code>, provider preparation

@@ -128,6 +128,20 @@ function resource(apiVersion, kind, name, namespace, body = {}) {
   };
 }
 
+export function minimalDemoNamespace(name, consumer) {
+  const desired = resource('v1', 'Namespace', name);
+  desired.metadata.labels = {
+    'app.kubernetes.io/part-of': 'fleetiq',
+    [consumerLabel]: consumer,
+    'pod-security.kubernetes.io/enforce': 'baseline',
+    'pod-security.kubernetes.io/enforce-version': 'v1.35',
+  };
+  desired.metadata.annotations = {
+    'argocd.argoproj.io/sync-options': 'Prune=false,Delete=false',
+  };
+  return desired;
+}
+
 function network(namespace, name, labels, rules) {
   return resource(
     'networking.k8s.io/v1',
@@ -234,19 +248,7 @@ export function minimalDemoResources(selection) {
   });
   tcpService.metadata.labels = { [routineLabel]: 'true' };
   return [
-    ...namespaces.map((space) => {
-      const desired = resource('v1', 'Namespace', space);
-      desired.metadata.labels = {
-        'app.kubernetes.io/part-of': 'fleetiq',
-        [consumerLabel]: selection.consumer,
-        'pod-security.kubernetes.io/enforce': 'baseline',
-        'pod-security.kubernetes.io/enforce-version': 'v1.35',
-      };
-      desired.metadata.annotations = {
-        'argocd.argoproj.io/sync-options': 'Prune=false,Delete=false',
-      };
-      return desired;
-    }),
+    ...namespaces.map((space) => minimalDemoNamespace(space, selection.consumer)),
     ...namespaces.map((space) => network(space, 'default-deny', null, {})),
     tcpService,
     tcpSettings,

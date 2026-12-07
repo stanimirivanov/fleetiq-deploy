@@ -17,6 +17,8 @@
     "qualify": "node tools/verify.mjs docker",
     "secrets:install": "node tools/install-gitleaks.mjs",
     "manifests:install": "node tools/manifests/install.mjs",
+    "minimal-demo:argo:render": "node tools/manifests/minimal-demo-argo.mjs",
+    "minimal-demo:argo:reconcile-namespace": "node tools/manifests/minimal-demo-argo-namespace.mjs",
     "minimal-demo:network:probe": "node tools/manifests/minimal-demo-probe-cli.mjs",
     "minimal-demo:network:render": "node tools/manifests/minimal-demo-render.mjs",
     "releases:check": "node tools/releases/cli.mjs contracts",

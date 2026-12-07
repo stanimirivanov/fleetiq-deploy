@@ -34,10 +34,10 @@ one JSON block from the draft for [issue #193][entry].
 | 23 | 713 | Capture resource peaks and assign the receipt filename | Reference the live collector action. Operations supplies a fresh private receipt path. |
 | 24 | 763 | Read Pod UID and runtime IDs | Leave the scoped native Pod read in provider counter diagnostics. |
 | 25 | 765 | Compare Docker, cgroup and filesystem counters | Use provider collector evidence for the routine path and linked native diagnostics for discrepancy investigation. Infrastructure owns the evidence contract. |
-| 26 | 800 | Read apps and releases Namespace identities | Use reviewed namespace inputs. FleetIQ Deploy owns expected identities and labels [#194][inputs]. Infrastructure checks its authority requirements. |
-| 27 | 807 | Reconcile the apps owner label | Require guarded, reviewed reconciliation from FleetIQ Deploy [#194][inputs]. Operations applies any approved change. |
-| 28 | 814 | Create the releases Namespace from a heredoc | Reference the existing workload namespace renderer. FleetIQ Deploy owns providing the separate reviewed releases Namespace [#194][inputs]. |
-| 29 | 830 | Generate the Argo allowlist and preview | Keep `make delegated-argo-asset-check` and reference the provider preview. FleetIQ Deploy owns the reviewed delegation input [#194][inputs]. |
+| 26 | 800 | Read apps and releases Namespace identities | Verify both names, consumer and active cluster identities with the [reviewed namespace procedure][argo-inputs]. |
+| 27 | 807 | Reconcile the apps owner label | The [namespace installer][argo-inputs] adds only the approved missing apps owner label with exact UID and resource-version preconditions. |
+| 28 | 814 | Create the releases Namespace from a heredoc | The [Argo renderer][argo-inputs] declares the separate Namespace. The approved namespace installer creates it only on confirmed, approved absence. |
+| 29 | 830 | Generate the Argo allowlist and preview | Pass the [rendered delegation][argo-inputs] to the pinned provider preview after `make delegated-argo-asset-check`. |
 | 30 | 852 | Install dormant controllers and read status | Reference provider `install` and `status` as separate actions. Require observed closed Workflow admission and zero owned controller Pods. |
 | 31 | 864 | Resume controllers for the first time | Reference the separately approved provider `resume` and its quiescence and readback checks. |
 | 32 | 889 | Start the collector in the background | Require a bounded first sample before the measured cycle. Infrastructure owns the coordination [#232][cycle]. |
@@ -50,5 +50,5 @@ one JSON block from the draft for [issue #193][entry].
 [entry]: https://github.com/stanimirivanov/fleetiq-deploy/issues/193
 [host]: https://github.com/stanimirivanov/k8s-infrastructure/issues/230
 [stage]: https://github.com/stanimirivanov/k8s-infrastructure/issues/231
-[inputs]: https://github.com/stanimirivanov/fleetiq-deploy/issues/194
+[argo-inputs]: ../operations/minimal-demo-argo.md
 [cycle]: https://github.com/stanimirivanov/k8s-infrastructure/issues/232
