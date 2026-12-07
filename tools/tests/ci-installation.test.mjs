@@ -162,6 +162,8 @@ test('qualification follows the merged diff and falls back to all groups for sha
     'offline',
   );
   assert.equal(route(['A', 'docs/operations/guide.md']), 'offline');
+  assert.equal(route(['A', 'book/minimal-demo/index.html']), 'offline');
+  assert.equal(route(['A', 'book/minimal-demo/other.html']), 'full');
   assert.equal(route(), 'offline');
   assert.equal(route(['M', 'local/compose.yaml']), 'full');
   assert.equal(route(['D', 'local/images/backend.Dockerfile']), 'full');

@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta
+      name="description"
+      content="Choose the FleetIQ Compose, disposable Kubernetes, retained installation or release procedure."
+    >
+    <title>FleetIQ operator book</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --paper: #fcfaf5;
+        --ink: #202321;
+        --accent: #145c49;
+        --rule: #cdd8cd;
+        --panel: #edf3e9;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: var(--paper);
+        font: 1.05rem / 1.65 Georgia, serif;
+      }
+      main {
+        max-width: 52rem;
+        margin: auto;
+        padding: clamp(1rem, 4vw, 3rem);
+      }
+      header {
+        padding-block: 1.25rem;
+        border-bottom: 2px solid var(--accent);
+      }
+      h1,
+      h2,
+      h3 {
+        line-height: 1.18;
+      }
+      h1 {
+        font-size: clamp(2.4rem, 6vw, 4rem);
+        letter-spacing: -0.035em;
+        margin: 0.1em 0 0.37em;
+      }
+      h2 {
+        font-size: clamp(1.6rem, 4vw, 2.2rem);
+      }
+      h3 {
+        font-size: 1.25rem;
+      }
+      nav,
+      aside {
+        background: var(--panel);
+        padding: 0.8rem 1.2rem;
+        margin-block: 1.6rem;
+      }
+      aside {
+        border-left: 0.25rem solid var(--accent);
+      }
+      nav h2 {
+        font-size: 1.2rem;
+      }
+      li + li {
+        margin-top: 0.4rem;
+      }
+      section {
+        border-top: 1px solid var(--rule);
+        padding-top: 1rem;
+        margin-top: 2.5rem;
+      }
+      [id] {
+        scroll-margin-top: 1rem;
+      }
+      a {
+        color: var(--accent);
+        text-underline-offset: 0.15em;
+      }
+      a:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 3px;
+      }
+      code {
+        font: 0.88em ui-monospace, monospace;
+        overflow-wrap: anywhere;
+      }
+      footer {
+        font-size: 0.9rem;
+        margin-top: 3rem;
+        padding-block: 1rem;
+        border-top: 1px solid var(--rule);
+      }
+      @media print {
+        body {
+          background: white;
+          font-size: 11pt;
+        }
+        main {
+          max-width: none;
+          padding: 0;
+        }
+        h2,
+        h3 {
+          break-after: avoid;
+        }
+        aside {
+          break-inside: avoid;
+        }
+        a {
+          color: inherit;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main id="top">
+      <header>
+        <h1>FleetIQ operator book</h1>
+        <p>
+          <strong>TL;DR.</strong> Use Compose to run FleetIQ locally. For the disposable
+          Kubernetes demo, review the provider gates and their stop points before
+          reserving a host. Retained D06 installation is in preparation. Use release
+          maintenance to verify or prepare immutable artifacts.
+        </p>
+      </header>
+
+      <nav aria-labelledby="contents">
+        <h2 id="contents">Choose a procedure</h2>
+        <ul>
+          <li><a href="#compose">Run FleetIQ with local Compose</a></li>
+          <li><a href="#disposable">Qualify disposable demo infrastructure</a></li>
+          <li><a href="#application">Prepare the FleetIQ demo application</a></li>
+          <li><a href="#registered-recovery">Rehearse recovery of a registered Job</a></li>
+          <li><a href="#retained">Prepare a retained D06 installation</a></li>
+          <li><a href="#releases">Maintain FleetIQ release packages</a></li>
+        </ul>
+      </nav>
+
+      <section id="compose">
+        <h2>Run FleetIQ with local Compose</h2>
+        <p>
+          Use the pinned Linux toolchain and reviewed build sources. Initialize a private
+          instance and configure real OIDC and its exact HTTPS callback for the selected
+          loopback port. The default origin is <code>https://localhost:58443</code>.
+          Follow the
+          <a href="../../docs/operations/local-installation.md">local installation procedure</a>.
+        </p>
+        <p>
+          After private configuration, start the example instance with
+          <code>pnpm local up development</code>. Export its public CA with
+          <code>pnpm local trust development</code> and review its fingerprint before
+          importing it. Explicitly bootstrap the initial operator, then check the
+          trusted HTTPS origin and <code>/health/ready</code> for HTTP 204.
+          <a href="https://github.com/stanimirivanov/fleetiq-deploy/blob/51c0200dfd8a706c4249f3c08ca182f174a3ffa4/docs/operations/local-installation.md#start-trust-and-bootstrap">Start, trust and bootstrap</a>
+          (<a href="../../docs/operations/local-installation.md">local guide</a>).
+        </p>
+        <p>
+          If the instance needs to stop, <code>pnpm local down development</code>
+          preserves its database and CA volumes. Use the same instance and owner for
+          recovery. The installed-product qualification uses its own disposable
+          environment and tests OIDC, Teltonika TCP and the browser.
+          <a href="https://github.com/stanimirivanov/fleetiq-deploy/blob/51c0200dfd8a706c4249f3c08ca182f174a3ffa4/docs/operations/local-installation.md#stop-recovery-and-artifact-updates">Stop, recovery and artifact updates</a>
+          (<a href="../../docs/operations/local-installation.md">local guide</a>) ·
+          <a href="../../docs/operations/installed-product-qualification.md">Installed-product qualification</a>
+        </p>
+      </section>
+
+      <section id="disposable">
+        <h2>Disposable demo · Infrastructure edition</h2>
+        <p>
+          Use the direct capped <code>minimal-demo</code> kind profile from
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/tree/db9f01b7db30a4a72581781af35c04f38f9a1ec7">Infrastructure revision <code>db9f01b7db30a4a72581781af35c04f38f9a1ec7</code></a>.
+          Its cold bootstrap caps the control plane at 2 CPU and 4 GiB and the worker
+          at 2 CPU and 8 GiB from their first process. Both nodes have swap disabled
+          and a 2048 PID limit. Operations selects a fresh <code>qual-</code> consumer,
+          its generated <code>&lt;consumer&gt;-local</code> target, the local Docker
+          context, private state root and a free loopback HTTPS port. Use that same
+          selection and the same reviewed provider source throughout.
+        </p>
+        <aside aria-label="Infrastructure edition status">
+          The provider implements the individual gates below. Full qualification of
+          this script-free path is pending. The qualification endpoint is an observed
+          Argo suspend and restore cycle with a complete bracketing peak receipt and
+          scoped <code>minimal_argo qualify</code> success. Separately approved
+          <a href="#cleanup">exact-target removal</a> closes the disposable run.
+          The receipts cover provider capabilities and record
+          <code>installedAcceptance: false</code> at the final gate.
+          <a href="https://github.com/stanimirivanov/fleetiq-deploy/issues/195">Clean-target proof</a>
+        </aside>
+
+        <ol>
+          <li><a href="#host">Host admission</a></li>
+          <li><a href="#bootstrap">Capped cold bootstrap</a></li>
+          <li><a href="#network">Provider networking, DNS and HTTPS</a></li>
+          <li><a href="#database">Database controllers</a></li>
+          <li><a href="#delegation">Namespace authority and retained storage</a></li>
+          <li><a href="#peaks">Resource peaks</a></li>
+          <li><a href="#argo">Argo lifecycle</a></li>
+          <li><a href="#handoff">Stop, recover and hand off</a></li>
+        </ol>
+
+        <h3 id="host">Prepare the host and admit the request</h3>
+        <p>
+          Review native Linux amd64, local rootful Docker with the systemd cgroup
+          driver, unified cgroup v2, ext4 physical stores and the explicitly granted
+          host-read access. The engine requires at least four CPUs and 14 GiB of
+          memory. Provide pinned tools and private state and evidence locations
+          on accounted storage. In the clean pinned checkout,
+          <code>make bootstrap</code> prepares the locked Python environment and
+          <code>make doctor</code> reports the engineering toolchain. Operations
+          reviews the Docker daemon and host prerequisites separately.
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/blob/db9f01b7db30a4a72581781af35c04f38f9a1ec7/docs/minimal-bootstrap.md#scope-and-prerequisites">Cold-host prerequisites</a>
+        </p>
+        <p>
+          The private admission request binds the exact target and source digest
+          produced by <code>uv run --locked --offline python -m scripts.minimal_bootstrap source-digest</code>.
+          Review reserves for the absent nodes, the browser, the enforced tooling
+          scope and the physical disk accounts. The provider preserves at least
+          4 GiB of host memory and 10 GiB of free space on each accounted store.
+          Use the pinned host admission procedure for request preview and authorized
+          host ID and live observation. Preview validates the request. A fresh
+          passing observation is required, and live qualification rechecks admission.
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/blob/db9f01b7db30a4a72581781af35c04f38f9a1ec7/docs/host-admission.md#commands-and-prerequisites">Host admission commands</a> ·
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/blob/db9f01b7db30a4a72581781af35c04f38f9a1ec7/docs/minimal-bootstrap.md#admission-inputs">Capped profile inputs</a>
+        </p>
+        <p>
+          Stop before provisioning if Operations cannot supply a reviewed request,
+          the actual bounded scope, current boot identity and private observation
+          for the exact selection. Infrastructure owns the missing repeatable
+          host preparation and evidence path.
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/issues/230">Host preparation work</a>
+        </p>
+
+        <h3 id="bootstrap">Create and verify capped nodes</h3>
+        <p>
+          Under separate preparation approval, stage the profile's immutable kind
+          node image on the reviewed daemon. Verify the shared <code>kind</code>
+          bridge. Ask the Docker owner to prepare it if absent.
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/blob/db9f01b7db30a4a72581781af35c04f38f9a1ec7/clusters/local-kind/minimal-demo/profile.yaml">Pinned profile</a> ·
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/blob/db9f01b7db30a4a72581781af35c04f38f9a1ec7/docs/minimal-bootstrap.md#scope-and-prerequisites">Daemon prerequisites</a>
+        </p>
+        <p>
+          Preview <code>scripts.minimal_bootstrap qualify</code> with the reviewed
+          HTTPS port. Run the exact selection in the admitted scope only after
+          explicit live approval. Advance on <code>coldBootstrapQualified</code>
+          success for the original node IDs and port. Keep the private
+          <code>.local/&lt;target&gt;.bootstrap.json</code> and ownership journals.
+          The target remains provisioned under the direct lifecycle.
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/blob/db9f01b7db30a4a72581781af35c04f38f9a1ec7/docs/minimal-bootstrap.md#commands-and-outcomes">Bootstrap commands and receipt</a>
+        </p>
+
+        <h3 id="network">Qualify networking, DNS and local HTTPS</h3>
+        <p>
+          Use <code>make network-asset-check</code> for the
+          <code>minimalDemoRequiredImages</code> inventory by node and immutable digest.
+          Preview <code>scripts.network qualify --profile minimal-demo</code>
+          to review the planned network gate.
+          Stage each approved image only on the matching original node under a
+          separate preparation approval. The pinned provider guide describes the
+          single-image diagnostic and staging primitive. Stop if exact inventory,
+          original node identities or verified staging are unavailable.
+          Infrastructure owns the missing phase staging operation.
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/blob/db9f01b7db30a4a72581781af35c04f38f9a1ec7/docs/minimal-network.md#scope-and-prerequisite">Network inputs and staging</a> ·
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/issues/231">Verified image staging work</a>
+        </p>
+        <p>
+          Run the approved network gate with the original admission input and boot
+          identity. Advance on a passing network receipt covering Cilium, DNS,
+          policy allow/deny and the neutral HTTPS probe on the selected loopback port.
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/blob/db9f01b7db30a4a72581781af35c04f38f9a1ec7/docs/minimal-network.md#commands">Network gate commands</a>
+        </p>
+
+        <h3 id="database">Qualify database controllers</h3>
+        <p>
+          Use <code>make database-asset-check</code> and preview
+          <code>scripts.database qualify --profile minimal-demo</code>. Stage its
+          reviewed worker images under the same staging rules. Execute only after
+          authorizing the exact target and checking the original network receipt.
+          Advance on a passing database qualification receipt covering
+          cert-manager, CloudNativePG and Barman, including replacement checks.
+          FleetIQ PostgreSQL starts in the <a href="#application">application procedure</a>.
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/blob/db9f01b7db30a4a72581781af35c04f38f9a1ec7/docs/minimal-database.md">Database-controller procedure</a>
+        </p>
+
+        <h3 id="delegation">Qualify namespace authority and retained storage</h3>
+        <p>
+          Preview <code>scripts.minimal_delegation qualify</code> for the neutral
+          worker probe image inventory. Verify the worker staging and prior receipts.
+          Use the original admission input and explicit exact-target confirmation
+          for approved execution. Advance on evidence of the neutral Job, scoped
+          permissions, retained claim binding, lock exclusion and a checkpoint read
+          by a replacement Pod. The retention result covers the original worker.
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/blob/db9f01b7db30a4a72581781af35c04f38f9a1ec7/docs/minimal-delegation.md#disposable-qualification-and-evidence">Delegation commands and evidence</a>
+        </p>
+
+        <h3 id="peaks">Collect resource peaks</h3>
+        <p>
+          Preview <code>scripts.resource_peaks collect</code> for the reviewed
+          sample interval and duration. For an approved observation, use the
+          original request, current boot identity, exact target and a fresh
+          private JSONL receipt path. Verify completion, native lifetime peaks,
+          interval counters, host floors and attribution before making a claim
+          about the measured window. The provider guide has independent native
+          checks for identity or counter discrepancies.
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/blob/db9f01b7db30a4a72581781af35c04f38f9a1ec7/docs/minimal-resource-peaks.md#collect-a-window">Collect a window</a> ·
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/blob/db9f01b7db30a4a72581781af35c04f38f9a1ec7/docs/minimal-resource-peaks.md#compare-a-disposable-run-to-native-counters">Native counter diagnostics</a>
+        </p>
+
+        <h3 id="argo">Prepare, suspend and restore Argo</h3>
+        <p>
+          Stop before Argo installation without reviewed workload and releases
+          namespace identities, owner labels and the exact template allowlist.
+          FleetIQ Deploy owns these inputs and any guarded namespace
+          reconciliation. Infrastructure owns the provider input contract.
+          The FleetIQ network renderer supplies the workload namespace trio.
+          Wait for reviewed releases Namespace and delegation inputs before proceeding.
+          <a href="https://github.com/stanimirivanov/fleetiq-deploy/blob/51c0200dfd8a706c4249f3c08ca182f174a3ffa4/docs/operations/minimal-demo-network.md#render-and-stage">Render and stage</a>
+          (<a href="../../docs/operations/minimal-demo-network.md">local guide</a>) ·
+          <a href="https://github.com/stanimirivanov/fleetiq-deploy/issues/194">Namespace and delegation input work</a>
+        </p>
+        <p>
+          Use <code>make delegated-argo-asset-check</code>, provider preparation
+          for the exact controller image inventory, and
+          <code>scripts.minimal_argo install</code> preview. With the reviewed
+          inputs and explicit approval, install dormant and check
+          <code>status</code> for closed Workflow admission and zero owned
+          controller Pods. Approve an initial <code>resume</code> separately.
+          Check worker headroom, terminal Workflows and compatible paused GitOps
+          intent. Verify restored controller identities and admission.
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/blob/db9f01b7db30a4a72581781af35c04f38f9a1ec7/docs/minimal-argo-lifecycle.md#preview-and-execute">Argo actions and status</a>
+        </p>
+        <p>
+          The book stops before the measured cycle until Infrastructure
+          provides supported coordination of the first sample, lifecycle
+          timing, cancellation and durable completion. The collection window
+          must start before suspend and end after the observed restore. Keep suspend and
+          resume approvals distinct. After observed termination and restore,
+          review the complete peak receipt with
+          <code>scripts.minimal_argo qualify --peak-receipt FILE</code> using the
+          same target and admission inputs. A failed gate leaves evidence for
+          diagnosis. Inspect the original lifecycle phase and Pods with
+          approved <code>status</code> before attempting recovery.
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/issues/232">Measured cycle work</a> ·
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/blob/db9f01b7db30a4a72581781af35c04f38f9a1ec7/docs/minimal-argo-lifecycle.md#disposable-lifecycle-and-peak-qualification">Scoped cycle qualification</a> ·
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/blob/db9f01b7db30a4a72581781af35c04f38f9a1ec7/docs/minimal-argo-lifecycle.md#recovery">Argo recovery</a>
+        </p>
+
+        <h3 id="handoff">Stop, recover and hand off</h3>
+        <p>
+          If a gate refuses or is interrupted, stop advancing. Keep the provider
+          revision, reviewed selection, original request, last completed phase,
+          exact approval and any receipts under Operations custody. Take host,
+          daemon, ownership or controller failures to Infrastructure. Take
+          namespace inputs, private routes and application failures to FleetIQ
+          Deploy. Keep credentials, kubeconfig and raw evidence private.
+        </p>
+        <p>
+          The direct bootstrap receipt identifies the owned incarnation and
+          stays in private custody. The direct lifecycle leaves the owner
+          <code>provisioned</code> and produces no generic selectable handoff.
+          Infrastructure and FleetIQ Deploy still need to approve the target
+          contract and its evidence before promoting this provider selection to a
+          FleetIQ installation input.
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/issues/229">Target contract decision</a> ·
+          <a href="#application">FleetIQ handoff requirements</a>
+        </p>
+
+        <h3 id="cleanup">Clean up only the exact disposable target</h3>
+        <p>
+          Retain evidence and finish collection first. Separately authorize the
+          destruction of the named target and its node-local data, including
+          retained fixtures. Follow the pinned <code>scripts.minimal_bootstrap down</code>
+          procedure with the original consumer, context, state root and HTTPS
+          port, plus <code>--confirm-delete</code> for the exact generated target
+          and <code>--execute</code>.
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/blob/db9f01b7db30a4a72581781af35c04f38f9a1ec7/docs/minimal-network.md#failure-and-exact-cleanup">Exact cleanup command for a mapped port</a>
+        </p>
+        <p>
+          Expect only the owned nodes to be removed, shared images and networks
+          to remain, and the bootstrap receipt to report <code>removed</code>.
+          Keep the private tombstone and original evidence. An unknown node
+          identity or unexpected container blocks removal. Escalate with the
+          owner journal and reported failure before retrying.
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/blob/db9f01b7db30a4a72581781af35c04f38f9a1ec7/docs/minimal-bootstrap.md#failure-diagnosis-and-explicit-cleanup">Bootstrap failure and removal rules</a>
+        </p>
+      </section>
+
+      <section id="application">
+        <h2>Prepare the FleetIQ demo application</h2>
+        <p>
+          The first consumer procedure is private networking. It requires the
+          approved provider target binding, dedicated kubeconfig and context,
+          original worker and namespace identities for the live checks, and
+          separately authorized consumer mutations. Review the current target
+          contract before proceeding. Until Infrastructure and Deploy agree on
+          the exact selection and prove its handoff, stop before live staging
+          from this edition. A disposed target cannot be handed off.
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/issues/229">Provider selection and handoff work</a>
+        </p>
+        <ol>
+          <li>
+            Review the FleetIQ network selection for the exact consumer, the approved
+            launcher for the simulator attempt and the reviewed private issuer address.
+            Render the workload namespaces offline. Once the target and authority are
+            approved, prepare the authorized namespaces and have their owners reconcile
+            any existing state by exact identity. Verify delegation before applying
+            default-deny policies, then named allows and the private TCP Service.
+            Use the installed probe for scoped allow and deny evidence.
+            <a href="https://github.com/stanimirivanov/fleetiq-deploy/blob/51c0200dfd8a706c4249f3c08ca182f174a3ffa4/docs/operations/minimal-demo-network.md#troubleshoot-and-recover">Troubleshoot and recover</a>
+            (<a href="../../docs/operations/minimal-demo-network.md">local FleetIQ private networking guide</a>)
+          </li>
+          <li>
+            Review the PostgreSQL data release, approved disposable target and
+            retained claim. Then use the checked migration, grant and operator
+            bootstrap procedure.
+            <a href="../../docs/operations/minimal-demo-data.md">FleetIQ PostgreSQL</a>
+          </li>
+          <li>
+            Use the corresponding installed workload procedures for feature
+            evidence. The guided owner installation and its clean and retained
+            acceptance still have open delivery work.
+            <a href="../../docs/operations/minimal-demo-lifecycle-workers.md">Lifecycle workers</a> ·
+            <a href="../../docs/operations/minimal-demo-semantics.md">Semantic reads</a> ·
+            <a href="https://github.com/stanimirivanov/fleetiq-deploy/issues/113">Offline owner guide</a> ·
+            <a href="https://github.com/stanimirivanov/fleetiq-deploy/issues/114">Installed owner acceptance</a>
+          </li>
+        </ol>
+      </section>
+
+      <section id="registered-recovery">
+        <h2>Rehearse recovery of a registered Job</h2>
+        <p>
+          For #156, use the separately reviewed <code>kind-recovery-qualification</code>
+          profile and provider revision <code>e63865a8b02074ebc979b15e270c7b627e6fa64e</code>
+          selected by the FleetIQ recovery runbook. Infrastructure owns the
+          registered lifecycle. Operations uses <code>register</code> and
+          <code>plan</code>, reviews the saved plan and native audit policy,
+          obtains exact approvals for <code>apply</code> and <code>bootstrap</code>,
+          then runs <code>verify</code> against the applied plan. Retain the verified
+          <code>substrate-qualification.json</code>, including registration,
+          cluster and live kube-system UID, and the exact audit policy bytes
+          under Operations custody. Preserve the dedicated context and private
+          access paths separately.
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/blob/e63865a8b02074ebc979b15e270c7b627e6fa64e/docs/registered-kind-targets.md#qualify-a-disposable-recovery-target">Registered target procedure</a>
+        </p>
+        <p>
+          FleetIQ operators use that verified substrate handoff and audit policy
+          for watched preparation. Submit the native Job CREATE once with
+          <code>kubectl create</code>. After an accepted or ambiguous result, use
+          the same read-only <code>just kind delegation TARGET refresh ATTEMPT_SHA256</code>
+          from the reviewed provider checkout. Follow the rehearsal for original Job identity, readback and
+          withdrawal. Retire the registered target through its own
+          <code>plan-destroy</code> and separately approved <code>destroy</code>.
+          <a href="../../docs/operations/minimal-demo-recovery-rehearsal.md">FleetIQ recovery rehearsal</a> ·
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/blob/e63865a8b02074ebc979b15e270c7b627e6fa64e/docs/registered-kind-targets.md#save-and-apply-a-separate-destroy-plan">Registered teardown</a>
+        </p>
+        <p>
+          The installed rehearsal evidence covers the registered Job and
+          projection recovery. Using this profile for the Infrastructure edition
+          requires a profile decision and evidence for the same first-process
+          caps, host admission and measured controller cycle.
+          <a href="https://github.com/stanimirivanov/k8s-infrastructure/issues/229">Profile compatibility work</a> ·
+          <a href="https://github.com/stanimirivanov/fleetiq-deploy/issues/156#issuecomment-7446504896">Installed rehearsal evidence</a>
+        </p>
+      </section>
+
+      <section id="retained">
+        <h2>Prepare a retained D06 installation</h2>
+        <p>
+          D06 is a proposed persistent installation. Before any live stage,
+          confirm the exact durable selection, independently verified artifact
+          set, fresh previews, host capacity, DNS/TLS, normal OIDC and protected
+          source refs. Request exact live approval for the foundation and hold
+          later stages for reviewed readback and separate approval. Keep the state
+          and data in Operations custody through stop and recovery.
+          <a href="../../docs/operations/d06-qualification.md">D06 preparation checklist</a> ·
+          <a href="../../docs/operations/d06-installation-approval.md">Staged approval proposal</a>
+        </p>
+        <ul>
+          <li>
+            <a href="../../docs/operations/d06-host-preparation.md">Host and HTTPS preparation</a>
+            and <a href="../../docs/operations/auth0-onboarding.md">Auth0 onboarding</a>
+            cover the operator-owned prerequisites.
+          </li>
+          <li>
+            <a href="../../docs/operations/d06-target-preview.md">Exact-target preview record</a>
+            contains dated offline evidence and outstanding live prerequisites.
+          </li>
+          <li>
+            <a href="../../docs/operations/d06-readiness.md">D06 readiness record</a>
+            contains dated publication and verification evidence. The
+            <a href="../../docs/handoffs/k8s-infrastructure-d06-unblock.md">earlier provider handoff</a>
+            is historical.
+          </li>
+        </ul>
+      </section>
+
+      <section id="releases">
+        <h2>Maintain FleetIQ release packages</h2>
+        <p>
+          Select immutable chart and producer artifacts from reviewed publication
+          runs. Verify the exact release BOM and producer evidence through the
+          release procedure. <code>pnpm releases:check</code> checks the release
+          contracts locally. Candidate preparation, promotion review and
+          activation each have their own authority and prerequisites.
+          <a href="https://github.com/stanimirivanov/fleetiq-deploy/blob/51c0200dfd8a706c4249f3c08ca182f174a3ffa4/docs/operations/release-packages.md#configure-local-ghcr-read-access">Configure local GHCR read access</a> ·
+          <a href="https://github.com/stanimirivanov/fleetiq-deploy/blob/51c0200dfd8a706c4249f3c08ca182f174a3ffa4/docs/operations/release-packages.md#candidate-and-promotion-admission">Candidate and promotion admission</a>
+          (<a href="../../docs/operations/release-packages.md">local release publication and verification guide</a>) ·
+          <a href="../../docs/operations/argo-source-graphs.md">Protected Argo source graphs</a>
+        </p>
+      </section>
+
+      <footer>
+        <a href="#top">Back to the beginning</a> ·
+        <a href="../../docs/README.md">Documentation map</a> ·
+        <a href="../../docs/development/minimal-demo-runbook-inventory.md">Source draft block inventory</a>
+      </footer>
+    </main>
+  </body>
+</html>

@@ -38,7 +38,11 @@ function impact(path) {
     )
   )
     return 'kubernetes';
-  if (/^(?:docs\/.+\/)?[\w.-]+\.md$/u.test(path) || /^docs\/[\w.-]+\.md$/u.test(path))
+  if (
+    path === 'book/minimal-demo/index.html' ||
+    /^(?:docs\/.+\/)?[\w.-]+\.md$/u.test(path) ||
+    /^docs\/[\w.-]+\.md$/u.test(path)
+  )
     return 'documentation';
   return 'full';
 }
