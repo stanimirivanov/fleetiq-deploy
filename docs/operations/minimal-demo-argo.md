@@ -4,8 +4,9 @@
 
 Render the reviewed apps and releases Namespace declarations and the separate
 provider delegation JSON offline. Reconcile only the two named Namespaces
-through the separately approved installation authority. Pass the original
-rendered delegation file to the pinned provider preview and lifecycle actions.
+through an Infrastructure-approved namespace bootstrap operator. Pass the
+original rendered delegation file to the pinned provider preview and lifecycle
+actions.
 
 ## Review and render
 
@@ -46,14 +47,23 @@ separate approval to stage or submit a Workflow.
 
 ## Reconcile a separately approved namespace
 
-Use the approved dedicated kubeconfig for `kind-<consumer>-local`, the pinned
-Kubernetes client `v1.35.0`, and the separately approved installation identity.
-From the verified provider target, record the `kube-system` Namespace UID and
-owned worker Node UID. With that context, inspect the exact apps or releases
-Namespace by name. Record its UID, `metadata.resourceVersion`, consumer label,
-owner label and, for apps, baseline policy in the review. For releases absence,
-record the confirmed absence instead. Kubernetes must authorize the selected
-identity to read the target and perform the single approved mutation.
+FleetIQ produces the reviewed declarations and delegation file. Infrastructure
+Operations approves the namespace bootstrap operator for the exact target and
+mutation. Routine FleetIQ and Argo identities remain limited to their delegated
+namespace permissions. Kubernetes must authorize the selected bootstrap
+operator to read the target and perform the single approved mutation.
+
+Use the canonical private provider state root selected at cold bootstrap and
+the pinned Kubernetes client `v1.35.0` on Linux. The command binds
+`$STATE_ROOT/.local/$TARGET.kubeconfig` with context `kind-$TARGET` for the
+entire invocation. The kubeconfig must contain the trusted kind loopback API
+and self-contained credentials for the approved bootstrap operator. From the
+verified target, record the `kube-system` Namespace UID and owned worker Node
+UID. Inspect the exact apps or releases Namespace by name. Record its UID,
+`metadata.resourceVersion`, consumer label, owner label and, for apps, the
+baseline Pod Security policy and `argocd.argoproj.io/sync-options` annotation
+`Prune=false,Delete=false`. For releases absence, record the confirmed absence
+instead.
 
 Prepare one 0600 request per Namespace. Replace the illustrative values with the
 reviewed consumer, exact Namespace name, cluster UID, worker UID, authenticated
@@ -87,7 +97,7 @@ and obtain fresh approval before retrying. Keep the original receipt privately.
 
 ```sh
 pnpm --silent minimal-demo:argo:reconcile-namespace --execute \
-  --confirm-target "$TARGET" --kubeconfig "$KUBE" \
+  --confirm-target "$TARGET" --state-root "$STATE_ROOT" \
   --request "$PREPARATION/namespace-request.json" > "$PREPARATION/namespace-receipt.json"
 ```
 

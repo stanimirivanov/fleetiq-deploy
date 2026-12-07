@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -93,11 +101,23 @@ function reconcile(
     mockOperator = operator,
     workerUidOverride = workerUid,
     clusterUidOverride = clusterUid,
+    kubeconfigChange,
+    kubeUser = { token: 'fixture-only-token' },
+    linkedState = false,
+    precedingArgs = [],
   },
 ) {
   const directory = temporaryDirectory(t);
   const request = join(directory, 'request.json');
-  const kubeconfig = join(directory, 'kubeconfig');
+  const stateRoot = join(directory, 'state');
+  const local = join(stateRoot, '.local');
+  mkdirSync(stateRoot, { mode: 0o700 });
+  if (linkedState) {
+    const redirected = join(directory, 'redirected');
+    mkdirSync(redirected, { mode: 0o700 });
+    symlinkSync(redirected, local);
+  } else mkdirSync(local, { mode: 0o700 });
+  const kubeconfig = join(local, `${target}.kubeconfig`);
   const fixture = join(directory, 'fixture.json');
   const calls = join(directory, 'calls');
   writeFileSync(
@@ -114,7 +134,27 @@ function reconcile(
       mode: 0o600,
     },
   );
-  writeFileSync(kubeconfig, 'test configuration\n', { mode: 0o600 });
+  const context = `kind-${target}`;
+  writeFileSync(
+    kubeconfig,
+    JSON.stringify({
+      apiVersion: 'v1',
+      kind: 'Config',
+      'current-context': context,
+      contexts: [{ name: context, context: { cluster: context, user: context } }],
+      clusters: [
+        {
+          name: context,
+          cluster: {
+            server: 'https://127.0.0.1:3443',
+            'certificate-authority-data': 'dGVzdA==',
+          },
+        },
+      ],
+      users: [{ name: context, user: kubeUser }],
+    }),
+    { mode: 0o600 },
+  );
   writeFileSync(
     fixture,
     JSON.stringify({
@@ -125,6 +165,7 @@ function reconcile(
       namespaceUid,
       operator: mockOperator,
       staleWrite,
+      kubeconfigChange,
     }),
   );
   writeFileSync(calls, '');
@@ -132,15 +173,41 @@ function reconcile(
     join(directory, 'kubectl'),
     `#!/usr/bin/env node
 const fs = require('node:fs');
-const { existing, namespace, workerUid, clusterUid, namespaceUid, operator, staleWrite } = JSON.parse(fs.readFileSync(process.env.ARGO_TEST_FIXTURE));
+const { existing, namespace, workerUid, clusterUid, namespaceUid, operator, staleWrite, kubeconfigChange } = JSON.parse(fs.readFileSync(process.env.ARGO_TEST_FIXTURE));
 const args = process.argv.slice(2);
 const functionIndex = args.findIndex((value) => ['version', 'config', 'auth', 'get', 'create', 'patch'].includes(value));
 const command = args.slice(functionIndex);
 const emit = (value) => console.log(JSON.stringify(value));
-if (command[0] !== 'version' && (!args.includes(process.env.ARGO_TEST_KUBECONFIG) || !args.includes('kind-qual-fleet-local'))) process.exit(2);
-if (command[0] === 'version') emit({ clientVersion: { gitVersion: 'v1.35.0' } });
-if (command[0] === 'config') emit([{ server: 'https://127.0.0.1:3443', 'certificate-authority-data': 'dGVzdA==' }]);
-if (command[0] === 'auth') emit({ status: { userInfo: { username: operator, groups: ['system:authenticated'] } } });
+if (command[0] === 'version') {
+  emit({ clientVersion: { gitVersion: 'v1.35.0' } });
+  process.exit(0);
+}
+if (!args.includes('kind-qual-fleet-local')) process.exit(2);
+const configPath = args[args.indexOf('--kubeconfig') + 1];
+const config = JSON.parse(fs.readFileSync(configPath));
+const [{ cluster }] = config.clusters;
+const [{ user }] = config.users;
+if (cluster.server !== 'https://127.0.0.1:3443' || config['current-context'] !== 'kind-qual-fleet-local') process.exit(2);
+if (command[0] === 'config') {
+  const output = command.at(-1);
+  if (output.includes('jsonpath-as-json')) emit([cluster]);
+  else {
+    for (const match of output.matchAll(/user[.]([a-zA-Z-]+)/g)) {
+      const field = user[match[1]];
+      if (field) process.stdout.write(JSON.stringify(field));
+    }
+  }
+}
+if (command[0] === 'auth') {
+  if (kubeconfigChange) {
+    const original = process.env.ARGO_TEST_KUBECONFIG;
+    cluster.server = 'https://127.0.0.1:4443';
+    const destination = kubeconfigChange === 'replace' ? original + '.replacement' : original;
+    fs.writeFileSync(destination, JSON.stringify(config), { mode: 0o600 });
+    if (kubeconfigChange === 'replace') fs.renameSync(destination, original);
+  }
+  emit({ status: { userInfo: { username: operator, groups: ['system:authenticated'] } } });
+}
 if (command[0] === 'get' && command[1] === 'node') emit({
   metadata: { name: 'qual-fleet-local-worker', uid: workerUid, labels: { 'k8s-infrastructure.io/consumer': 'qual-fleet', 'k8s-infrastructure.io/role': 'worker' } },
   status: { conditions: [{ type: 'Ready', status: 'True' }] },
@@ -159,7 +226,13 @@ if (command[0] === 'create') {
   emit({ ...body, metadata: { ...body.metadata, uid: namespaceUid, resourceVersion: '61' }, status: { phase: 'Active' } });
 }
 if (command[0] === 'patch') {
-  const body = JSON.parse(fs.readFileSync(0));
+  const path = command.find((argument) => argument.startsWith('--patch-file='))?.split('=')[1];
+  const file = fs.lstatSync(path);
+  if (!file.isFile() || (file.mode & 0o777) !== 0o600) process.exit(2);
+  const cache = args[args.indexOf('--cache-dir') + 1];
+  const scratch = fs.lstatSync(cache);
+  if (require('node:path').dirname(path) !== cache || (scratch.mode & 0o777) !== 0o700) process.exit(2);
+  const body = JSON.parse(fs.readFileSync(path));
   fs.appendFileSync(process.env.ARGO_TEST_CALLS, JSON.stringify({ command, body }) + '\\n');
   if (staleWrite) process.exit(1);
   existing.metadata.labels['app.kubernetes.io/managed-by'] = 'qual-fleet';
@@ -173,11 +246,12 @@ if (command[0] === 'patch') {
     process.execPath,
     [
       reconciler.pathname,
+      ...precedingArgs,
       ...(execute ? ['--execute'] : []),
       '--confirm-target',
       target,
-      '--kubeconfig',
-      kubeconfig,
+      '--state-root',
+      stateRoot,
       '--request',
       request,
     ],
@@ -195,6 +269,7 @@ if (command[0] === 'patch') {
   );
   return {
     ...result,
+    kubeconfigChanged: readFileSync(kubeconfig, 'utf8').includes(':4443'),
     writes: readFileSync(calls, 'utf8')
       .trim()
       .split('\n')
@@ -230,6 +305,13 @@ function existingNamespace(namespace, owner, identity = {}, labels = {}) {
       name: namespace,
       uid: namespaceUid,
       resourceVersion: '61',
+      ...(namespace.endsWith('-apps')
+        ? {
+            annotations: {
+              'argocd.argoproj.io/sync-options': 'Prune=false,Delete=false',
+            },
+          }
+        : {}),
       ...identity,
       labels: {
         [consumerLabel]: consumer,
@@ -263,6 +345,9 @@ test('adds only the approved missing apps owner with atomic UID and version chec
   });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(JSON.parse(result.stdout).outcome, 'labeled');
+  const patchOption = result.writes[0].command[4];
+  assert.match(patchOption, /^--patch-file=\//u);
+  assert(!existsSync(patchOption.slice('--patch-file='.length)));
   assert.deepEqual(result.writes, [
     {
       command: [
@@ -270,7 +355,7 @@ test('adds only the approved missing apps owner with atomic UID and version chec
         'namespace',
         namespace,
         '--type=json',
-        '--patch-file=/dev/stdin',
+        patchOption,
         '-o',
         'json',
       ],
@@ -334,6 +419,26 @@ test('refuses unapproved or conflicting namespace observations without writes', 
         { 'app.kubernetes.io/part-of': 'foreign-app' },
       ),
     },
+    'missing apps retention annotation': {
+      expected: missingOwner,
+      existing: existingNamespace(namespace, null, { annotations: {} }),
+    },
+    'changed apps retention annotation': {
+      expected: approvedIdentity,
+      existing: existingNamespace(namespace, consumer, {
+        annotations: { 'argocd.argoproj.io/sync-options': 'Prune=true,Delete=false' },
+      }),
+    },
+    'redirected provider state': {
+      namespace: releases,
+      expected: null,
+      linkedState: true,
+    },
+    'external installer token file': {
+      namespace: releases,
+      expected: null,
+      kubeUser: { tokenFile: '/private/not-reviewed-token' },
+    },
     'inconsistent native Namespace name label': {
       expected: missingOwner,
       existing: existingNamespace(
@@ -375,12 +480,43 @@ test('refuses unapproved or conflicting namespace observations without writes', 
       workerUidOverride: namespaceUid,
     },
     'execution not selected': { namespace: releases, expected: null, execute: false },
+    'duplicate approved request': {
+      namespace: releases,
+      expected: null,
+      precedingArgs: ['--request', '/other-request'],
+    },
+    'duplicate provider state': {
+      namespace: releases,
+      expected: null,
+      precedingArgs: ['--state-root', '/other-state'],
+    },
+    'duplicate confirmed target': {
+      namespace: releases,
+      expected: null,
+      precedingArgs: ['--confirm-target', 'other-local'],
+    },
   })) {
     await t.test(description, (t) => {
       const result = reconcile(t, { namespace, ...options });
       assert.equal(result.status, 1);
       assert.equal(result.stdout, '');
       assert.deepEqual(result.writes, []);
+    });
+  }
+});
+
+test('keeps the approved kubeconfig when the provider path changes during reconciliation', async (t) => {
+  for (const kubeconfigChange of ['replace', 'overwrite']) {
+    await t.test(kubeconfigChange, (t) => {
+      const result = reconcile(t, {
+        namespace: 'qual-fleet-releases',
+        expected: null,
+        kubeconfigChange,
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert(result.kubeconfigChanged);
+      assert.equal(JSON.parse(result.stdout).outcome, 'created');
+      assert.equal(result.writes.length, 1);
     });
   }
 });
