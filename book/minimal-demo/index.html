@@ -153,14 +153,16 @@
           <code>pnpm local trust development</code> and review its fingerprint before
           importing it. Explicitly bootstrap the initial operator, then check the
           trusted HTTPS origin and <code>/health/ready</code> for HTTP 204.
-          <a href="../../docs/operations/local-installation.md#start-trust-and-bootstrap">Start, trust and bootstrap</a>.
+          <a href="https://github.com/stanimirivanov/fleetiq-deploy/blob/51c0200dfd8a706c4249f3c08ca182f174a3ffa4/docs/operations/local-installation.md#start-trust-and-bootstrap">Start, trust and bootstrap</a>
+          (<a href="../../docs/operations/local-installation.md">local guide</a>).
         </p>
         <p>
           If the instance needs to stop, <code>pnpm local down development</code>
           preserves its database and CA volumes. Use the same instance and owner for
           recovery. The installed-product qualification uses its own disposable
           environment and tests OIDC, Teltonika TCP and the browser.
-          <a href="../../docs/operations/local-installation.md#stop-recovery-and-artifact-updates">Compose recovery</a> ·
+          <a href="https://github.com/stanimirivanov/fleetiq-deploy/blob/51c0200dfd8a706c4249f3c08ca182f174a3ffa4/docs/operations/local-installation.md#stop-recovery-and-artifact-updates">Stop, recovery and artifact updates</a>
+          (<a href="../../docs/operations/local-installation.md">local guide</a>) ·
           <a href="../../docs/operations/installed-product-qualification.md">Installed-product qualification</a>
         </p>
       </section>
@@ -251,9 +253,10 @@
 
         <h3 id="network">Qualify networking, DNS and local HTTPS</h3>
         <p>
-          Use <code>make network-asset-check</code> and preview
-          <code>scripts.network qualify --profile minimal-demo</code>.
-          Use the resulting reviewed inventory by node and immutable digest.
+          Use <code>make network-asset-check</code> for the
+          <code>minimalDemoRequiredImages</code> inventory by node and immutable digest.
+          Preview <code>scripts.network qualify --profile minimal-demo</code>
+          to review the planned network gate.
           Stage each approved image only on the matching original node under a
           separate preparation approval. The pinned provider guide describes the
           single-image diagnostic and staging primitive. Stop if exact inventory,
@@ -313,7 +316,8 @@
           reconciliation. Infrastructure owns the provider input contract.
           The FleetIQ network renderer supplies the workload namespace trio.
           Wait for reviewed releases Namespace and delegation inputs before proceeding.
-          <a href="../../docs/operations/minimal-demo-network.md#render-and-stage">Workload namespace render</a> ·
+          <a href="https://github.com/stanimirivanov/fleetiq-deploy/blob/51c0200dfd8a706c4249f3c08ca182f174a3ffa4/docs/operations/minimal-demo-network.md#render-and-stage">Render and stage</a>
+          (<a href="../../docs/operations/minimal-demo-network.md">local guide</a>) ·
           <a href="https://github.com/stanimirivanov/fleetiq-deploy/issues/194">Namespace and delegation input work</a>
         </p>
         <p>
@@ -397,18 +401,20 @@
         </p>
         <ol>
           <li>
-            Review the FleetIQ network selection and render the workload
-            namespaces offline. Once the target and authority are approved,
-            prepare the authorized namespaces and have their owners reconcile any
-            existing state by exact identity. Verify delegation before applying
+            Review the FleetIQ network selection for the exact consumer, the approved
+            launcher for the simulator attempt and the reviewed private issuer address.
+            Render the workload namespaces offline. Once the target and authority are
+            approved, prepare the authorized namespaces and have their owners reconcile
+            any existing state by exact identity. Verify delegation before applying
             default-deny policies, then named allows and the private TCP Service.
             Use the installed probe for scoped allow and deny evidence.
-            <a href="../../docs/operations/minimal-demo-network.md">FleetIQ private networking</a> ·
-            <a href="../../docs/operations/minimal-demo-network.md#troubleshoot-and-recover">Network troubleshooting</a>
+            <a href="https://github.com/stanimirivanov/fleetiq-deploy/blob/51c0200dfd8a706c4249f3c08ca182f174a3ffa4/docs/operations/minimal-demo-network.md#troubleshoot-and-recover">Troubleshoot and recover</a>
+            (<a href="../../docs/operations/minimal-demo-network.md">local FleetIQ private networking guide</a>)
           </li>
           <li>
-            Review the PostgreSQL data release and its retained target, then use
-            the checked migration, grant and operator bootstrap procedure.
+            Review the PostgreSQL data release, approved disposable target and
+            retained claim. Then use the checked migration, grant and operator
+            bootstrap procedure.
             <a href="../../docs/operations/minimal-demo-data.md">FleetIQ PostgreSQL</a>
           </li>
           <li>
@@ -499,9 +505,9 @@
           release procedure. <code>pnpm releases:check</code> checks the release
           contracts locally. Candidate preparation, promotion review and
           activation each have their own authority and prerequisites.
-          <a href="../../docs/operations/release-packages.md">Release publication and verification</a> ·
-          <a href="../../docs/operations/release-packages.md#configure-local-ghcr-read-access">Private registry read access</a> ·
-          <a href="../../docs/operations/release-packages.md#candidate-and-promotion-admission">Candidate and promotion admission</a> ·
+          <a href="https://github.com/stanimirivanov/fleetiq-deploy/blob/51c0200dfd8a706c4249f3c08ca182f174a3ffa4/docs/operations/release-packages.md#configure-local-ghcr-read-access">Configure local GHCR read access</a> ·
+          <a href="https://github.com/stanimirivanov/fleetiq-deploy/blob/51c0200dfd8a706c4249f3c08ca182f174a3ffa4/docs/operations/release-packages.md#candidate-and-promotion-admission">Candidate and promotion admission</a>
+          (<a href="../../docs/operations/release-packages.md">local release publication and verification guide</a>) ·
           <a href="../../docs/operations/argo-source-graphs.md">Protected Argo source graphs</a>
         </p>
       </section>
