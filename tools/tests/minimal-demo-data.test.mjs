@@ -7,7 +7,7 @@ import { stringify } from 'yaml';
 import { checkMinimalDemoData } from '../manifests/minimal-demo-data.mjs';
 import { documents } from '../manifests/render.mjs';
 import { manifestTools, sha256, toolsLock } from '../manifests/toolchain.mjs';
-import { root } from '../process.mjs';
+import { CommandFailure, root } from '../process.mjs';
 
 const tools = manifestTools();
 
@@ -235,6 +235,18 @@ function withRegisteredHandoff(contents, render) {
   }
 }
 
+function renderRegisteredObserver(observer) {
+  return withRegisteredHandoff(JSON.stringify(registeredReceipt), (handoff) =>
+    tools.helm([
+      ...registeredRebuildArgs,
+      '--set-json',
+      `observer=${JSON.stringify(observer)}`,
+      ...launchWindowArgs,
+      ...handoff,
+    ]),
+  );
+}
+
 test('the rebuild carrier binds only the registered target and reviewed launch gate', () => {
   const plainRender = tools.helm(registeredRebuildArgs);
   const [unregistered] = documents(plainRender);
@@ -242,14 +254,7 @@ test('the rebuild carrier binds only the registered target and reviewed launch g
     tools.helm([...registeredRebuildArgs, '--skip-schema-validation', ...observerArgs]),
     plainRender,
   );
-  const rendered = withRegisteredHandoff(JSON.stringify(registeredReceipt), (handoff) =>
-    tools.helm([
-      ...registeredRebuildArgs,
-      ...observerArgs,
-      ...launchWindowArgs,
-      ...handoff,
-    ]),
-  );
+  const rendered = renderRegisteredObserver(registeredObserver);
   const [carrier] = documents(rendered);
   assert.deepEqual(Object.keys(carrier.data), ['operation.json']);
   assert.equal(carrier.binaryData, undefined);
@@ -261,6 +266,48 @@ test('the rebuild carrier binds only the registered target and reviewed launch g
   });
   assert.doesNotMatch(rendered, /fixture-kubeconfig/u);
 });
+
+test('the registered rebuild carrier preserves the ServiceAccount observer without changing the Job', () => {
+  const observer = {
+    kind: 'ServiceAccount',
+    name: 'job-observer',
+    namespace: 'deployment',
+  };
+  const [unregistered] = documents(tools.helm(registeredRebuildArgs));
+  const [registered] = documents(renderRegisteredObserver(observer));
+  assert.deepEqual(JSON.parse(registered.data['operation.json']), {
+    ...JSON.parse(unregistered.data['operation.json']),
+    target: registeredTarget,
+    observer,
+    launchWindowSeconds: 120,
+  });
+});
+
+for (const [subject, observer] of [
+  ['a system-prefixed User', { kind: 'User', name: 'system:anonymous' }],
+  [
+    'a User with a namespace',
+    { kind: 'User', name: 'observer', namespace: 'deployment' },
+  ],
+  [
+    'a ServiceAccount without a namespace',
+    { kind: 'ServiceAccount', name: 'job-observer' },
+  ],
+  [
+    'the default ServiceAccount',
+    { kind: 'ServiceAccount', name: 'default', namespace: 'deployment' },
+  ],
+]) {
+  test(`registered rebuild refuses ${subject} as the observer`, () => {
+    assert.throws(
+      () => renderRegisteredObserver(observer),
+      (error) =>
+        error instanceof CommandFailure &&
+        error.exitCode === 1 &&
+        /helm template/u.test(error.message),
+    );
+  });
+}
 
 test('registered rebuild refuses invalid target handoffs and incomplete launch gate inputs', () => {
   for (const receipt of [
