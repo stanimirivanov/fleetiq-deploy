@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkWorkloadDatabase } from '../../harness/manifests/workload-database-check.mjs';
 import { checkBootstrap } from './bootstrap.mjs';
+import { argoNamespaces } from './minimal-demo-argo.mjs';
 import { checkMinimalDemoData } from './minimal-demo-data.mjs';
 import { checkMinimalDemo } from './minimal-demo-render.mjs';
 import { checkMinimalDemoWorkers } from './minimal-demo-workers.mjs';
@@ -34,6 +35,9 @@ export function checkManifests() {
     kubernetes: toolsLock.kubernetes,
     bootstrap,
     minimalDemo: checkMinimalDemo(tools),
+    minimalDemoArgo: {
+      schemas: validateSchemas(tools, Object.values(argoNamespaces('fleetiq'))),
+    },
     minimalDemoData: checkMinimalDemoData(tools, 'fleetiq'),
     minimalDemoWorkers: checkMinimalDemoWorkers(tools, 'fleetiq'),
     projectionReader: {

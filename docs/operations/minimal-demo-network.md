@@ -93,6 +93,10 @@ admitting a workload. Do not reuse the old preview, alter provider quotas, run o
 an existing non-minimal profile, relabel a foreign namespace or rely on ordinary
 reconciliation for the install stage.
 
+After the provider delegation gate, follow [Argo namespace and delegation
+preparation](minimal-demo-argo.md) for the separately approved apps owner label,
+releases Namespace and provider allowlist.
+
 Choose `PHASE=ingestion` for the initial network-only check. The positive
 source uses the already admitted `demo-run-…` account in apps. The same-namespace
 negative source copies the attempt label but uses `default`. The foreign source
