@@ -234,8 +234,14 @@ if (command[0] === 'patch') {
   if (require('node:path').dirname(path) !== cache || (scratch.mode & 0o777) !== 0o700) process.exit(2);
   const body = JSON.parse(fs.readFileSync(path));
   fs.appendFileSync(process.env.ARGO_TEST_CALLS, JSON.stringify({ command, body }) + '\\n');
-  if (staleWrite) process.exit(1);
-  existing.metadata.labels['app.kubernetes.io/managed-by'] = 'qual-fleet';
+  if (staleWrite) existing.metadata.resourceVersion = '62';
+  for (const { op, path, value } of body) {
+    const keys = path.slice(1).split('/').map((key) => key.replaceAll('~1', '/'));
+    const key = keys.pop();
+    const parent = keys.reduce((object, key) => object[key], existing);
+    if (op === 'test' && parent[key] !== value) process.exit(1);
+    if (op === 'add') parent[key] = value;
+  }
   existing.metadata.resourceVersion = '62';
   emit(existing);
 }
@@ -371,6 +377,154 @@ test('adds only the approved missing apps owner with atomic UID and version chec
     },
   ]);
 });
+
+const providerAppsName = 'qual-fleet-apps';
+const approvedProviderBaseline = {
+  ...approvedIdentity,
+  managedBy: null,
+  providerBaseline: true,
+};
+
+function providerAppsNamespace(annotations) {
+  // Shape produced by Infrastructure db9f01b scripts/minimal_delegation.py.
+  return {
+    apiVersion: 'v1',
+    kind: 'Namespace',
+    metadata: {
+      name: providerAppsName,
+      uid: namespaceUid,
+      resourceVersion: '61',
+      labels: {
+        [consumerLabel]: consumer,
+        'pod-security.kubernetes.io/enforce': 'baseline',
+        'pod-security.kubernetes.io/enforce-version': 'v1.35',
+        'kubernetes.io/metadata.name': providerAppsName,
+      },
+      annotations,
+    },
+    status: { phase: 'Active' },
+  };
+}
+
+test('reconciles an explicitly approved provider-created apps namespace in one write', (t) => {
+  const result = reconcile(t, {
+    namespace: providerAppsName,
+    expected: approvedProviderBaseline,
+    existing: providerAppsNamespace(),
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    outcome: 'labeled',
+    name: providerAppsName,
+    uid: namespaceUid,
+    resourceVersion: '62',
+  });
+  assert.equal(result.writes.length, 1);
+  assert.deepEqual(result.writes[0].command.slice(0, 4), [
+    'patch',
+    'namespace',
+    providerAppsName,
+    '--type=json',
+  ]);
+  assert.deepEqual(result.writes[0].body, [
+    { op: 'test', path: '/metadata/uid', value: namespaceUid },
+    { op: 'test', path: '/metadata/resourceVersion', value: '61' },
+    {
+      op: 'add',
+      path: '/metadata/labels/app.kubernetes.io~1managed-by',
+      value: consumer,
+    },
+    {
+      op: 'add',
+      path: '/metadata/labels/app.kubernetes.io~1part-of',
+      value: 'fleetiq',
+    },
+    {
+      op: 'add',
+      path: '/metadata/annotations',
+      value: { 'argocd.argoproj.io/sync-options': 'Prune=false,Delete=false' },
+    },
+  ]);
+});
+
+test('adds only the retention key when provider apps has unrelated annotations', (t) => {
+  const result = reconcile(t, {
+    namespace: providerAppsName,
+    expected: approvedProviderBaseline,
+    existing: providerAppsNamespace({ 'example.io/audit': 'keep' }),
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.writes.length, 1);
+  assert.deepEqual(result.writes[0].body.at(-1), {
+    op: 'add',
+    path: '/metadata/annotations/argocd.argoproj.io~1sync-options',
+    value: 'Prune=false,Delete=false',
+  });
+});
+
+test('refuses unapproved or conflicting provider apps metadata without a write', async (t) => {
+  const baseline = providerAppsNamespace();
+  for (const [description, options] of Object.entries({
+    'ordinary request against provider baseline': {
+      expected: { ...approvedIdentity, managedBy: null },
+    },
+    'non-boolean baseline approval': {
+      expected: { ...approvedProviderBaseline, providerBaseline: 'true' },
+    },
+    'baseline approval with an owner': {
+      expected: { ...approvedProviderBaseline, managedBy: consumer },
+    },
+    'baseline approval for releases': {
+      namespace: 'qual-fleet-releases',
+      existing: existingNamespace('qual-fleet-releases', null),
+    },
+    'apps already has an owner': {
+      existing: withProviderLabel(baseline, ownerLabel, 'different-owner'),
+    },
+    'apps already has a composition label': {
+      existing: withProviderLabel(baseline, 'app.kubernetes.io/part-of', 'foreign-app'),
+    },
+    'apps already has a retention annotation': {
+      existing: providerAppsNamespace({
+        'argocd.argoproj.io/sync-options': 'Prune=false,Delete=false',
+      }),
+    },
+    'different apps consumer': {
+      existing: withProviderLabel(baseline, consumerLabel, 'different-consumer'),
+    },
+    'different apps Pod Security version': {
+      existing: withProviderLabel(
+        baseline,
+        'pod-security.kubernetes.io/enforce-version',
+        'latest',
+      ),
+    },
+    'replacement apps namespace': {
+      expected: { ...approvedProviderBaseline, uid: clusterUid },
+    },
+    'stale apps namespace revision': {
+      expected: { ...approvedProviderBaseline, resourceVersion: '60' },
+    },
+  })) {
+    await t.test(description, (t) => {
+      const result = reconcile(t, {
+        namespace: providerAppsName,
+        expected: approvedProviderBaseline,
+        existing: baseline,
+        ...options,
+      });
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, '');
+      assert.deepEqual(result.writes, []);
+    });
+  }
+});
+
+function withProviderLabel(baseline, key, value) {
+  const existing = structuredClone(baseline);
+  existing.metadata.labels[key] = value;
+  return existing;
+}
 
 test('confirms exact existing apps and releases identities without writes', async (t) => {
   for (const namespace of ['qual-fleet-apps', 'qual-fleet-releases']) {
@@ -522,11 +676,10 @@ test('keeps the approved kubeconfig when the provider path changes during reconc
 });
 
 test('stops after the server refuses a resource-version race without retrying', (t) => {
-  const namespace = 'qual-fleet-apps';
   const result = reconcile(t, {
-    namespace,
-    expected: { ...approvedIdentity, managedBy: null },
-    existing: existingNamespace(namespace, null),
+    namespace: providerAppsName,
+    expected: approvedProviderBaseline,
+    existing: providerAppsNamespace(),
     staleWrite: true,
   });
   assert.equal(result.status, 1);
