@@ -242,8 +242,13 @@ Structural CI checks schemas, candidate/active separation and adversarial fixtur
 on Linux. A read-only Linux PR job uses a UUID-owned, loopback-only,
 digest-pinned registry with bounded resources. It pushes/pulls charts and the
 release envelope, compares renders, rejects missing objects/existing tags,
-mutates a disposable tag and proves digest selection survives. Owned cleanup is
-mandatory. It neither writes GHCR nor contacts a cluster.
+moves the discovery tags for X to a second package Y with different rendered
+content, and prepares X again with an empty Helm content cache. It compares
+the exact rendered files to reviewed X and refuses Y's reviewed payload.
+Removing X's selected runtime manifest then refuses preparation while Y can
+still be prepared. Owned cleanup is mandatory. The separate `verify-sources`
+CLI fixtures independently refuse a changed protected revision and a modified
+phase blob. These checks do not publish to GHCR or contact a cluster.
 
 No Argo Application/ApplicationSet is accepted yet. D06 must register and validate
 the real source graph against protected `environments/<environment>/active` refs;
