@@ -6,6 +6,24 @@ One authorized run from clean private state through owned retirement remains
 pending. The separate [registered Job rehearsal][registered] keeps its own
 provider profile and evidence.
 
+## Procedure rehearsal
+
+The [operator command](../../book/minimal-demo/index.html#procedure-rehearsal)
+uses an empty private directory, the pinned provider sources and the existing
+offline fixtures. It runs the bootstrap, network, database, delegation, Argo
+install and removal previews. The FleetIQ renderer supplies the namespace
+list and delegation. The Argo preview supplies the reviewed worker image list
+to the staging fixture, and the cycle preview consumes that staging receipt
+and verifies the exact same delegation digest.
+
+The staging and cycle fixtures exercise stale approval refusal and evidence
+retention on interruption. The attempt succeeds when `result.json` reports
+`status: passed` and all phase checkpoints exist. Each checkpoint records
+`mode: procedure-rehearsal`, `liveAdmission: false` and
+`installedAcceptance: false`. These verdicts record a rehearsal of the
+procedure. The live qualification for [Deploy #195][proof] remains a separate
+run on the admitted capped profile.
+
 ## Offline verification on 2026-12-08
 
 | Check | Result |
