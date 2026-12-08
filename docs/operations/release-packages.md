@@ -246,7 +246,13 @@ moves the discovery tags for X to a second package Y with different rendered
 content, and prepares X again with an empty Helm content cache. It compares
 the exact rendered files to reviewed X and refuses Y's reviewed payload.
 Removing X's selected runtime manifest then refuses preparation while Y can
-still be prepared. Owned cleanup is mandatory. The separate `verify-sources`
+still be prepared. Owned cleanup is mandatory.
+
+The structural gate also invokes the supported `verify-artifacts` CLI with a
+persisted release BOM and fixture GitHub and registry responses. It checks the
+retained inventory bytes and records the actual manifest requests. After the
+selected chart disappears, the verifier must refuse without a discovery-tag
+lookup or successful receipt, while Y still verifies. The separate `verify-sources`
 CLI fixtures independently refuse a changed protected revision and a modified
 phase blob. These checks do not publish to GHCR or contact a cluster.
 

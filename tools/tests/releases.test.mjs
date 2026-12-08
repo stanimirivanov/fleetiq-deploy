@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
 import { crc32 } from 'node:zlib';
 import { expectedPublicationWorkflow, verifyPublicationWorkflow } from '../ci.mjs';
@@ -845,7 +845,7 @@ test('GHCR blob redirects reach only approved storage without forwarding registr
   );
 });
 
-function releaseReadbackFixture(withWorkflowTemplate) {
+function releaseReadbackFixture(withWorkflowTemplate, publisherRun = publication.run) {
   const { release } = fixture();
   release.id = `fixture-${randomUUID()}`;
   if (withWorkflowTemplate) release.inputs.workflowTemplate = structuredClone(input);
@@ -891,7 +891,8 @@ function releaseReadbackFixture(withWorkflowTemplate) {
   })) {
     const { repository, revision } = selected.source;
     const api = `https://api.github.com/repos/${repository}/`;
-    const { run, attempt } = selected.publication;
+    const run = publisherRun;
+    const { attempt } = selected.publication;
     const isPackage = role === 'package';
     const qualification = '{"outcome":"passed"}\r\n';
     const contents = { 'qualification.json': qualification };
@@ -1002,7 +1003,7 @@ function releaseReadbackFixture(withWorkflowTemplate) {
       total_count: 1,
       artifacts: [
         {
-          id: 8,
+          id: run,
           name: `${prefix}-${run}-${attempt}`,
           expired: false,
           digest: digest(archive),
@@ -1010,8 +1011,8 @@ function releaseReadbackFixture(withWorkflowTemplate) {
         },
       ],
     });
-    const grant = `https://evidence.actions.githubusercontent.com/${role}`;
-    responses[`GET ${api}actions/artifacts/8/zip`] = {
+    const grant = `https://evidence.actions.githubusercontent.com/${role}/${run}`;
+    responses[`GET ${api}actions/artifacts/${run}/zip`] = {
       status: 302,
       headers: { location: grant },
     };
@@ -1113,3 +1114,75 @@ for (const [shape, withWorkflowTemplate] of [
     assert.deepEqual(successfulRuns, [run]);
   });
 }
+
+test('verify-artifacts keeps the release selected on disk after discovery tags move', (context) => {
+  const x = releaseReadbackFixture(false);
+  const y = releaseReadbackFixture(true, publication.run + 1);
+  const tmp = mkdtempSync(join(tmpdir(), 'fleetiq-moved-tag-'));
+  context.after(() => rmSync(tmp, { recursive: true }));
+  const trace = join(tmp, 'manifest-requests');
+  const select = ({ release }) => {
+    const bytes = JSON.stringify(release);
+    const file = join(tmp, release.id);
+    writeFileSync(file, bytes, { flag: 'wx' });
+    const output = join(
+      prepareReadbackOutput('release-evidence'),
+      digest(bytes).slice(7),
+    );
+    mkdirSync(output);
+    context.after(() => rmSync(output, { recursive: true }));
+    return { command: ['verify-artifacts', file], output };
+  };
+  const manifest = (ref) => {
+    const [repository, digest] = ref.replace('ghcr.io/', '').split('@');
+    return `https://ghcr.io/v2/${repository}/manifests/${digest}`;
+  };
+  const inventory = (publication) =>
+    JSON.parse(publication.reports.package['package-bom.json']);
+  const xInventory = inventory(x);
+  const yInventory = inventory(y);
+  // Both publisher runs and all immutable OCI objects remain available after the tag moves.
+  const registry = { ...x.responses, ...y.responses };
+  for (const [before, after] of [
+    [x.release.package.reference, y.release.package.reference],
+    [xInventory.charts.runtime.reference, yInventory.charts.runtime.reference],
+  ]) {
+    assert.notEqual(before, after);
+    const endpoint = manifest(before);
+    const tag = endpoint.slice(0, endpoint.lastIndexOf('/') + 1) + xInventory.version;
+    registry[`GET ${tag}`] = registry[`GET ${manifest(after)}`];
+  }
+  const first = select(x);
+  const second = select(y);
+  const options = { manifestTrace: trace };
+  const receipt = 'artifact-verification.json';
+  function verify(selected, publication) {
+    const stdout = runReleaseReadback(selected.command, registry, options);
+    const run = dirname(readbackReceipt(stdout, selected.output, receipt));
+    assert.deepEqual(
+      readFileSync(join(run, 'package/package-bom.json')),
+      Buffer.from(publication.reports.package['package-bom.json']),
+    );
+    return run;
+  }
+  const firstRun = verify(first, x);
+  const successfulReads = readFileSync(trace, 'utf8').trim().split('\n');
+  assert(successfulReads.includes(manifest(x.release.package.reference)));
+  assert(successfulReads.includes(manifest(xInventory.charts.runtime.reference)));
+  assert(
+    successfulReads.every((url) => /\/manifests\/sha256:[a-f0-9]{64}$/u.test(url)),
+  );
+  const missing = manifest(xInventory.charts.runtime.reference);
+  registry[`GET ${missing}`] = { status: 404 };
+  writeFileSync(trace, '');
+  assertReleaseReadbackRefused(first.command, registry, options);
+  const requested = readFileSync(trace, 'utf8').trim().split('\n');
+  assert.deepEqual(requested, [manifest(x.release.package.reference), missing]);
+  assert.deepEqual(
+    readdirSync(first.output).filter((run) =>
+      existsSync(join(first.output, run, receipt)),
+    ),
+    [basename(firstRun)],
+  );
+  verify(second, y);
+});

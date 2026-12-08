@@ -63,7 +63,11 @@ export function readbackReceipt(stdout, directory, file, previousRuns = new Set(
 }
 
 // Replace only the remote HTTP transport in a fresh verifier process.
-export function runReleaseReadback(args, responses, { token = fixtureToken } = {}) {
+export function runReleaseReadback(
+  args,
+  responses,
+  { token = fixtureToken, manifestTrace } = {},
+) {
   const directory = mkdtempSync(join(tmpdir(), 'fleetiq-readback-'));
   try {
     const env = {
@@ -81,6 +85,7 @@ export function runReleaseReadback(args, responses, { token = fixtureToken } = {
       }).stdout.trim();
     assert(/^[a-f0-9]{40}$/u.test(base), 'Expected a trusted base SHA');
     env.FLEETIQ_BASE_SHA = base;
+    if (manifestTrace) env.FLEETIQ_TEST_MANIFEST_TRACE = manifestTrace;
     if (token) env.FLEETIQ_SOURCE_READ_TOKEN = token;
     const stdout = join(directory, 'stdout');
     const fd = openSync(stdout, 'wx', 0o600);
