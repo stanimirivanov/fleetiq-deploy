@@ -17,6 +17,8 @@ and application, registered Job recovery, retained D06 and release maintenance.
   covers the registered target and same-Job readback.
 - [Release packages](operations/release-packages.md) covers immutable OCI
   publication, producer verification and candidate and promotion contracts.
+- [Private activation and recovery screen](operations/private-release-recovery-screen.md)
+  compares permissions, independent custody, eligibility and cost before provisioning.
 - [Registered Argo sources](operations/argo-source-graphs.md) covers role-isolated
   control graphs, locked-ref verification and live-admission limits.
 
