@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   writeFileSync,
@@ -25,31 +26,43 @@ export function packageVersion(revision, run, attempt) {
 }
 
 function chartRender(tools, chart, role, directory, providerLocal, packageRoot) {
-  return documents(
-    tools.helm(
-      [
-        'template',
-        'fleetiq',
-        chart,
-        '--namespace',
-        role === 'runtime' ? 'fleetiq-local' : 'fleetiq-data',
-        '--kube-version',
-        toolsLock.kubernetes,
-        '--values',
-        resolve(packageRoot, `environments/local-preview/${role}.yaml`),
-        ...(providerLocal
-          ? [
-              '--values',
-              resolve(packageRoot, `environments/qualified-local-preview/${role}.yaml`),
-            ]
-          : []),
-      ],
-      { cwd: directory },
-    ),
+  const output = mkdtempSync(join(directory, 'render-'));
+  tools.helm(
+    [
+      'template',
+      '--output-dir',
+      output,
+      'fleetiq',
+      chart,
+      '--namespace',
+      role === 'runtime' ? 'fleetiq-local' : 'fleetiq-data',
+      '--kube-version',
+      toolsLock.kubernetes,
+      '--values',
+      resolve(packageRoot, `environments/local-preview/${role}.yaml`),
+      ...(providerLocal
+        ? [
+            '--values',
+            resolve(packageRoot, `environments/qualified-local-preview/${role}.yaml`),
+          ]
+        : []),
+    ],
+    { cwd: directory },
   );
+  // Read Helm's exact files: the process adapter trims terminal output.
+  const rendered = new Map();
+  for (const file of readdirSync(output, { recursive: true }).sort()) {
+    const path = join(output, file);
+    if (!lstatSync(path).isFile()) continue;
+    const bytes = readFileSync(path);
+    documents(bytes.toString('utf8'));
+    rendered.set(file, digest(bytes));
+  }
+  assert(rendered.size > 0, 'Expected rendered workload files');
+  return rendered;
 }
 
-/** A push is incomplete until exact archive bytes are pulled by OCI digest and rendered. */
+/** Discovery tags are used only during publication to capture the manifest digest. */
 export async function publishChart(
   tools,
   directory,
@@ -71,32 +84,48 @@ export async function publishChart(
   const transport = options.loopback ? ['--plain-http'] : [];
   tools.helm(['push', archive, `oci://${target}`, ...auth, ...transport]);
   const published = await registry.object(version);
-  await verifyBlobs(registry, published.value);
+  const selected = {
+    reference: `${repository}@${published.digest}`,
+    archive: archiveDigest,
+  };
+  const pulled = await pullSelectedChart(tools, directory, name, selected, options);
+  return { ...selected, pulled, tag: version, registry };
+}
+
+async function pullSelectedChart(tools, directory, name, selected, options) {
+  const [repository, expected] = selected.reference.split('@');
+  assert.match(expected ?? '', /^sha256:[0-9a-f]{64}$/u);
+  const registry = registryClient(repository, options);
+  const manifest = await registry.object(expected);
+  const { archive } = selected;
+  await verifyBlobs(registry, manifest.value);
   assert.equal(
-    published.value.config?.mediaType,
+    manifest.value.config?.mediaType,
     'application/vnd.cncf.helm.config.v1+json',
     'Unexpected Helm config media type',
   );
-  assert.equal(published.value.layers?.length, 1, 'Unexpected Helm package layers');
+  assert.equal(manifest.value.layers?.length, 1, 'Unexpected Helm package layers');
   assert.equal(
-    published.value.layers[0].mediaType,
+    manifest.value.layers[0].mediaType,
     'application/vnd.cncf.helm.chart.content.v1.tar+gzip',
     'Unexpected chart media type',
   );
   assert.equal(
-    published.value.layers[0].digest,
-    archiveDigest,
+    manifest.value.layers[0].digest,
+    archive,
     'Registry chart differs from packaged bytes',
   );
   const output = join(directory, `pulled-${name}`);
   mkdirSync(output);
   tools.helm([
     'pull',
-    `oci://${repository}@${published.digest}`,
+    `oci://${selected.reference}`,
     '--destination',
     output,
-    ...auth,
-    ...transport,
+    '--content-cache',
+    join(directory, 'helm-content-cache'),
+    ...(options.registryConfig ? ['--registry-config', options.registryConfig] : []),
+    ...(options.loopback ? ['--plain-http'] : []),
   ]);
   const retrieved = readdirSync(output);
   assert.equal(retrieved.length, 1, 'Unexpected OCI pull output');
@@ -106,14 +135,64 @@ export async function publishChart(
     lstatSync(pulled).isFile() && !lstatSync(pulled).isSymbolicLink(),
     'Linked chart archive refused',
   );
-  assert.equal(digest(readFileSync(pulled)), archiveDigest, 'Pulled archive differs');
-  return {
-    reference: `${repository}@${published.digest}`,
-    archive: archiveDigest,
-    pulled,
-    registry,
-    tag: version,
-  };
+  assert.equal(digest(readFileSync(pulled)), archive, 'Pulled archive differs');
+  return pulled;
+}
+
+function readInventory(tools, envelope) {
+  assert.deepEqual(
+    documents(tools.helm(['template', 'inventory', envelope])),
+    [],
+    'Release envelope must never activate resources',
+  );
+  const inventory = JSON.parse(
+    run('tar', ['-xOf', envelope, 'fleetiq-release/release.json']),
+  );
+  contract('package-bom', inventory);
+  return inventory;
+}
+
+function verifyRenders(tools, pulled, role, directory, packageRoot) {
+  for (const providerLocal of [false, true]) {
+    assert.deepEqual(
+      chartRender(tools, pulled, role, directory, providerLocal, packageRoot),
+      chartRender(
+        tools,
+        resolve(packageRoot, 'charts', `fleetiq-${role}`),
+        role,
+        directory,
+        providerLocal,
+        packageRoot,
+      ),
+      'Packaged chart render differs from reviewed source',
+    );
+  }
+}
+
+/** Reopen a selected publication through the same digest, archive and render checks as the publisher. */
+export async function prepareReleasePackage(tools, directory, selected, options = {}) {
+  const { packageRoot = root } = options;
+  const envelope = await pullSelectedChart(
+    tools,
+    directory,
+    'fleetiq-release',
+    selected,
+    options,
+  );
+  const inventory = readInventory(tools, envelope);
+  const target = selected.reference.slice(0, selected.reference.lastIndexOf('/'));
+  for (const role of ['runtime', 'data']) {
+    const name = `fleetiq-${role}`;
+    const chart = inventory.charts[role];
+    assert.equal(
+      chart.reference.split('@')[0],
+      `${target}/${name}`,
+      'Unexpected chart repository',
+    );
+    const pulled = await pullSelectedChart(tools, directory, name, chart, options);
+    verifyRenders(tools, pulled, role, directory, packageRoot);
+  }
+  return inventory;
 }
 
 /** The metadata-only Helm artifact is a portable OCI envelope, with no Kubernetes objects. */
@@ -143,13 +222,7 @@ export async function publishReleasePackage(
       target,
       options,
     );
-    for (const providerLocal of [false, true]) {
-      assert.deepEqual(
-        chartRender(tools, chart.pulled, role, directory, providerLocal, packageRoot),
-        chartRender(tools, sourceChart, role, directory, providerLocal, packageRoot),
-        'Packaged chart render differs from reviewed source',
-      );
-    }
+    verifyRenders(tools, chart.pulled, role, directory, packageRoot);
     charts[role] = { reference: chart.reference, archive: chart.archive };
   }
   const bom = {
@@ -186,18 +259,8 @@ export async function publishReleasePackage(
     target,
     options,
   );
-  assert.deepEqual(
-    documents(tools.helm(['template', 'inventory', result.pulled])),
-    [],
-    'Release envelope must never activate resources',
-  );
-  // Inspect the exact retrieved inventory, not the local pre-push copy.
-  const inventory = run('tar', ['-xOf', result.pulled, 'fleetiq-release/release.json']);
-  assert.deepEqual(
-    JSON.parse(inventory),
-    bom,
-    'Retrieved inventory differs from published BOM',
-  );
+  const inventory = readInventory(tools, result.pulled);
+  assert.deepEqual(inventory, bom, 'Retrieved inventory differs from published BOM');
   writeFileSync(
     join(directory, 'package-bom.json'),
     `${JSON.stringify(bom, null, 2)}\n`,

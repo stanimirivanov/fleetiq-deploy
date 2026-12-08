@@ -1,13 +1,20 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { checkManifests } from '../manifests/check.mjs';
 import { manifestTools } from '../manifests/toolchain.mjs';
-import { run } from '../process.mjs';
-import { publishReleasePackage } from './packages.mjs';
+import { root, run } from '../process.mjs';
+import { prepareReleasePackage, publishReleasePackage } from './packages.mjs';
 import { registryClient } from './registry.mjs';
 
 export const REGISTRY_IMAGE =
@@ -39,6 +46,8 @@ export async function qualifyPackages() {
       '--user',
       '65532:65532',
       '--read-only',
+      '--env',
+      'REGISTRY_STORAGE_DELETE_ENABLED=true',
       '--cap-drop',
       'ALL',
       '--security-opt',
@@ -60,7 +69,9 @@ export async function qualifyPackages() {
     const inspect = () => JSON.parse(docker(['inspect', owner]))[0];
     const port = inspect().NetworkSettings.Ports['5000/tcp'][0];
     assert.equal(port.HostIp, '127.0.0.1', 'Fixture registry must not be public');
-    const target = `127.0.0.1:${port.HostPort}/fleetiq-deploy`;
+    const host = `127.0.0.1:${port.HostPort}`;
+    const target = `${host}/fleetiq-deploy`;
+    const manifests = (name) => `http://${host}/v2/fleetiq-deploy/${name}/manifests`;
     let ready = false;
     for (let attempt = 0; attempt < 30; attempt++) {
       try {
@@ -95,32 +106,72 @@ export async function qualifyPackages() {
       () => registry.object(`sha256:${'0'.repeat(64)}`),
       /unavailable/u,
     );
-    // Overwrite only this disposable discovery tag with a different chart manifest.
-    const original = await registry.object(expected);
-    const altered = {
-      ...original.value,
-      annotations: { ...original.value.annotations, 'io.fleetiq.fixture': 'retagged' },
-    };
-    const response = await fetch(
-      `http://127.0.0.1:${port.HostPort}/v2/fleetiq-deploy/fleetiq-runtime/manifests/${result.bom.version}`,
-      {
+    // Y has a visibly different runtime render, not just another OCI annotation.
+    const otherSource = join(directory, 'other-source');
+    for (const path of [
+      'charts/fleetiq-runtime',
+      'charts/fleetiq-data',
+      'environments/local-preview',
+      'environments/qualified-local-preview',
+      'tools/manifests/tools.lock.json',
+    ]) {
+      cpSync(join(root, path), join(otherSource, path), { recursive: true });
+    }
+    writeFileSync(
+      join(otherSource, 'charts/fleetiq-runtime/templates/qualification-marker.yaml'),
+      'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: qualification-y\n',
+    );
+    const otherDirectory = join(directory, 'other-publication');
+    mkdirSync(otherDirectory);
+    const other = await publishReleasePackage(tools, otherDirectory, {
+      target,
+      source,
+      run: '2',
+      attempt: '1',
+      loopback: true,
+      qualification,
+      packageRoot: otherSource,
+    });
+    const envelopeRepository = result.reference.split('@')[0];
+    const envelopes = registryClient(envelopeRepository, { loopback: true });
+    async function moveTag(client, name, reference) {
+      const replacement = await client.object(reference.split('@')[1]);
+      const response = await fetch(`${manifests(name)}/${result.bom.version}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/vnd.oci.image.manifest.v1+json' },
-        body: JSON.stringify(altered),
+        body: replacement.bytes,
         signal: AbortSignal.timeout(10_000),
-      },
+      });
+      assert.equal(response.status, 201, 'Owned retag fixture failed');
+      assert.equal(
+        (await client.object(result.bom.version)).digest,
+        replacement.digest,
+      );
+    }
+    await moveTag(envelopes, 'fleetiq-release', other.reference);
+    await moveTag(registry, 'fleetiq-runtime', other.bom.charts.runtime.reference);
+    assert.notEqual(result.reference, other.reference);
+    assert.notEqual(chart, other.bom.charts.runtime.reference);
+
+    const prepare = (selected, packageRoot = root) => {
+      const cold = mkdtempSync(join(directory, 'cold-'));
+      return prepareReleasePackage(tools, cold, selected, {
+        loopback: true,
+        packageRoot,
+      });
+    };
+    assert.deepEqual(await prepare(result), result.bom);
+    await assert.rejects(
+      () => prepare(result, otherSource),
+      /Packaged chart render differs from reviewed source/u,
     );
-    assert(response.ok, 'Owned retag fixture failed');
-    assert.notEqual(
-      (await registry.object(result.bom.version)).digest,
-      expected,
-      'Retag mutation was ineffective',
-    );
-    assert.equal(
-      (await registry.object(expected)).digest,
-      expected,
-      'Digest pull must survive tag mutation',
-    );
+    const removed = await fetch(`${manifests('fleetiq-runtime')}/${expected}`, {
+      method: 'DELETE',
+      signal: AbortSignal.timeout(10_000),
+    });
+    assert.equal(removed.status, 202, 'Owned manifest deletion failed');
+    await assert.rejects(() => prepare(result), /OCI object unavailable \(HTTP 404\)/u);
+    assert.deepEqual(await prepare(other, otherSource), other.bom);
     return {
       charts: 2,
       package: result.reference,
