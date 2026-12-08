@@ -32,6 +32,9 @@ import {
 } from './minimal-demo-probe-runtime.mjs';
 import { toolsLock } from './toolchain.mjs';
 
+const partOfLabel = 'app.kubernetes.io/part-of';
+const retentionAnnotation = 'argocd.argoproj.io/sync-options';
+
 const resourceVersion = (value) =>
   typeof value === 'string' && value.length > 0 && value.length <= 128;
 
@@ -75,13 +78,14 @@ function readProviderKubeconfig(stateRoot, target) {
   }
 }
 
-function checkNamespace(namespace, desired) {
+function checkNamespace(namespace, desired, providerBaseline = false) {
   const metadata = namespace?.metadata;
   const name = desired.metadata.name;
   // Ownership is checked separately against the approved state. Kubernetes can
   // add its namespace-name label, and other metadata stays under its owner.
   const labels = { ...desired.metadata.labels };
   delete labels[managedByLabel];
+  if (providerBaseline) delete labels[partOfLabel];
   const observedNameLabel = metadata?.labels?.[namespaceLabel];
   assert(
     namespace?.apiVersion === 'v1' &&
@@ -93,12 +97,23 @@ function checkNamespace(namespace, desired) {
       !metadata.deletionTimestamp &&
       namespace.status?.phase === 'Active' &&
       (observedNameLabel === undefined || observedNameLabel === name) &&
-      includesLabels(metadata, labels) &&
+      includesLabels(metadata, labels),
+    'Namespace identity or provider labels differ',
+  );
+  if (providerBaseline) {
+    assert(
+      !Object.hasOwn(metadata.labels, partOfLabel) &&
+        !Object.hasOwn(metadata.annotations ?? {}, retentionAnnotation),
+      'Provider baseline apps namespace already has FleetIQ composition or retention metadata',
+    );
+  } else {
+    assert(
       Object.entries(desired.metadata.annotations ?? {}).every(
         ([key, value]) => metadata.annotations?.[key] === value,
       ),
-    'Namespace identity, provider labels or retention annotations differ',
-  );
+      'Namespace retention annotations differ',
+    );
+  }
   return metadata;
 }
 
@@ -122,7 +137,8 @@ function reconcileNamespace(kube, desired, expected, scratch) {
       resourceVersion: metadata.resourceVersion,
     };
   }
-  const existing = checkNamespace(JSON.parse(observed), desired);
+  const providerBaseline = expected.providerBaseline === true;
+  const existing = checkNamespace(JSON.parse(observed), desired, providerBaseline);
   assert.equal(existing.uid, expected.uid);
   assert.equal(existing.resourceVersion, expected.resourceVersion);
   if (expected.managedBy !== null) {
@@ -138,7 +154,7 @@ function reconcileNamespace(kube, desired, expected, scratch) {
     !Object.hasOwn(existing.labels, managedByLabel),
     'Apps namespace already has an owner label',
   );
-  // The server compares both observed identity and revision before writing any label.
+  // The server compares both observed identity and revision before writing metadata.
   const patch = [
     { op: 'test', path: '/metadata/uid', value: expected.uid },
     { op: 'test', path: '/metadata/resourceVersion', value: expected.resourceVersion },
@@ -148,6 +164,28 @@ function reconcileNamespace(kube, desired, expected, scratch) {
       value: desired.metadata.labels[managedByLabel],
     },
   ];
+  if (providerBaseline) {
+    patch.push(
+      {
+        op: 'add',
+        path: '/metadata/labels/app.kubernetes.io~1part-of',
+        value: desired.metadata.labels[partOfLabel],
+      },
+      existing.annotations == null
+        ? {
+            op: 'add',
+            path: '/metadata/annotations',
+            value: {
+              [retentionAnnotation]: desired.metadata.annotations[retentionAnnotation],
+            },
+          }
+        : {
+            op: 'add',
+            path: '/metadata/annotations/argocd.argoproj.io~1sync-options',
+            value: desired.metadata.annotations[retentionAnnotation],
+          },
+    );
+  }
   const patchFile = join(scratch, 'namespace-patch.json');
   writeFileSync(patchFile, JSON.stringify(patch), { flag: 'wx', mode: 0o600 });
   const updated = JSON.parse(
@@ -269,10 +307,17 @@ function main() {
       operator.length <= 256,
     'Use the exact reviewed namespace, target and installer',
   );
+  const providerBaseline = expected?.providerBaseline === true;
   assert(
     expected === null
       ? isReleases
-      : exactKeys(expected, 'managedBy,resourceVersion,uid') &&
+      : exactKeys(
+          expected,
+          providerBaseline
+            ? 'managedBy,providerBaseline,resourceVersion,uid'
+            : 'managedBy,resourceVersion,uid',
+        ) &&
+          (!providerBaseline || (!isReleases && expected.managedBy === null)) &&
           typeof expected.uid === 'string' &&
           uid.test(expected.uid) &&
           resourceVersion(expected.resourceVersion) &&

@@ -11,14 +11,17 @@ provider profile and evidence.
 | Check | Result |
 | --- | --- |
 | Operator book | Static HTML, relative links and pinned provider document paths and anchors passed. |
-| FleetIQ namespace contract | All 33 focused renderer and namespace reconciliation tests passed with fixtures. The offline manifest checker validated both rendered Namespace schemas. |
+| FleetIQ namespace contract | All 47 focused renderer and namespace reconciliation tests passed with pinned Node v24.18.0, including the provider-created apps handoff, conflicting metadata, and stale approval. Scoped Biome passed with pnpm 12.5.1. The offline manifest checker validated both rendered Namespace schemas. |
+| FleetIQ structural verification | The initial runbook revision passed `pnpm check` with Node v24.18.0 and pnpm 12.5.1, including all 494 tests and the pinned native renderers. |
+| Hosted OCI qualification | The hosted Linux package round trip remains pending. |
 | Provider gate pin | The cold-bootstrap source digest was `sha256:23fda69df2225a3bd444caaefaf18e5a2a12c4dde11cee7109633f6c58541475`. Provider gate previews used empty synthetic state, including the FleetIQ-rendered delegation for the Argo preview, and reported `execution: not-performed`. |
 | Provider coordination pin | All 42 preparation, image staging and measured cycle tests passed against the committed pin using fixtures. The checksum installer verified kind v0.31.0 and kubectl v1.35.0 in private scratch. |
 
-FleetIQ checks used `node --test tools/tests/minimal-demo-argo.test.mjs` and
-`node tools/manifests/check.mjs` with Node v26.13.0. The direct manifest check
-uses the pinned Helm, Kustomize, Kubeconform and Conftest binaries and avoids the
-grouped verifier's fingerprinting of unrelated local files.
+The focused FleetIQ checks used `node --test tools/tests/minimal-demo-argo.test.mjs`
+and `pnpm exec biome check` on the two changed JavaScript files. The initial
+manifest check used the pinned Helm, Kustomize, Kubeconform and Conftest binaries.
+Local Git exclusions kept the unrelated private files outside structural
+verification's candidate inputs.
 
 ## Read-only host assessment
 

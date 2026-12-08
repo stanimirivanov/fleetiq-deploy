@@ -351,9 +351,13 @@
           kind's configuration for the original owned target. Verify the live
           <code>kube-system</code> UID and worker Node UID. The approved bootstrap
           operator reviews each Namespace's UID and resource version or confirmed
-          absence, then uses <code>pnpm minimal-demo:argo:reconcile-namespace</code>
-          with a separately approved request for that Namespace. Keep the exact
-          request and receipt privately.
+          absence. For apps created by the delegation gate, review the provider
+          baseline labels and the absence of the FleetIQ composition, retention
+          and owner metadata. Confirm releases absence separately. Use
+          <code>pnpm minimal-demo:argo:reconcile-namespace</code> with a separately
+          approved request for each Namespace, selecting
+          <code>expected.providerBaseline: true</code> for the reviewed apps
+          handoff. Keep the exact requests and receipts privately.
           <a href="../../docs/operations/minimal-demo-argo.md">Render and reconcile minimal-demo Argo delegation</a>
         </p>
         <p>
