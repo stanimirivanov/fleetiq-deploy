@@ -21,6 +21,7 @@
     "minimal-demo:argo:reconcile-namespace": "node tools/manifests/minimal-demo-argo-namespace.mjs",
     "minimal-demo:network:probe": "node tools/manifests/minimal-demo-probe-cli.mjs",
     "minimal-demo:network:render": "node tools/manifests/minimal-demo-render.mjs",
+    "minimal-demo:rehearse": "node tools/manifests/minimal-demo-rehearsal.mjs",
     "releases:check": "node tools/releases/cli.mjs contracts",
     "releases:verify-artifacts": "node tools/releases/cli.mjs verify-artifacts",
     "packages:check": "node tools/verify.mjs packages",

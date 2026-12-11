@@ -169,6 +169,25 @@
 
       <section id="disposable">
         <h2>Disposable demo · Infrastructure edition</h2>
+        <h3 id="procedure-rehearsal">Rehearse the procedure without a cluster</h3>
+        <p>
+          Use the pinned FleetIQ Node toolchain, Python 3.12 and uv 0.12.5
+          with the provider's locked dependencies already cached. Have both
+          Infrastructure revisions below available in one local Git checkout
+          and create an empty, mode-0700 attempt directory outside both
+          repositories.
+        </p>
+        <pre><code>pnpm minimal-demo:rehearse /path/to/k8s-infrastructure /private/attempt</code></pre>
+        <p>
+          Read <code>result.json</code> and the phase checkpoints in the attempt
+          directory. The command uses provider previews and synthetic fixtures
+          for preparation, staging, namespace and Argo handoffs, approval and
+          recovery, and teardown. A pass records <code>liveAdmission: false</code>
+          and <code>installedAcceptance: false</code>. If a phase stops, keep
+          its checkpoints, correct the step named by the command and start
+          again in a fresh directory.
+          <a href="../../docs/development/minimal-demo-clean-target.md#procedure-rehearsal">Evidence and pass criteria</a>
+        </p>
         <p>
           Use the direct capped <code>minimal-demo</code> kind profile. Its cold
           bootstrap caps the control plane at 2 CPU and 4 GiB and the worker at
