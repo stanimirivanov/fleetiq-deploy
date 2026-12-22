@@ -58,9 +58,9 @@ capacity claim follows from a pass.
 
 ## Separate authorized physical work
 
+Complete [#210 campaign approval and custody checks](prerequisites.md) first.
 [Deployment #212](https://github.com/stanimirivanov/fleetiq-deploy/issues/212)
-owns authorization, custody and the
-[platform plan](https://github.com/stanimirivanov/fleetiq-platform/tree/main/contracts/hardware/mqtt/v1).
+owns the per-target plan freeze, run authorization, execution and verdict.
 Freeze the reviewed configuration and image, interface restrictions, device
 settings and expected results first. Never reuse synthetic keys or attach a
 device to a running test. Use a dedicated disconnected bench and fresh project.
