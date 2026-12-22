@@ -1,0 +1,14 @@
+[Unit]
+Description=FleetIQ rebuild-current private credential delivery
+
+[Socket]
+ListenSequentialPacket=/run/fleetiq-rebuild-current-issuer.sock
+SocketUser=root
+SocketGroup=fleetiq-status-issuer
+SocketMode=0660
+PassCredentials=yes
+FileDescriptorName=issuer
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
