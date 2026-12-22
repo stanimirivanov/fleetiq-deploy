@@ -4,6 +4,10 @@ The native tools and schema inputs in tools.lock.json are required prerequisites
 Run `pnpm manifests:install` and then `pnpm verify manifests`.
 The structural gate (`pnpm check`) includes this check.
 
+- Each download shares a 120-second deadline across at most three attempts.
+  Temporary connection failures, interrupted transfers and HTTP 408, 502, 503
+  or 504 trigger one- and two-second waits. Host policy, TLS certificate errors
+  and checksum mismatches fail immediately.
 - Archive checksums come from official Helm, Kustomize and Kubeconform release
   records. Extracted executable hashes are also pinned and rechecked before use.
 - Kubernetes 1.35.0 schemas use an immutable yannh/kubernetes-json-schema revision.

@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { parse } from 'yaml';
 import { run } from '../process.mjs';
+import { download } from './download.mjs';
 import {
   cacheDirectory,
   manifestTools,
@@ -20,21 +21,6 @@ import {
   sha256,
   toolsLock,
 } from './toolchain.mjs';
-
-async function download(url, checksum) {
-  assert(
-    /^https:\/\/(get\.helm\.sh|github\.com|raw\.githubusercontent\.com)\//u.test(url),
-    'Unreviewed manifest download host',
-  );
-  const response = await fetch(url, { signal: AbortSignal.timeout(120_000) });
-  assert(response.ok, 'Reviewed manifest input download failed');
-  const bytes = Buffer.from(await response.arrayBuffer());
-  assert(
-    bytes.length <= 128 * 1024 * 1024 && sha256(bytes) === checksum,
-    'Manifest input checksum mismatch',
-  );
-  return bytes;
-}
 
 const destination = cacheDirectory();
 const parent = await realpath(tmpdir());

@@ -1,0 +1,13 @@
+user alpha
+topic write lab/alpha/data
+topic read lab/alpha/receipt
+
+user beta
+topic write lab/beta/data
+topic read lab/beta/receipt
+
+user probe
+topic read lab/alpha/data
+topic read lab/beta/data
+topic write lab/alpha/receipt
+topic write lab/beta/receipt

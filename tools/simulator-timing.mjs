@@ -95,6 +95,30 @@ async function pacedProducer(site, path, mode) {
   }
 }
 
+/**
+ * The live owner ACKs before claiming its replay row. A recovery claim in
+ * between closes the socket by design, independently of either TCP timer.
+ * Only the paced producer needs exclusive claims. Restore the same worker
+ * before checking history, including when observation fails.
+ */
+export async function withExclusiveLiveClaims(compose, produce) {
+  const worker = 'replay-worker';
+  const state = () =>
+    compose(['ps', '--all', '--no-trunc', '--format', '{{.ID}} {{.State}}', worker]);
+  const initial = state();
+  assert.match(initial, /^\S+ running$/u, 'Expected one running replay worker');
+  const stopped = initial.replace(/ running$/u, ' exited');
+  try {
+    compose(['stop', worker]);
+    assert(state() === stopped, 'Replay worker did not stop');
+    return await produce();
+  } finally {
+    assert(state() === stopped, 'Replay worker changed during timing');
+    compose(['start', worker]);
+    assert(state() === initial, 'Replay worker did not resume');
+  }
+}
+
 /** Both real production deadlines must recover and expose all source evidence before the parent resets its owned installation. */
 export async function qualifyTiming(site, config, browser, expected) {
   const evidence = {};
@@ -128,7 +152,13 @@ export async function qualifyTiming(site, config, browser, expected) {
       );
     const inputs = fingerprint();
     console.log(`simulator: real-${mode}-started`);
-    evidence[mode] = await pacedProducer(site, path, mode);
+    evidence[mode] = await withExclusiveLiveClaims(
+      (args) => {
+        if (args[0] !== 'ps') assertOwnership(site);
+        return site.compose(args);
+      },
+      () => pacedProducer(site, path, mode),
+    );
     assert.equal(fingerprint(), inputs);
     const checkpoint = readCheckpoint(resolve(path, 'private-state'));
     assert.equal(checkpoint.captured, fixture.timestamps.length);
