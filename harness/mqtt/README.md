@@ -58,7 +58,8 @@ capacity claim follows from a pass.
 
 ## Separate authorized physical work
 
-Complete [#210 campaign approval and custody checks](prerequisites.md) first.
+Start with the [Teltonika and CANRover onboarding guide](prerequisites.md).
+Complete the #210 review for the selected target before physical testing.
 [Deployment #212](https://github.com/stanimirivanov/fleetiq-deploy/issues/212)
 owns the per-target plan freeze, run authorization, execution and verdict.
 Freeze the reviewed configuration and image, interface restrictions, device
