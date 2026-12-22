@@ -221,6 +221,14 @@ three source captures 20 seconds apart, then 33 captures every 10 seconds throug
 320 seconds. One-second queue polling releases the first capture promptly; empty
 ticks transmit nothing. It observes only established ingestion socket identities inside the
 restricted producer namespace (no proxy, traffic capture or changed server limits).
+For each timed producer only, the harness stops the owned replay worker and
+checks that the same container resumes before browser history verification.
+The live session sends its durable ACK before claiming the replay row. If the
+recovery worker wins that claim, the live owner must close the socket. Isolating
+these claims lets the probe measure TCP deadlines without that competing cause
+of retirement. Normal playback, outage recovery and fault checks keep their
+existing worker topology. The timing check makes no claim about concurrent
+replay contention.
 The idle case must witness closure after 15 seconds and a replacement; the lifetime
 case must retain the original socket to the 300-second boundary before replacement.
 In the lifetime case, a short empty observation can be bracketed by the same

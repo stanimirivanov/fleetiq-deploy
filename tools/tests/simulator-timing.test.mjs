@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { withExclusiveLiveClaims } from '../simulator-timing.mjs';
 import {
   completeTiming,
   establishedSocket,
@@ -134,4 +135,71 @@ test('timing evidence cannot pass before installed history and owned lifecycle c
   assert.throws(() => completeTiming({ checks: [] }, evidence));
   assert.throws(() => completeTiming(base, { ...evidence, history: false }));
   assert.throws(() => completeTiming(base, { ...evidence, lifetime: undefined }));
+});
+
+test('real timing excludes the competing claim and restores replay even on producer failure', async () => {
+  for (const fail of [false, true]) {
+    let running = true;
+    const compose = ([command, ...args]) => {
+      assert.equal(args.at(-1), 'replay-worker');
+      if (command === 'ps') return `worker ${running ? 'running' : 'exited'}`;
+      assert.equal(command, running ? 'stop' : 'start');
+      running = !running;
+    };
+    const result = withExclusiveLiveClaims(compose, async () => {
+      assert.equal(running, false, 'recovery may claim a just-acknowledged turn');
+      if (fail) throw Error('producer failed');
+      return 'observed';
+    });
+    if (fail) await assert.rejects(result, /producer failed/u);
+    else assert.equal(await result, 'observed');
+    assert.equal(running, true);
+  }
+});
+
+test('refuses missing, competing or replaced replay workers and a failed restart', async () => {
+  for (const initial of ['', 'worker exited', 'a running\nb running']) {
+    await assert.rejects(
+      withExclusiveLiveClaims(([command]) => {
+        assert.equal(command, 'ps');
+        return initial;
+      }, assert.fail),
+      /one running replay worker/u,
+    );
+  }
+  for (const replaced of [true, false]) {
+    let state = 'worker running';
+    let starts = 0;
+    const compose = ([command]) => {
+      if (command === 'ps') return state;
+      if (command === 'stop') state = 'worker exited';
+      if (command === 'start') starts++;
+    };
+    await assert.rejects(
+      withExclusiveLiveClaims(compose, async () => {
+        if (replaced) state = 'other exited';
+      }),
+      /Replay worker/u,
+    );
+    assert.equal(starts, replaced ? 0 : 1);
+  }
+});
+
+test('the PR 215 retirement at 112 seconds still fails with all 33 ACKs', () => {
+  const trace = samples('lifetime');
+  for (const sample of trace) {
+    if (sample.atMs >= 112000) sample.socket = sample.atMs < 122000 ? null : 'second';
+  }
+  trace[111].atMs = 110941;
+  trace[112].atMs = 112049;
+  trace[122].atMs = 121976;
+  assert.throws(
+    () =>
+      verifyTiming('lifetime', {
+        samples: trace,
+        elapsedMs: 320500,
+        acknowledged: 33,
+      }),
+    /prior=110941 retirement=112049 replacement=121976/u,
+  );
 });
