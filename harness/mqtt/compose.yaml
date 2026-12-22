@@ -1,0 +1,46 @@
+x-base: &base
+  image: docker.io/library/eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
+  user: "${LAB_UID:?}:${LAB_GID:?}"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 24
+  mem_limit: 64m
+  logging:
+    driver: none
+  tmpfs:
+    - /mosquitto/log:size=1m,noexec,nosuid,nodev
+
+services:
+  # Keep the broker's address and RAM disk alive across broker exits.
+  keeper:
+    stop_grace_period: 1s
+    <<: *base
+    entrypoint: ["/bin/sleep", "86400"]
+    volumes:
+      - state:/mosquitto/data:ro,nocopy
+  broker:
+    <<: *base
+    network_mode: service:keeper
+    entrypoint: ["/usr/sbin/mosquitto", "-c", "/lab/mosquitto.conf"]
+    volumes:
+      - state:/mosquitto/data:nocopy
+      - ./mosquitto.conf:/lab/mosquitto.conf:ro
+      - ./acl:/lab/acl:ro
+      - ${LAB_DIR:?}/server:/lab/server:ro
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8883"]
+      interval: 2s
+      timeout: 1s
+      retries: 5
+
+networks:
+  default:
+    internal: true
+
+volumes:
+  state:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=16m,uid=${LAB_UID:?},gid=${LAB_GID:?},mode=0700,noexec,nosuid,nodev"
