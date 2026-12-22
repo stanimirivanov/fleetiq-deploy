@@ -119,8 +119,15 @@ def exercise():
     alpha.send("lab/alpha/data", b"inflight")
     probe.receive("lab/alpha/data", b"inflight", acknowledge=False)
     probe.socket().shutdown(socket.SHUT_RDWR)
-    alpha.send("lab/alpha/data", b"offline")
     require(alpha.disconnect() == beta.disconnect() == mqtt.MQTT_ERR_SUCCESS)
+    print(f"MQTT {version} before complete")
+
+
+def enqueue():
+    alpha = Peer("alpha", "alpha")
+    alpha.send("lab/alpha/data", b"offline")
+    require(alpha.disconnect() == mqtt.MQTT_ERR_SUCCESS)
+    print(f"MQTT {version} offline complete")
 
 
 def recover():
@@ -128,8 +135,9 @@ def recover():
     probe.receive("lab/alpha/data", b"inflight", duplicate=True)
     probe.receive("lab/alpha/data", b"offline")
     require(probe.disconnect() == mqtt.MQTT_ERR_SUCCESS)
+    print(f"MQTT {version} after complete")
 
 
 address, version, phase = sys.argv[1:]
 v5 = version == "5.0"
-{"before": exercise, "after": recover}[phase]()
+{"before": exercise, "offline": enqueue, "after": recover}[phase]()

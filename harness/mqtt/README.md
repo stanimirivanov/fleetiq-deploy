@@ -16,7 +16,8 @@ uv pip install --python target/mqtt-venv/bin/python --only-binary :all: \
 node harness/mqtt/lab.mjs
 ```
 
-The runner uses a fresh Compose project and one-day CA per protocol. It
+The runner checks Compose against the repository pin before accessing Docker
+resources. It uses a fresh Compose project and one-day CA per protocol. It
 destroys the CA key after issuance. Only the server directory enters the
 broker. The internal network publishes no ports. TLS 1.2 or newer and a
 trusted client certificate are mandatory on 8883. The certificate CN replaces
@@ -37,11 +38,16 @@ The expected next message at each subscriber detects cross-device leaks.
 The probe uses a persistent session from its first connection (Clean Session
 false or Clean Start false with 600 s expiry). With Clean Start true on the
 first MQTT 5 connection the session did not resume in a trial on this pin.
-The test cuts the probe socket before acknowledging a QoS 1 delivery, then
-publishes again in its absence. After graceful broker stop and start,
+The test cuts the probe socket before acknowledging a QoS 1 delivery and
+gracefully restarts the broker to ensure the probe is offline. Only a fresh
+alpha client connects to publish the offline message. After a second restart,
 the probe must see Session Present, the original message with DUP, then the
 offline message without DUP, with exact topic, bytes and QoS. These are
 subscriber observations. PUBACK alone says nothing about device deletion.
+Each phase must exit zero with its exact protocol and phase completion line.
+To check this guard in a disposable copy, insert an immediate return at the
+start of `recover()` in `probe.py`. Require a nonzero runner exit at session
+recovery, no success summary and complete cleanup.
 
 The keeper holds the bridge address and a 16 MiB tmpfs volume across broker
 exits. Limits include eight connections, 64 KiB packets, one in-flight
@@ -61,10 +67,10 @@ device to a running test. Use a dedicated disconnected bench and fresh project.
 
 1. In a private shell in this directory, disable tracing, set umask 077 and
    export `LAB_UID` and `LAB_GID` from `id -u` and `id -g`. Export `LAB_DIR`
-   pointing at a new private RAM directory outside Git. Set `COMPOSE_PROJECT_NAME`
+   pointing at a new private RAM directory outside Git. Export `COMPOSE_PROJECT_NAME`
    to a unique unused name. Verify the local socket, project inventory and
-   rendered model privately. Use `docker compose --env-file /dev/null -f compose.yaml`
-   as the command prefix below.
+   rendered model privately. Prefix every command below with
+   `docker compose --env-file /dev/null -p "${COMPOSE_PROJECT_NAME:?}" -f compose.yaml`.
 2. Run `up -d keeper`. Obtain its internal IP privately with Docker inspect.
    Supply `server/{ca.crt,broker.crt,broker.key}` under the private directory,
    with a serverAuth SAN matching the verified endpoint. Keep signing keys

@@ -1,8 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { isIPv4 } from 'node:net';
 import { resolve } from 'node:path';
-import { root, run } from '../../tools/process.mjs';
+import { capture, root, run } from '../../tools/process.mjs';
 
 const dir = resolve(root, 'harness/mqtt');
 function qualify(version, lab) {
@@ -46,6 +53,13 @@ function qualify(version, lab) {
       throw Error(phase);
     }
   }
+  step('Compose version', () => {
+    const lock = JSON.parse(readFileSync(resolve(root, 'local/artifacts.lock.json')));
+    if (
+      docker('compose', 'version', '--short').replace(/^v/u, '') !== lock.tools.compose
+    )
+      throw Error('Unsupported Compose version');
+  });
   if (inventory()) throw Error('Project already exists');
   try {
     step('private network', () => compose('up', '-d', 'keeper'));
@@ -59,18 +73,27 @@ function qualify(version, lab) {
     step('credential issuance', () => issue(lab, address));
     const start = () => compose('up', '-d', '--wait', 'broker');
     step('startup', start);
-    const check = (phase) =>
-      run(
+    const check = (phase) => {
+      const { stdout } = capture(
         resolve(root, 'target/mqtt-venv/bin/python'),
         ['-I', resolve(dir, 'probe.py'), address, version, phase],
         { cwd: lab, timeout: 30000 },
       );
+      if (stdout !== `MQTT ${version} ${phase} complete\n`)
+        throw Error('Incomplete probe');
+    };
     step('TLS, access and interrupted delivery', () => check('before'));
-    step('durable broker stop', () => {
-      compose('stop', 'broker');
-      compose('exec', '-T', 'keeper', 'test', '-s', '/mosquitto/data/mosquitto.db');
-    });
-    step('broker restart', start);
+    function restart() {
+      step('durable broker stop', () => {
+        compose('stop', 'broker');
+        compose('exec', '-T', 'keeper', 'test', '-s', '/mosquitto/data/mosquitto.db');
+      });
+      step('broker restart', start);
+    }
+    // A new broker process cannot still have the interrupted probe connected.
+    restart();
+    step('offline publish', () => check('offline'));
+    restart();
     step('session, DUP and offline queue', () => check('after'));
   } finally {
     step('cleanup', () => {
