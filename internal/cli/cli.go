@@ -1,0 +1,57 @@
+// Package cli owns the installed FleetIQ deployment command grammar.
+package cli
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+
+	"github.com/stanimirivanov/fleetiq-deploy/internal/manifests"
+)
+
+const help = `Usage: fleetiq-deploy verify manifests [--tools-dir ABSOLUTE_PATH]
+
+Offline manifest qualification candidate. Full verification is unavailable
+until shared input custody, bounded execution and every product gate are qualified.
+`
+
+// Run adapts the installed entry point to the manifest qualification gate. Until
+// the shared integration and remaining product checks are complete, the command
+// refuses rather than producing a misleading successful receipt.
+func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	switch {
+	case len(args) == 0 || len(args) == 1 && args[0] == "--help":
+		fmt.Fprint(stdout, help)
+		return 0
+	case len(args) < 2 || args[0] != "verify" || args[1] != "manifests":
+		fmt.Fprintln(stderr, "usage: fleetiq-deploy verify manifests [--tools-dir ABSOLUTE_PATH]")
+		return 2
+	}
+	switch {
+	case len(args) == 3 && args[2] == "--help":
+		fmt.Fprint(stdout, help)
+		return 0
+	case len(args) == 2:
+	case len(args) == 4 && args[2] == "--tools-dir" && filepath.IsAbs(args[3]) && filepath.Clean(args[3]) == args[3]:
+	default:
+		fmt.Fprintln(stderr, "invalid manifest verification arguments")
+		return 2
+	}
+	cache := ""
+	if len(args) == 4 {
+		cache = args[3]
+	} else {
+		if executable, err := os.Executable(); err == nil {
+			cache = filepath.Join(filepath.Dir(executable), "manifest-tools")
+		}
+	}
+	_, err := manifests.CheckCandidate(ctx, cache, nil, nil)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintln(stderr, "manifest verification incomplete: full gate unavailable")
+	return 1
+}
