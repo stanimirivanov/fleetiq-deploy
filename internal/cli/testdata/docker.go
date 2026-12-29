@@ -126,7 +126,7 @@ func lifecycle(a []string) bool {
 			if exists("list-error") {
 				os.Exit(1)
 			}
-			if exists("consumer") {
+			if exists("consumer") && a[len(a)-1] == "volume="+project+"_database" {
 				fmt.Println(ids[0])
 			}
 			return true
@@ -221,6 +221,9 @@ func lifecycle(a []string) bool {
 		start := "2026-01-02T03:04:05Z"
 		if exists("restarted") {
 			start = "2026-01-03T03:04:05Z"
+			if i == 2 && exists("drift") {
+				start = "2026-01-04T03:04:05Z"
+			}
 		}
 		o["State"] = map[string]any{"Running": true, "StartedAt": start, "Health": map[string]string{"Status": health}}
 		ref := vars["FLEETIQ_"+strings.ToUpper(name)+"_IMAGE"]

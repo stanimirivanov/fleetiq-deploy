@@ -101,14 +101,20 @@ func installedUp(t *testing.T, root, bin string) {
 	if read("started") != "up" || read(".local/instances/.init-123456/canary") != "retained" {
 		t.Fatal("replay or changed staging")
 	}
-	installedDown(t, root, run, false)
-	must(os.Rename(root+"/stopped", root+"/prior-down"))
 	write(dir+"database-password", strings.Repeat("a", 64))
 	run(1, "up", "--recover", plan)
 	// Preserve the interrupted fixture and exercise a separate clean start.
 	must(os.Rename(root+"/"+dir, root+"/previous"))
 	must(os.Rename(root+"/started", root+"/previous/started"))
 	must(os.Remove(root + "/lost"))
+	run(0, "init", "--execute", token(run(0, "init")))
+	write(dir+"oidc-client-secret", "synthetic-private")
+	write(dir+"config.json", config)
+	run(0, "up", "--execute", token(run(0, "up")))
+	installedDown(t, root, run, false)
+	must(os.Rename(root+"/"+dir, root+"/removed"))
+	must(os.Rename(root+"/started", root+"/removed/started"))
+	must(os.Rename(root+"/stopped", root+"/removed/stopped"))
 	run(0, "init", "--execute", token(run(0, "init")))
 	write(dir+"oidc-client-secret", "synthetic-private")
 	edge := newEdge(t)
@@ -158,15 +164,13 @@ func installedDown(t *testing.T, root string, run func(int, string, ...string) s
 	fields := strings.Fields(preview)
 	token := fields[len(fields)-1]
 	if !lost {
-		remove(root + "/lost")
 		run(0, "down", "--execute", token)
-		write(root+"/lost", "")
 		remove(root + "/unhealthy")
 		return
 	}
 	run(1, "down", "--recover", token)
 	run(1, "down", "--execute", strings.Repeat("a", 64))
-	for _, fault := range []string{"changed", "foreign", "endpoint", "consumer", "overlay", "partial", "replaced", "oidc", "external", "alternate", ".local/instances/fresh/overlay.json"} {
+	for _, fault := range []string{"changed", "drift", "foreign", "endpoint", "consumer", "overlay", "partial", "replaced", "oidc", "external", "alternate", ".local/instances/fresh/overlay.json"} {
 		path := root + "/" + fault
 		write(path, "")
 		run(1, "down", "--execute", token)
