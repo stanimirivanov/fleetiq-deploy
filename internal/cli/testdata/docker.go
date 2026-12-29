@@ -573,6 +573,15 @@ func worker(key string, l, vars map[string]string) {
 	if group == "pipeline" && i == 3 {
 		env, saved, current = deviceListener()
 	}
+	if group == "pipeline" && runningGroup(group) {
+		if current == nil {
+			current = map[string]any{}
+		}
+		current["8080/tcp"] = nil
+		if exists("extra-port") {
+			current["8080/tcp"] = []map[string]string{{"HostIp": "127.0.0.1", "HostPort": "29000"}}
+		}
+	}
 	output([]any{map[string]any{"Id": key, "Image": image, "Mounts": mounts, "Config": map[string]any{"Labels": l, "Image": ref, "Env": env}, "State": map[string]any{"Running": runningGroup(group), "Status": status, "StartedAt": start, "Health": map[string]string{"Status": health}}, "HostConfig": map[string]any{"PortBindings": saved}, "NetworkSettings": map[string]any{"Networks": nets, "Ports": current}}})
 }
 

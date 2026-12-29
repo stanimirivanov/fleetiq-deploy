@@ -60,14 +60,21 @@ func (a *overlayInspection) pipelineMatches(r object, i int) bool {
 	if r.HostConfig.PublishAllPorts {
 		return false
 	}
-	valid := func(ports portBindings, want bool) bool {
-		if !want {
-			return len(ports) == 0
+	// EXPOSE 8080 in the backend image can produce an empty active entry.
+	valid := func(ports portBindings, want, active bool) bool {
+		found := false
+		for key, b := range ports {
+			if active && len(b) == 0 {
+				continue
+			}
+			if key != "55027/tcp" || len(b) != 1 || b[0].HostIp != "127.0.0.1" || b[0].HostPort != a.Port {
+				return false
+			}
+			found = true
 		}
-		b := ports["55027/tcp"]
-		return len(ports) == 1 && len(b) == 1 && b[0].HostIp == "127.0.0.1" && b[0].HostPort == a.Port
+		return found == want
 	}
-	if !valid(r.HostConfig.PortBindings, listener) || !valid(r.NetworkSettings.Ports, listener && r.State.Running) {
+	if !valid(r.HostConfig.PortBindings, listener, false) || !valid(r.NetworkSettings.Ports, listener && r.State.Running, true) {
 		return false
 	}
 	var env []string

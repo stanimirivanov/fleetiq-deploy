@@ -42,7 +42,7 @@ func installedPipeline(t *testing.T, root string, run func(int, string, ...strin
 	run(1, "pipeline-up", "--execute", up)
 	run(1, "pipeline-up", "--execute", up)
 	run(1, "pipeline-stop")
-	for _, fault := range []string{"public", "published", "channel", "endpoint", "partial-device", "replaced", "foreign", "consumer", "unhealthy"} {
+	for _, fault := range []string{"public", "extra-port", "published", "channel", "endpoint", "partial-device", "replaced", "foreign", "consumer", "unhealthy"} {
 		put(root+"/"+fault, "")
 		run(1, "pipeline-up", "--recover", up)
 		must(os.Remove(root + "/" + fault))
