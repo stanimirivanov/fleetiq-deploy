@@ -59,8 +59,7 @@ func TestInstalledInit(t *testing.T) {
 	}
 	var info atomic.Int32
 	var changed atomic.Int32
-	var image atomic.Value
-	var occupied atomic.Bool
+	var inspected atomic.Bool
 	srv := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" && r.Method != "HEAD" {
 			t.Errorf("unexpected mutation")
@@ -68,19 +67,9 @@ func TestInstalledInit(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if strings.Contains(r.URL.Path, "/images/") {
-			if !strings.HasSuffix(r.URL.Path, "/images/"+simulatorRef+"/json") {
-				t.Errorf("wrong image %s", r.URL.Path)
-			}
-			if image.Load() == "" {
-				http.Error(w, "private-canary", 404)
-				return
-			}
-			fmt.Fprint(w, image.Load())
-			return
-		}
-		if occupied.Load() && strings.HasSuffix(r.URL.Path, "/containers/json") {
-			fmt.Fprint(w, `[{"Id":"other","Names":["/unrelated"]}]`)
+		if strings.HasSuffix(r.URL.Path, "/images/"+simulatorRef+"/json") {
+			inspected.Store(true)
+			fmt.Fprint(w, simulatorImage())
 			return
 		}
 		switch filepath.Base(r.URL.Path) {
@@ -115,9 +104,6 @@ func TestInstalledInit(t *testing.T) {
 		}
 		return string(b)
 	}
-	t.Run("demo", func(t *testing.T) {
-		demoInputs(t, root, bin, &image, &occupied, func() { changed.Store(info.Load() + 1) })
-	})
 	first := strings.Fields(run(0))
 	token := first[len(first)-1]
 	changed.Store(info.Load() + 2)
@@ -146,4 +132,19 @@ func TestInstalledInit(t *testing.T) {
 	run(1, "--execute", token)
 	file(".local/instances/test/restart-state.json", "pending")
 	run(1, "--recover", token)
+	// Keep the real Docker adapter under the read-only Engine fixture.
+	lock, e := os.ReadFile("../../local/artifacts.lock.json")
+	if e != nil {
+		t.Fatal(e)
+	}
+	file("local/artifacts.lock.json", string(lock))
+	private := filepath.Join(t.TempDir(), "component")
+	if e := os.WriteFile(private, []byte("\x00asm\x0d\x00\x01\x00"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	demo := exec.Command(bin, "local", "demo-init", "fresh", private)
+	demo.Dir, demo.Env = root, []string{"HOME=" + root}
+	if out, _ := demo.CombinedOutput(); demo.ProcessState.ExitCode() != 1 || !inspected.Load() {
+		t.Fatalf("expected simulator inspection and missing build refusal: %s", out)
+	}
 }

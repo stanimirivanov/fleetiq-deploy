@@ -193,21 +193,31 @@ func (b builder) execute(ctx context.Context, h *lock.Handle, p buildPlan, out i
 func buildResult(p buildPlan, data []byte) string { return sum(append([]byte(p.token()), data...)) }
 
 func (b builder) recoverBuild(ctx context.Context, h *lock.Handle, p buildPlan, out io.Writer) error {
+	im, _, e := b.recoveredInventory(ctx, h, p)
+	if e != nil {
+		return e
+	}
+	_, e = fmt.Fprintln(out, "recovered reviewed images", im.Backend, im.Edge, p.token())
+	return e
+}
+
+// Return the verified result digest alongside the pair so callers can bind
+// the exact inventory bytes without reopening the file.
+func (b builder) recoveredInventory(ctx context.Context, h *lock.Handle, p buildPlan) (inventory, string, error) {
 	intent, e := durable.Read(h, intentFile, 64)
 	if e != nil || string(intent) != p.token() {
-		return buildInterrupted
+		return inventory{}, "", buildInterrupted
 	}
 	result, e := durable.Read(h, resultFile, 64)
 	if e != nil {
-		return buildInterrupted
+		return inventory{}, "", buildInterrupted
 	}
 	data, e := durable.Read(h, inventoryFile, 1024)
 	var im inventory
 	if e != nil || string(result) != buildResult(p, data) || json.Unmarshal(data, &im, json.RejectUnknownMembers(true)) != nil || !b.observePair(ctx, p, im) {
-		return buildInterrupted
+		return inventory{}, "", buildInterrupted
 	}
-	_, e = fmt.Fprintln(out, "recovered reviewed images", im.Backend, im.Edge, p.token())
-	return e
+	return im, string(result), nil
 }
 
 func (b builder) observePair(ctx context.Context, p buildPlan, im inventory) bool {
