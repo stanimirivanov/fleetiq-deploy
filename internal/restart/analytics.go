@@ -58,8 +58,11 @@ func (s *site) overlay(ctx context.Context, group overlayGroup, args ...string) 
 
 // The mounted file belongs to the operator. Even a preview must not read it.
 func (s *site) routerIdentity() string {
-	info, e := os.Lstat(filepath.Join(s.dir, routerFile))
-	if e != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > 65536 || info.Mode().Perm()&0022 != 0 {
+	return s.mountedIdentity(routerFile, 65536)
+}
+func (s *site) mountedIdentity(name string, limit int64) string {
+	info, e := os.Lstat(filepath.Join(s.dir, name))
+	if e != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > limit || info.Mode().Perm()&0022 != 0 {
 		return ""
 	}
 	st := info.Sys().(*syscall.Stat_t)

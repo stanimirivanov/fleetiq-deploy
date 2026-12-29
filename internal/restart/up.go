@@ -68,6 +68,9 @@ func withStartup(ctx context.Context, action, root, dir, name, mode, token strin
 	if action == "trust" && u.cycle > 0 {
 		return trustRefused
 	}
+	if action == archivePrepare {
+		return u.prepareArchive(ctx, mode, token, out)
+	}
 	if IsOverlay(action) {
 		return u.runOverlay(ctx, action, mode, token, out)
 	}
@@ -162,6 +165,7 @@ func (u startup) state(p startupPlan, recovery bool, additional ...string) bool 
 	expected[bootstrapInput] = true
 	expected[routerFile] = true
 	expected[pipelineFile] = true
+	expected[archiveFile], expected[accessFile], expected[secretFile] = true, true, true
 	if u.overlayScope != nil {
 		expected[u.overlayScope.group.journal] = true
 	}

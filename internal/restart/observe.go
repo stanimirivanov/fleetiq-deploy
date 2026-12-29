@@ -96,6 +96,13 @@ func (s *site) inspectBase(ctx context.Context, p selection, postgresID string, 
 		return snap, refused
 	}
 	project := "fleetiq-dev-" + s.name
+	if a := s.archive; a != nil {
+		s.env = append(s.env, a.storage...)
+		s.env = append(s.env, "FLEETIQ_ARCHIVE_TENANT_ID="+a.tenant, "FLEETIQ_ARCHIVE_ACCESS_KEY_FILE="+filepath.Join(s.dir, accessFile), "FLEETIQ_ARCHIVE_SECRET_KEY_FILE="+filepath.Join(s.dir, secretFile))
+		if s.startupEvidence == nil || s.archiveHashes(ctx, hashes) != nil {
+			return snap, refused
+		}
+	}
 	filter := "label=" + prefix + "project=" + project
 	inspect := func(kind, name string) object {
 		var objects []object
@@ -163,22 +170,50 @@ func (s *site) inspectBase(ctx context.Context, p selection, postgresID string, 
 	if len(ids) != 3 {
 		return snap, refused
 	}
+	// Preserve the startup digest's ordering. Only the verified replacement
+	// occupies the old backend slot. Network checks still use actual IDs.
+	if a := s.archive; a != nil && a.applied {
+		old := s.startupEvidence.Original.Resources
+		if !slices.Contains(ids, old[0]) || !slices.Contains(ids, old[2]) || slices.Contains(ids, old[1]) {
+			return snap, refused
+		}
+		for i, cid := range ids {
+			if cid != old[0] && cid != old[2] {
+				if s.used[cid] {
+					return snap, refused
+				}
+				a.backend = cid
+				ids[i] = old[1]
+			}
+		}
+	}
 	slices.Sort(ids)
 	services := []string{"postgres", "backend", "edge"}
-	for _, cid := range ids {
+	for _, original := range ids {
+		cid := original
+		if a := s.archive; a != nil && a.applied && original == s.startupEvidence.Original.Resources[1] {
+			cid = a.backend
+		}
 		if !digest.MatchString(cid) {
 			return snap, refused
 		}
 		r := inspect("container", cid)
 		l := r.Config.Labels
 		name := l[prefix+"service"]
+		wantHash := hashes[name]
+		if cid != original {
+			if name != "backend" || r.HostConfig.PublishAllPorts || len(r.HostConfig.PortBindings) != 0 {
+				return snap, refused
+			}
+			wantHash = s.archive.hash
+		}
 		i := slices.Index(services, name)
 		if i < 0 ||
 			!snap.Starts[i].IsZero() ||
 			r.ID != cid ||
 			!l.owned(project, o.ID) ||
 			hashes[name] == "" ||
-			l[prefix+"config-hash"] != hashes[name] ||
+			l[prefix+"config-hash"] != wantHash ||
 			l[prefix+"oneoff"] != "False" ||
 			!r.State.Running ||
 			r.State.Paused ||
@@ -208,7 +243,7 @@ func (s *site) inspectBase(ctx context.Context, p selection, postgresID string, 
 		if !s.matches(r, name, networks, project, fmt.Sprint(p.Config.Port)) {
 			return snap, refused
 		}
-		identity = append(identity, cid, name, r.Image, hashes[name])
+		identity = append(identity, original, name, r.Image, hashes[name])
 	}
 	// Project filters cannot see unrelated containers attached to owned resources.
 	for role, peer := range map[string]string{"application": "edge", "database": "postgres"} {
@@ -296,7 +331,16 @@ func (s *site) matches(r object, name string, networks map[string]string, projec
 		}
 		seen[key] = true
 	}
-	if name == "backend" && (len(seen) != 5 || !slices.Contains(r.Config.Env, "FLEETIQ_BIND_ADDRESS=0.0.0.0:8080")) {
+	wantEnv := 5
+	if a := s.archive; a != nil && a.applied && name == "backend" {
+		wantEnv += len(a.storage)
+		for _, v := range a.storage {
+			if !slices.Contains(r.Config.Env, v) {
+				return false
+			}
+		}
+	}
+	if name == "backend" && (len(seen) != wantEnv || !slices.Contains(r.Config.Env, "FLEETIQ_BIND_ADDRESS=0.0.0.0:8080")) {
 		return false
 	}
 	if name == "backend" {
@@ -316,6 +360,10 @@ func (s *site) matches(r object, name string, networks map[string]string, projec
 	case "postgres":
 		mounts["/var/lib/postgresql"] = project + "_database"
 	case "backend":
+		if s.archive != nil && s.archive.applied {
+			mounts["/run/secrets/archive_access_key"] = filepath.Join(s.dir, accessFile)
+			mounts["/run/secrets/archive_secret_key"] = filepath.Join(s.dir, secretFile)
+		}
 		mounts["/run/secrets/oidc_client_secret"] = filepath.Join(s.dir, "oidc-client-secret")
 		for _, file := range []string{"backend-entrypoint.sh", "healthcheck.sh"} {
 			mounts["/opt/fleetiq/"+file] = filepath.Join(s.root, "local", file)

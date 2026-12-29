@@ -253,3 +253,18 @@ including exited members, before and after each action. Preserve peer starts
 and running state across dispatch and recovery. Exclusive custody remains
 necessary. Preserve the journal and matching binary on rollback. No live
 acceptance, data assurance or caller retirement follows.
+
+## Addendum · archive backend under #123
+
+[Archive preparation](../operations/history-archive.md#installed-backend-candidate)
+uses a separate locked overlay journal because the backend must change.
+Check the original startup digest before dispatch. During recovery require
+the new backend hash, later start, reviewed image, exact storage environment
+and private read-only binds. Compare the original digest using the prior
+backend ID and base hash in their original sort position. Retain the real
+replacement ID for endpoint checks and subsequent observations. Preserve
+both peer starts, volume metadata, networks, CA and original startup records.
+
+One scoped Compose up may interrupt the backend. A lost reply permits
+observation only. Retain exclusive custody and investigate partial changes.
+Keep the worker, live qualification and caller retirement separate.

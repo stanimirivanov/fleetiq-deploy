@@ -19,7 +19,7 @@ func TestLastDownWithBothSelections(t *testing.T) {
 	u := startup{builder: builder{site: s}, instanceLock: h}
 	u.archived = map[string]bool{}
 	u.cycle = maxCycles - 1
-	for _, name := range []string{initReceipt, bootstrapInput, bootstrapIntent, bootstrapResult, routerFile, "pipeline.json"} {
+	for _, name := range []string{initReceipt, bootstrapInput, bootstrapIntent, bootstrapResult, routerFile, "pipeline.json", archiveFile, accessFile, secretFile} {
 		write(t, s.dir+"/"+name, []byte("fixture"))
 	}
 	u.archived[bootstrapIntent], u.archived[bootstrapResult] = true, true

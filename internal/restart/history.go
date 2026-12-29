@@ -15,9 +15,9 @@ import (
 const (
 	downResult = "down-result"
 	maxCycles  = 16
-	// Five initialization files, CA, operator input and pair, both optional selections.
+	// Five initialization files, CA, operator input and pair, all three selections and archive key files.
 	// An applied overlay journal excludes both down records for that cycle.
-	maxEntries = 11 + 7*maxCycles
+	maxEntries = 14 + 7*maxCycles
 )
 
 func limitedEntries(dir string, limit int) ([]os.DirEntry, error) {
@@ -217,7 +217,7 @@ func classifyLifecycle(dir string) (lifecycle, error) {
 			state.initialized = true
 		case journal:
 			state.restart = true
-		case pipelineJournal, analyticsJournal, upIntent, upResult, appliedState, downIntent, downResult, bootstrapIntent, bootstrapResult:
+		case archiveJournal, pipelineJournal, analyticsJournal, upIntent, upResult, appliedState, downIntent, downResult, bootstrapIntent, bootstrapResult:
 			state.startup = true
 		default:
 			if strings.HasPrefix(name, "cycle-") {
