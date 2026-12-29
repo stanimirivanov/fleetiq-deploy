@@ -12,7 +12,10 @@ import (
 func main() {
 	starts, _ := os.ReadFile("started")
 	if exists("device-swap") {
-		devices[0] = strings.Repeat("a", 64)
+		devices[0] = strings.Repeat("1", 64)
+	}
+	if exists("worker-swap") {
+		workers[1] = strings.Repeat("d", 64)
 	}
 	generation = len(starts)/2 - 1
 	if generation > 0 {
@@ -529,6 +532,9 @@ func worker(key string, l, vars map[string]string) {
 	l[prefix+"service"] = services[i]
 	l[prefix+"oneoff"] = "False"
 	l[prefix+"config-hash"] = key
+	if group == "analytics" && i == 1 {
+		l[prefix+"config-hash"] = strings.Repeat("b", 64)
+	}
 	if group == "pipeline" && i == 0 {
 		l[prefix+"config-hash"] = strings.Repeat("4", 64)
 	}

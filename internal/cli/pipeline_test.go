@@ -141,7 +141,7 @@ func installedPipeline(t *testing.T, root, httpsPort string, run func(int, strin
 	must(os.Remove(root + "/lost"))
 	run(0, both, "--execute", token(both))
 	put(root+"/lost", "")
-	recoverAction("pipeline-stop", token("pipeline-stop"), "analytics-restart", "analytics-exited", "receiver-swap", "partial-workers")
+	recoverAction("pipeline-stop", token("pipeline-stop"), "analytics-restart", "analytics-exited", "receiver-swap", "worker-swap", "partial-workers")
 	recoverAction("analytics-stop", token("analytics-stop"), "pipeline-restart", "bridge-swap", "public")
 	must(os.Remove(root + "/lost"))
 	if read(root+"/pipeline") != "ususus" || read(root+"/analytics") != "usus" || read(root+"/combined") != "uu" || read(root+"/started") != "upupup" {

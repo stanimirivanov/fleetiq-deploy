@@ -94,7 +94,10 @@ func TestPinnedRender(t *testing.T) {
 		t.Fatal(e)
 	}
 	both, e := s.overlayHashes(t.Context(), combinedGroup)
-	if e != nil || !slices.Equal(both, slices.Concat(analytics, pipeline)) {
+	if e != nil {
 		t.Fatal(e)
+	}
+	if !slices.Equal(both, slices.Concat(analytics, pipeline)) {
+		t.Fatal("combined hashes differ from the ordered standalone service hashes")
 	}
 }
