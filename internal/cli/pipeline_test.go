@@ -90,8 +90,74 @@ func installedPipeline(t *testing.T, root, httpsPort string, run func(int, strin
 	if read(root+"/pipeline") != "usus" || read(root+"/started") != "upupup" || strings.Contains(read(dir+"pipeline-state.json"), "synthetic-private") {
 		t.Fatal("unexpected pipeline effects")
 	}
+	must(os.Mkdir(root+"/local/analytics", 0700))
+	put(root+"/local/analytics/compose.yaml", read("../../local/analytics/compose.yaml"))
+	const both = "pipeline-analytics-up"
+	approval := token(both)
+	journal := dir + "pipeline-state.json"
+	old := read(journal)
+	put(file, strings.Replace(config, "vendor.a", "vendor.b", 1))
+	run(1, both, "--execute", approval)
+	put(file, config)
+	for _, fault := range []string{"public", "saved-port", "bridge-swap", "partial-device", "router-collision"} {
+		put(root+"/"+fault, "")
+		run(1, both)
+		run(1, both, "--execute", approval)
+		must(os.Remove(root + "/" + fault))
+	}
+	if read(journal) != old || read(root+"/pipeline") != "usus" {
+		t.Fatal("failed refusal")
+	}
+	put(root+"/lost", "")
+	recoverAction := func(action, approval string, faults ...string) {
+		run(1, action, "--execute", approval)
+		run(1, action, "--execute", approval)
+		run(1, "analytics-stop")
+		for _, fault := range faults {
+			put(root+"/"+fault, "")
+			run(1, action, "--recover", approval)
+			must(os.Remove(root + "/" + fault))
+		}
+		run(0, action, "--recover", approval)
+		run(0, action, "--recover", approval)
+	}
+	recoverAction(both, approval, "partial-device", "partial-workers", "public", "extra-port", "router-unhealthy", "pipeline-exited", "analytics-exited")
+	for _, action := range []string{"pipeline-up", "analytics-up", "restart", "down"} {
+		run(1, action)
+	}
+	stop = token("analytics-stop")
+	old = read(journal)
+	for _, fault := range []string{"pipeline-restart", "pipeline-exited", "bridge-swap", "published", "public"} {
+		put(root+"/"+fault, "")
+		run(1, "analytics-stop", "--execute", stop)
+		must(os.Remove(root + "/" + fault))
+		if read(journal) != old || read(root+"/analytics") != "u" {
+			t.Fatal("peer drift dispatched stop")
+		}
+	}
+	put(file, "broken")
+	recoverAction("analytics-stop", stop, "pipeline-restart", "pipeline-exited", "bridge-swap", "device-swap", "extra-port")
+	put(file, config)
+	must(os.Remove(root + "/lost"))
+	run(0, both, "--execute", token(both))
+	put(root+"/lost", "")
+	recoverAction("pipeline-stop", token("pipeline-stop"), "analytics-restart", "analytics-exited", "receiver-swap", "worker-swap", "partial-workers")
+	recoverAction("analytics-stop", token("analytics-stop"), "pipeline-restart", "bridge-swap", "public")
+	must(os.Remove(root + "/lost"))
+	if read(root+"/pipeline") != "ususus" || read(root+"/analytics") != "usus" || read(root+"/combined") != "uu" || read(root+"/started") != "upupup" {
+		t.Fatal("unexpected combined effects")
+	}
+	must(os.Remove(root + "/analytics"))
 	// Reset only the synthetic overlay before the independent analytics scenario.
 	must(os.Remove(root + "/pipeline"))
 	must(os.Remove(dir + "pipeline-state.json"))
+	run(0, both, "--execute", token(both))
+	run(0, both, "--execute", token(both))
+	if read(root+"/combined") != "uuu" {
+		t.Fatal("fresh combined replay")
+	}
+	must(os.Remove(root + "/analytics"))
+	must(os.Remove(root + "/pipeline"))
+	must(os.Remove(journal))
 	must(os.Remove(dir + "alertmanager.yml"))
 }

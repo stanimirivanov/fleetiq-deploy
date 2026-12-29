@@ -119,6 +119,7 @@ func (s *site) inspectBase(ctx context.Context, p selection, postgresID string, 
 			for _, role := range s.overlayScope.group.networks {
 				expected = append(expected, project+"_"+role)
 			}
+			slices.Sort(expected)
 		}
 		if !slices.Equal(names, expected) {
 			return snap, refused

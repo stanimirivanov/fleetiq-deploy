@@ -29,6 +29,7 @@ type overlayPlan struct {
 	Action, Startup, Base, Previous string
 	Selection                       overlaySelection
 	Before                          membership
+	Combined                        bool `json:",omitzero"`
 }
 
 func (p overlayPlan) token() string { b, _ := json.Marshal(p); return sum(b) }
@@ -44,11 +45,15 @@ func (u startup) saveOverlay(r overlayRecord) error {
 	if e != nil {
 		return e
 	}
-	return durable.ReplaceLocked(u.instanceLock, groupFor(r.Plan.Action).journal, append([]byte(sum(data)), data...))
+	return durable.ReplaceLocked(u.instanceLock, u.overlayScope.group.journal, append([]byte(sum(data)), data...))
 }
 
-func (s *site) overlay(ctx context.Context, file string, args ...string) ([]byte, error) {
-	return s.base(ctx, append([]string{"--file", filepath.Join(s.root, "local", file)}, args...)...)
+func (s *site) overlay(ctx context.Context, group overlayGroup, args ...string) ([]byte, error) {
+	var files []string
+	for _, file := range group.files {
+		files = append(files, "--file", filepath.Join(s.root, "local", file))
+	}
+	return s.base(ctx, append(files, args...)...)
 }
 
 // The mounted file belongs to the operator. Even a preview must not read it.
@@ -66,10 +71,12 @@ func (s *site) routerIdentity() string {
 
 func (s *site) overlayHashes(ctx context.Context, group overlayGroup) ([]string, error) {
 	result := make([]string, len(group.services))
-	if _, e := s.reviewed(group.file); e != nil {
-		return result, e
+	for _, file := range group.files {
+		if _, e := s.reviewed(file); e != nil {
+			return result, e
+		}
 	}
-	raw, e := s.overlay(ctx, group.file, "config", "--hash", "*")
+	raw, e := s.overlay(ctx, group, "config", "--hash", "*")
 	fields := strings.Fields(string(raw))
 	if e != nil || len(fields) != 2*(3+len(result)) {
 		return result, overlayRefused
@@ -87,10 +94,10 @@ func (s *site) overlayHashes(ctx context.Context, group overlayGroup) ([]string,
 	return result, nil
 }
 
-func (u startup) inspectOverlay(ctx context.Context, action string, applied bool, selection overlaySelection) (overlayPlan, string, error) {
+func (u startup) inspectOverlay(ctx context.Context, action string, group, prior overlayGroup, applied bool, selection overlaySelection) (overlayPlan, string, error) {
 	var p overlayPlan
-	group := groupFor(action)
-	scope := &overlayInspection{group: group, membership: emptyMembership(len(group.services)), applied: applied, overlaySelection: selection}
+	prior.journal = group.journal
+	scope := &overlayInspection{group: prior, membership: emptyMembership(len(prior.services)), applied: applied, overlaySelection: selection}
 	u.overlayScope = scope
 	a, e := u.appliedBase(ctx, forDown)
 	if e != nil || a.Original.Resources[0] == "" {
@@ -98,10 +105,18 @@ func (u startup) inspectOverlay(ctx context.Context, action string, applied bool
 	}
 	scope.base = a.Original.Resources
 	p.Action, p.Startup = action, a.Plan.Token
+	p.Combined = group.combined()
 	target := a.Plan.Target
 	var snap snapshot
-	if strings.HasSuffix(action, "-up") {
-		if !applied && !u.freeOverlayNames(ctx, target.Host, group) {
+	if overlayActions[action].up {
+		missing := group
+		if applied && group.combined() && !prior.combined() {
+			missing = analyticsGroup
+			if slices.Contains(prior.services, routerService) {
+				missing = pipelineGroup
+			}
+		}
+		if (!applied || group.combined() != prior.combined()) && !u.freeOverlayNames(ctx, target.Host, missing) {
 			return p, "", overlayRefused
 		}
 		u.startupEvidence = &a
@@ -109,12 +124,13 @@ func (u startup) inspectOverlay(ctx context.Context, action string, applied bool
 		if e != nil || !u.continuity(target) {
 			return p, "", overlayRefused
 		}
-		if group.pipeline {
-			p.Selection, e = u.pipelineSelection(ctx, a.Plan)
+		if slices.Contains(group.services, listenerService) {
+			p.Selection, e = u.pipelineSelection(a.Plan)
 			if e != nil {
 				return p, "", overlayRefused
 			}
-		} else {
+		}
+		if slices.Contains(group.services, routerService) {
 			var pin struct{ Images struct{ Alertmanager string } }
 			if _, e = u.packaging(&pin); e != nil {
 				return p, "", overlayRefused
@@ -125,16 +141,13 @@ func (u startup) inspectOverlay(ctx context.Context, action string, applied bool
 				return p, "", overlayRefused
 			}
 			u.routerEnv(ref)
-			hashes, e := u.overlayHashes(ctx, group)
-			if e != nil {
-				return p, "", e
-			}
-			p.Selection = overlaySelection{Router: ref, RouterID: images[0].ID, Backend: a.Plan.Images.Backend, File: u.routerIdentity(), Hashes: hashes}
+			p.Selection.Router, p.Selection.RouterID, p.Selection.Backend, p.Selection.File = ref, images[0].ID, a.Plan.Images.Backend, u.routerIdentity()
 			if p.Selection.File == "" {
 				return p, "", overlayRefused
 			}
 		}
-		if applied && !reflect.DeepEqual(p.Selection, selection) || scope.unready {
+		p.Selection.Hashes, e = u.overlayHashes(ctx, group)
+		if e != nil || applied && !reflect.DeepEqual(group.subset(p.Selection, prior), selection) || scope.unready {
 			return p, "", overlayRefused
 		}
 	} else {
@@ -155,16 +168,35 @@ func (u startup) inspectOverlay(ctx context.Context, action string, applied bool
 
 func (u startup) runOverlay(ctx context.Context, action, mode, token string, out io.Writer) error {
 	var r overlayRecord
-	group := groupFor(action)
-	raw, e := durable.Read(u.instanceLock, group.journal, 16384)
-	applied := !errors.Is(e, os.ErrNotExist)
-	if applied {
-		if e != nil || len(raw) <= 64 || string(raw[:64]) != sum(raw[64:]) || json.Unmarshal(raw[64:], &r, json.RejectUnknownMembers(true)) != nil {
+	target := overlayActions[action].group
+	group, prior := target, target
+	var raw []byte
+	applied := false
+	for _, candidate := range []overlayGroup{pipelineGroup, analyticsGroup} {
+		data, e := durable.Read(u.instanceLock, candidate.journal, 16384)
+		if errors.Is(e, os.ErrNotExist) {
+			continue
+		}
+		if applied || e != nil || len(data) <= 64 || string(data[:64]) != sum(data[64:]) || json.Unmarshal(data[64:], &r, json.RejectUnknownMembers(true)) != nil {
 			return overlayPending
 		}
-	} else {
+		raw, applied, prior = data, true, candidate
+		if r.Plan.Combined {
+			prior = combinedGroup
+			prior.journal = candidate.journal
+			if action != combinedUp && overlayActions[action].up {
+				return overlayRefused
+			}
+			group = prior
+		} else if target.combined() {
+			group.journal = candidate.journal
+		} else if candidate.journal != target.journal {
+			return overlayRefused
+		}
+	}
+	if !applied {
 		state, e := classifyLifecycle(u.dir)
-		if e != nil || state.full || strings.HasSuffix(action, "-stop") {
+		if e != nil || state.full || !overlayActions[action].up {
 			return overlayRefused
 		}
 	}
@@ -172,24 +204,30 @@ func (u startup) runOverlay(ctx context.Context, action, mode, token string, out
 		if !applied || r.Plan.Action != action || r.Plan.token() != token {
 			return overlayRefused
 		}
-		return u.finishOverlay(ctx, r, out)
+		return u.finishOverlay(ctx, group, r, out)
 	}
 	if applied && !r.Complete {
 		return overlayPending
 	}
-	p, host, e := u.inspectOverlay(ctx, action, applied, r.Plan.Selection)
+	p, host, e := u.inspectOverlay(ctx, action, group, prior, applied, r.Plan.Selection)
 	if e != nil || applied && (p.Startup != r.Plan.Startup || !sameMembers(p.Before, r.After)) {
 		return overlayRefused
 	}
 	p.Previous = sum(raw)
-	up := strings.HasSuffix(action, "-up")
-	observe := applied && !slices.Contains(p.Before.Running, !up)
+	up := overlayActions[action].up
+	p.Before = group.expand(prior, p.Before)
+	observe := true
+	var ids []string
+	for _, i := range group.indices(target) {
+		ids = append(ids, p.Before.IDs[i])
+		observe = observe && p.Before.Running[i] == up
+	}
 	effect := action
 	if observe {
 		effect = "observe " + action
 	}
 	if mode == "preview" {
-		_, e = fmt.Fprintf(out, "%s %s on fleetiq-dev-%s target=%s base=%s retain database and certificates\npreview %s\n", effect, group.description(p.Selection), u.name, sum([]byte(host)), p.Base, p.token())
+		_, e = fmt.Fprintf(out, "%s %s on fleetiq-dev-%s target=%s base=%s retain database and certificates\npreview %s\n", effect, target.description(p.Selection), u.name, sum([]byte(host)), p.Base, p.token())
 		return e
 	}
 	if p.token() != token {
@@ -199,9 +237,13 @@ func (u startup) runOverlay(ctx context.Context, action, mode, token string, out
 		_, e = fmt.Fprintln(out, "Observed requested overlay state without dispatch")
 		return e
 	}
-	again, _, e := u.inspectOverlay(ctx, action, applied, r.Plan.Selection)
+	again, _, e := u.inspectOverlay(ctx, action, group, prior, applied, r.Plan.Selection)
+	if e != nil {
+		return overlayRefused
+	}
+	again.Before = group.expand(prior, again.Before)
 	again.Previous = p.Previous
-	if e != nil || !reflect.DeepEqual(again, p) || ctx.Err() != nil {
+	if !reflect.DeepEqual(again, p) || ctx.Err() != nil {
 		return overlayRefused
 	}
 	r = overlayRecord{Plan: p}
@@ -210,44 +252,60 @@ func (u startup) runOverlay(ctx context.Context, action, mode, token string, out
 	}
 	if up {
 		args := []string{"up", "--detach", "--wait", "--wait-timeout", "180", "--no-deps", "--no-build", "--pull", "never", "--no-recreate"}
-		_, e = u.overlay(ctx, group.file, append(args, group.services...)...)
+		_, e = u.overlay(ctx, group, append(args, group.services...)...)
 	} else {
-		_, e = u.call(ctx, u.docker, nil, append([]string{"--host", host, "stop"}, p.Before.IDs[:]...)...)
+		_, e = u.call(ctx, u.docker, nil, append([]string{"--host", host, "stop"}, ids...)...)
 	}
 	if e != nil {
 		return overlayPending
 	}
-	return u.finishOverlay(ctx, r, out)
+	return u.finishOverlay(ctx, group, r, out)
 }
 
-func sameMembers(a, b membership) bool { return slices.Equal(a.IDs, b.IDs) && a.Networks == b.Networks }
+func sameMembers(a, b membership) bool {
+	return slices.Equal(a.IDs, b.IDs) && a.Networks == b.Networks && a.Device == b.Device
+}
 
-func (u startup) finishOverlay(ctx context.Context, r overlayRecord, out io.Writer) error {
+func (u startup) finishOverlay(ctx context.Context, group overlayGroup, r overlayRecord, out io.Writer) error {
 	p := r.Plan
-	after, _, e := u.inspectOverlay(ctx, p.Action, true, p.Selection)
-	m := after.Before
-	up := strings.HasSuffix(p.Action, "-up")
-	if e != nil || after.Startup != p.Startup || after.Base != p.Base || slices.Contains(m.Running, !up) || len(p.Before.IDs) > 0 && p.Before.IDs[0] != "" && !sameMembers(m, p.Before) {
+	after, _, e := u.inspectOverlay(ctx, p.Action, group, group, true, p.Selection)
+	m, b := after.Before, p.Before
+	up := overlayActions[p.Action].up
+	if e != nil || after.Startup != p.Startup || after.Base != p.Base || len(b.IDs) != len(m.IDs) || len(b.Starts) != len(m.Starts) || len(b.Running) != len(m.Running) {
 		return overlayPending
+	}
+	for i, id := range b.Networks {
+		if id != "" && id != m.Networks[i] {
+			return overlayPending
+		}
+	}
+	if b.Device != "" && b.Device != m.Device {
+		return overlayPending
+	}
+	for i, service := range group.services {
+		if b.IDs[i] != "" && b.IDs[i] != m.IDs[i] {
+			return overlayPending
+		}
+		want := b.Running[i]
+		if slices.Contains(overlayActions[p.Action].group.services, service) {
+			want = up
+		}
+		if m.Running[i] != want {
+			return overlayPending
+		}
+		if want && !b.Running[i] {
+			if !m.Starts[i].After(b.Starts[i]) {
+				return overlayPending
+			}
+		} else if !m.Starts[i].Equal(b.Starts[i]) {
+			return overlayPending
+		}
 	}
 	if r.Complete {
 		if !reflect.DeepEqual(r.After, m) {
 			return overlayPending
 		}
 	} else {
-		if len(p.Before.Starts) != len(p.Before.Running) || len(p.Before.Starts) != len(m.Starts) {
-			return overlayPending
-		}
-		for i := range m.Starts {
-			t := p.Before.Starts[i]
-			if !up || p.Before.Running[i] {
-				if !m.Starts[i].Equal(t) {
-					return overlayPending
-				}
-			} else if !m.Starts[i].After(t) {
-				return overlayPending
-			}
-		}
 		r.After, r.Complete = m, true
 		if u.saveOverlay(r) != nil {
 			return overlayPending
@@ -293,26 +351,6 @@ func routerReadable(uid, gid uint32, mode os.FileMode) bool {
 	}
 }
 
-type overlayGroup struct {
-	pipeline           bool
-	journal, file      string
-	services, networks []string
-	roles              [][]string
-}
-
-func groupFor(action string) overlayGroup {
-	if strings.HasPrefix(action, "pipeline-") {
-		return overlayGroup{true, pipelineJournal, "pipeline/compose.yaml", []string{"projection-worker", "replay-worker", "semantic-worker", "tcp-ingestion"}, []string{"device-ingress"}, [][]string{{"database"}, {"database"}, {"database"}, {"database", "device-ingress"}}}
-	}
-	return overlayGroup{false, analyticsJournal, overlayFile, analyticsServices, []string{"notifications", "receiver-egress"}, [][]string{{"database"}, {"database", "notifications"}, {"notifications", "receiver-egress"}}}
-}
-func (g overlayGroup) description(sel overlaySelection) string {
-	text := strings.Join(g.services, " ")
-	if g.pipeline {
-		text += " 127.0.0.1:" + sel.Port + " registered identifiers do not authenticate devices"
-	}
-	return text
-}
 func (s *site) routerEnv(router string) {
 	s.env = append(s.env, "FLEETIQ_ALERTMANAGER_IMAGE="+router, "FLEETIQ_ALERTMANAGER_CONFIG_FILE="+filepath.Join(s.dir, routerFile))
 }

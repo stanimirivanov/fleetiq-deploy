@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -39,7 +40,7 @@ func TestPinnedRender(t *testing.T) {
 	}
 	host := "unix://" + home + "/absent.sock"
 	s.call = func(ctx context.Context, exe *os.File, env []string, args ...string) ([]byte, error) {
-		if exe != s.compose || (args[6] != "config" && (args[6] != "--file" || args[8] != "config")) {
+		if exe != s.compose || (args[6] != "config" && (args[6] != "--file" || args[len(args)-3] != "config")) {
 			t.Fatal("unexpected operation")
 		}
 		b, e := s.run(ctx, exe, env, args...)
@@ -75,7 +76,8 @@ func TestPinnedRender(t *testing.T) {
 		t.Fatal(e)
 	}
 	s.routerEnv(lock.Images.Alertmanager)
-	if _, e := s.overlayHashes(t.Context(), groupFor("analytics-up")); e != nil {
+	analytics, e := s.overlayHashes(t.Context(), analyticsGroup)
+	if e != nil {
 		t.Fatal(e)
 	}
 	if e := os.Mkdir(f.root+"/local/pipeline", 0700); e != nil {
@@ -87,7 +89,15 @@ func TestPinnedRender(t *testing.T) {
 	}
 	write(t, f.root+"/local/pipeline/compose.yaml", data)
 	s.env = append(s.env, "FLEETIQ_TCP_PORT=55027", "FLEETIQ_TCP_IDENTITY_POLICY=registered-identifiers", "FLEETIQ_TCP_TENANT_ID=a", "FLEETIQ_TCP_CHANNEL_ID=b", "FLEETIQ_TCP_PACKAGE_ID=c", "FLEETIQ_TCP_PACKAGE_VERSION=1")
-	if _, e := s.overlayHashes(t.Context(), groupFor("pipeline-up")); e != nil {
+	pipeline, e := s.overlayHashes(t.Context(), pipelineGroup)
+	if e != nil {
 		t.Fatal(e)
+	}
+	both, e := s.overlayHashes(t.Context(), combinedGroup)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !slices.Equal(both, slices.Concat(analytics, pipeline)) {
+		t.Fatal("combined hashes differ from the ordered standalone service hashes")
 	}
 }

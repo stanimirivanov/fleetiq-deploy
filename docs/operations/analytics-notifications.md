@@ -186,7 +186,8 @@ working OIDC settings and reviewed local images including the pinned router.
 Use the private file above, nonempty, singly linked, owned by the operator
 and protected against group and other writes. Under the 0700 parent use
 0644 for a different container UID. Keep exclusive control of the checkout,
-engine, project, binaries and inputs. No other applied overlay is permitted.
+engine, project, binaries and inputs. For a pipeline peer use the
+[combined candidate](local-installation.md#installed-combined-candidate).
 
 ```text
 fleetiq-deploy local analytics-up development

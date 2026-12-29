@@ -1,7 +1,6 @@
 package restart
 
 import (
-	"context"
 	"encoding/json/v2"
 	"regexp"
 	"slices"
@@ -27,7 +26,7 @@ type pipelineConfig struct {
 
 var routeIdentifier = regexp.MustCompile("^[A-Za-z0-9_.-]{1,128}$")
 
-func (u startup) pipelineSelection(ctx context.Context, p startupPlan) (overlaySelection, error) {
+func (u startup) pipelineSelection(p startupPlan) (overlaySelection, error) {
 	raw, e := durable.Read(u.instanceLock, pipelineFile, 4096)
 	var c pipelineConfig
 	if e != nil || json.Unmarshal(raw, &c, json.RejectUnknownMembers(true)) != nil || c.Policy != "registered-identifiers" || c.Port < 1024 || c.Port > 65535 || c.Port == p.Config.Port {
@@ -42,8 +41,7 @@ func (u startup) pipelineSelection(ctx context.Context, p startupPlan) (overlayS
 	port := strconv.Itoa(c.Port)
 	u.env = append(u.env, "FLEETIQ_TCP_PORT="+port)
 	u.env = append(u.env, env[1:]...)
-	hashes, e := u.overlayHashes(ctx, groupFor("pipeline-up"))
-	return overlaySelection{Backend: p.Images.Backend, Hashes: hashes, Port: port, Channel: channelDigest(env)}, e
+	return overlaySelection{Backend: p.Images.Backend, Port: port, Channel: channelDigest(env)}, nil
 }
 
 func channelDigest(env []string) string {
@@ -57,7 +55,7 @@ type portBindings = map[string][]struct{ HostIp, HostPort string }
 // Docker drops active publications when stopped. Check the persisted
 // publication independently before allowing a stopped listener to resume.
 func (a *overlayInspection) pipelineMatches(r object, i int) bool {
-	listener := a.group.services[i] == "tcp-ingestion"
+	listener := a.group.services[i] == listenerService
 	// EXPOSE 8080 in the backend image can produce an empty active entry.
 	valid := func(ports portBindings, want, active bool) bool {
 		found := false

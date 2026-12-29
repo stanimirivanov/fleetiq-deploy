@@ -538,10 +538,35 @@ partial state without replay. Stop targets the original container IDs
 even with a broken selection. Restore the original selection before resume.
 Stopped members still block base changes and overlay switching.
 
-FleetIQ #123 retains the existing combined caller until installed
-`pipeline-analytics-up` and both scoped stops prove peer preservation.
-Live TCP routing, replay checkpoints, data retention and caller retirement
-remain open. Registered identifiers do not authenticate devices.
+### Installed combined candidate
+
+For offline qualification prepare both the pipeline inputs above and the
+[analytics inputs](analytics-notifications.md#installed-analytics-candidate).
+Start from a completed base or either standalone group, even if stopped.
+Keep the applied inputs unchanged. Preview all seven services, the target
+and the loopback port. Registered identifiers do not authenticate devices.
+
+```sh
+fleetiq-deploy local pipeline-analytics-up development
+fleetiq-deploy local pipeline-analytics-up development --execute BOTH_DIGEST
+fleetiq-deploy local analytics-stop development
+fleetiq-deploy local analytics-stop development --execute ANALYTICS_DIGEST
+fleetiq-deploy local pipeline-stop development
+fleetiq-deploy local pipeline-stop development --execute PIPELINE_DIGEST
+```
+
+Either stop can run first. Review each new digest separately. Expect only
+the named group to exit. Its peer keeps the same IDs, networks, starts and
+running state. Use the combined command to resume. A fresh preview of the
+requested state reports observation without dispatch. Standalone starts
+and base changes stay blocked.
+
+Keep the original overlay journal, or `pipeline-state.json` for a fresh
+combined start. On interruption use the same action with `--recover` and
+the original digest. Expect observation with unchanged base. Investigate
+partial outcomes under exclusive control without replay or journal edits.
+FleetIQ #123 and #125 retain existing callers pending live TCP, delivery,
+durable work and second-operator evidence.
 
 
 ## Optional archive worker

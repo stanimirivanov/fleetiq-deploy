@@ -237,3 +237,19 @@ Allow both optional inputs through retained cycle 16. Neither input alone
 establishes membership. Reject a second applied group until the combined
 operation can bind both and prove each scoped stop preserves its peer.
 Exclusive custody and manual investigation of partial results still apply.
+
+## Addendum · combined pipeline and analytics under #123
+
+The [combined candidate](../operations/local-installation.md#installed-combined-candidate)
+extends either standalone journal in place. Start with the pipeline journal
+when neither exists. Refuse two journals. This keeps one locked replacement
+for intent and result and fits the existing directory bound through cycle 16.
+Preserve standalone ordering. Combined records put analytics first, append
+the pipeline and bind the device bridge separately.
+
+Render both files together and compare any applied subset before one scoped
+Compose up. Stop only the selected container IDs. Observe both groups,
+including exited members, before and after each action. Preserve peer starts
+and running state across dispatch and recovery. Exclusive custody remains
+necessary. Preserve the journal and matching binary on rollback. No live
+acceptance, data assurance or caller retirement follows.
