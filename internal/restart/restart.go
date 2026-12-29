@@ -29,6 +29,7 @@ var (
 const journal = "restart-state.json"
 
 type snapshot struct {
+	edgeID   string // Already bound by Identity. Keep the serialized #233 snapshot unchanged.
 	Identity string
 	Target   string
 	Starts   [3]time.Time
@@ -90,8 +91,8 @@ func Run(ctx context.Context, action string, args []string, out io.Writer) error
 		defer site.close()
 		return site.initialize(ctx, mode, token, out)
 	}
-	if action == "up" {
-		return up(ctx, root, dir, args[0], mode, token, out)
+	if action == "up" || action == "trust" {
+		return withStartup(ctx, action, root, dir, args[0], mode, token, out)
 	}
 	if action != "restart" {
 		return ErrUsage

@@ -35,7 +35,7 @@ type startupPlan struct {
 	Recipe                   []byte
 }
 
-func up(ctx context.Context, root, dir, name, mode, token string, out io.Writer) error {
+func withStartup(ctx context.Context, action, root, dir, name, mode, token string, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
 	defer cancel()
 	var locks []*lock.Handle
@@ -58,6 +58,9 @@ func up(ctx context.Context, root, dir, name, mode, token string, out io.Writer)
 	}
 	defer git.Close()
 	u := startup{builder{s, sourceGit{git}}, locks[2], locks[1]}
+	if action == "trust" {
+		return u.trust(ctx, mode, token, out)
+	}
 	return u.start(ctx, mode, token, out)
 }
 
@@ -122,7 +125,7 @@ func (u startup) selectBase(ctx context.Context) (startupPlan, error) {
 	return p, nil
 }
 
-func (u startup) state(p startupPlan, recovery bool) bool {
+func (u startup) state(p startupPlan, recovery bool, additional ...string) bool {
 	entries, e := os.ReadDir(u.dir)
 	if e != nil {
 		return false
@@ -137,6 +140,9 @@ func (u startup) state(p startupPlan, recovery bool) bool {
 			expected[name] = true
 		}
 		expected[upResult] = true
+	}
+	for _, name := range additional {
+		expected[name] = true
 	}
 	for _, entry := range entries {
 		if !expected[entry.Name()] {

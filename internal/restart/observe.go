@@ -191,6 +191,7 @@ func (s *site) observeBase(ctx context.Context, p selection, postgresID string) 
 	snap.Target = fmt.Sprintf("%s context=%s daemon=%s https://localhost:%d applied=%s ca=%s", project, o.Context, sum([]byte(o.Daemon)), p.Config.Port, sum(raw), sum(p.CA))
 	if postgresID != "" {
 		snap.Target = project
+		snap.edgeID = serviceIDs["edge"]
 	}
 	return snap, nil
 }
