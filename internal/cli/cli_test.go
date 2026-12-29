@@ -44,3 +44,18 @@ func TestCandidateRequiresReviewedBytes(t *testing.T) {
 		t.Fatalf("missing evidence: %d %q %q", code, out.String(), diagnostics.String())
 	}
 }
+
+func TestRestartRequiresOwnedInstallation(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, tc := range []struct {
+		args string
+		want int
+	}{
+		{"local restart ../test", 2}, {"local restart test --execute", 2}, {"local restart test --execute yes", 2}, {"local restart test", 1},
+	} {
+		var out, diag bytes.Buffer
+		if code := cli.Run(t.Context(), strings.Fields(tc.args), &out, &diag); code != tc.want || out.Len() != 0 || diag.Len() == 0 {
+			t.Fatalf("%s: %d %q %q", tc.args, code, out.String(), diag.String())
+		}
+	}
+}

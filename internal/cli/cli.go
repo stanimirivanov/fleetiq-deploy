@@ -4,6 +4,7 @@ package cli
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,19 +13,32 @@ import (
 
 	"github.com/stanimirivanov/fleetiq-deploy/internal/manifests"
 	"github.com/stanimirivanov/fleetiq-deploy/internal/release"
+	"github.com/stanimirivanov/fleetiq-deploy/internal/restart"
 )
 
 const help = `Usage: fleetiq-deploy verify manifests [--tools-dir ABSOLUTE_PATH]
+       fleetiq-deploy local restart INSTANCE [--execute SHA256 | --recover SHA256]
        fleetiq-deploy verify candidate ABSOLUTE_DIRECTORY REVIEW_SHA256
        fleetiq-deploy verify oci-bundle REVISION ABSOLUTE_MANIFEST_RECEIPT
        fleetiq-deploy verify oci-result ABSOLUTE_DIRECTORY REVIEW_SHA256
 
-Verify reviewed manifests or retained candidate evidence offline. No activation is performed.
+Verification is offline. Local restart previews unless explicitly authorized.
 `
 
-// Run emits the complete offline receipt only after verification and cleanup.
+// Run dispatches the installed commands.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	switch {
+	case len(args) >= 2 && args[0] == "local" && args[1] == "restart":
+		err := restart.Run(ctx, args[2:], stdout)
+		if errors.Is(err, restart.ErrUsage) {
+			fmt.Fprint(stderr, help)
+			return 2
+		}
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		return 0
 	case len(args) == 0 || len(args) == 1 && args[0] == "--help":
 		fmt.Fprint(stdout, help)
 		return 0
