@@ -68,6 +68,17 @@ func installedAnalytics(t *testing.T, root string, run func(int, string, ...stri
 		t.Fatal("unexpected dispatch or private data")
 	}
 	put(dir+"config.json", config)
+	must(os.Remove(root + "/lost"))
+	run(1, "analytics-up", "--execute", up)
+	put(root+"/wrong-worker", "")
+	run(1, "analytics-up")
+	must(os.Remove(root + "/wrong-worker"))
+	run(0, "analytics-up", "--execute", token("analytics-up"))
+	must(os.Rename(dir+"alertmanager.yml", root+"/saved-router"))
+	run(0, "analytics-stop", "--execute", token("analytics-stop"))
+	if read(root+"/analytics") != "usus" {
+		t.Fatal("wrong restart scope")
+	}
 	must(os.Rename(root+"/saved-router", dir+"alertmanager.yml"))
 	run(1, "analytics-up")
 }
