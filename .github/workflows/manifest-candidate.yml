@@ -44,5 +44,5 @@ jobs:
           GOPROXY: 'off'
           FLEETIQ_MANIFEST_TOOLS: ${{ runner.temp }}/manifest-tools
         run: |
-          go test -tags=native -count=1 -v ./internal/manifests
+          go test -tags=native -count=1 -v ./internal/manifests ./internal/qualification
           git diff --exit-code -- go.mod go.sum

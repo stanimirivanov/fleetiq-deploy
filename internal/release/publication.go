@@ -238,3 +238,9 @@ func (b bundle) checkPackage(s selection, rec publication, raw, q []byte) bool {
 		string(bytes.TrimSpace(files["fleetiq-release/values.yaml"])) == "{}" &&
 		bytes.Equal(files["fleetiq-release/release.json"], raw)
 }
+
+// ValidatePackageBOM applies the release contract before packaging a
+// disposable loopback envelope. It confers no publication authority.
+func ValidatePackageBOM(raw []byte) bool {
+	return contract("package-bom", raw, new(bom))
+}

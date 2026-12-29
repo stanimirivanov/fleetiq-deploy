@@ -3,3 +3,4 @@ verifierImage: ""
 inputDigest: ""
 jobUID: ""
 reviewedBundle: ""
+goVerifier: false

@@ -97,14 +97,11 @@ func Replay(group, head string, sources []Source, replies []Response) Report {
 		}
 		switch name {
 		case "manifests":
-			if digest([]byte(c.Output)) != installedReceipt {
+			q, ok := Qualification([]byte(c.Output))
+			if !ok {
 				return false
 			}
-			var installed, ordered any
-			if json.Unmarshal([]byte(c.Output), &installed) != nil || json.Unmarshal(orderedQualification, &ordered) != nil || !reflect.DeepEqual(installed, ordered) {
-				return false
-			}
-			qualification = digest(orderedQualification)
+			qualification = digest(q)
 		case "oci-packages", "oci-packages-kubernetes":
 			return qualification != "" && c.Qualification == qualification
 		}
@@ -138,3 +135,16 @@ func Replay(group, head string, sources []Source, replies []Response) Report {
 	}
 	return r
 }
+
+// Qualification returns the original package wire order only for the complete
+// installed manifest receipt. No caller-supplied ordering enters the BOM.
+func Qualification(raw []byte) ([]byte, bool) {
+	var installed, ordered any
+	if digest(raw) != installedReceipt || json.Unmarshal(raw, &installed) != nil || json.Unmarshal(orderedQualification, &ordered) != nil || !reflect.DeepEqual(installed, ordered) {
+		return nil, false
+	}
+	return slices.Clone(orderedQualification), true
+}
+
+// MatchesQualification checks the exact ordered OCI input, including member order.
+func MatchesQualification(raw []byte) bool { return string(raw) == string(orderedQualification) }
