@@ -15,7 +15,7 @@ import (
 const (
 	downResult = "down-result"
 	maxCycles  = 16
-	maxEntries = 6 + 7*maxCycles
+	maxEntries = 9 + 7*maxCycles
 )
 
 func limitedEntries(dir string, limit int) ([]os.DirEntry, error) {
@@ -35,6 +35,10 @@ func limitedEntries(dir string, limit int) ([]os.DirEntry, error) {
 }
 
 type history struct {
+	operator                     string
+	originalApproval             string
+	operatorConfig               config
+	submitting                   bool
 	cycle                        int
 	previous, caHash, postgresID string
 	archived                     map[string]bool
@@ -57,13 +61,13 @@ func (h history) file(name string) string { return cycleFile(h.cycle, name) }
 func (u startup) seal() (string, error) {
 	var proof strings.Builder
 	proof.WriteString(u.previous)
-	for _, key := range []string{upIntent, recipe, appliedState, upResult, journal, downIntent, caFile} {
+	for _, key := range []string{upIntent, recipe, appliedState, upResult, journal, downIntent, caFile, bootstrapIntent, bootstrapResult} {
 		name := u.file(key)
 		if key == caFile {
 			name = caFile
 		}
 		data, e := durable.Read(u.instanceLock, name, 8<<20)
-		if errors.Is(e, os.ErrNotExist) && (key == journal || key == caFile) {
+		if errors.Is(e, os.ErrNotExist) && (key == journal || key == caFile || key == bootstrapIntent || key == bootstrapResult) {
 			continue
 		}
 		if e != nil {
@@ -92,6 +96,9 @@ func (u startup) finishDown() bool {
 func (u startup) historyFor(advance bool) bool {
 	u.history = history{archived: map[string]bool{}, used: map[string]bool{}}
 	for {
+		if !u.readOperator() {
+			return false
+		}
 		_, next := os.Lstat(u.dir + "/" + cycleFile(u.cycle+1, upIntent))
 		if errors.Is(next, os.ErrNotExist) {
 			if !advance {
@@ -138,8 +145,14 @@ func (u startup) advance() bool {
 	if _, e = publicCA(ca); e != nil || sum(ca) != r.CA {
 		return false
 	}
-	for _, key := range []string{upIntent, recipe, appliedState, upResult, journal, downIntent, downResult} {
+	for _, key := range []string{upIntent, recipe, appliedState, upResult, journal, downIntent, downResult, bootstrapIntent, bootstrapResult} {
 		u.archived[u.file(key)] = true
+	}
+	if u.operator != "" {
+		if u.operatorConfig.OIDC.Authority != "" && u.operatorConfig.OIDC != a.Plan.Config.OIDC {
+			return false
+		}
+		u.operatorConfig = a.Plan.Config
 	}
 	u.previous, u.last, u.caHash = seal, r, sum(ca)
 	u.postgresID = a.Plan.PostgresID

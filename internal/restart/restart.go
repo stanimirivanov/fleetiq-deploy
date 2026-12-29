@@ -93,7 +93,7 @@ func Run(ctx context.Context, action string, args []string, out io.Writer) error
 		defer site.close()
 		return site.initialize(ctx, mode, token, out)
 	}
-	if action == "up" || action == "trust" || action == "down" {
+	if action == "up" || action == "trust" || action == "bootstrap" || action == "down" {
 		return withStartup(ctx, action, root, dir, args[0], mode, token, out)
 	}
 	if action != "restart" {

@@ -59,6 +59,9 @@ func withStartup(ctx context.Context, action, root, dir, name, mode, token strin
 	}
 	defer git.Close()
 	u := startup{builder{s, sourceGit{git}}, locks[2], locks[1]}
+	if action == "bootstrap" {
+		return u.bootstrap(ctx, mode, token, out)
+	}
 	if !u.historyFor(action == "up" && mode != "--recover") {
 		return upRefused
 	}
@@ -117,6 +120,9 @@ func (u startup) selectBase(ctx context.Context) (startupPlan, error) {
 		return p, upRefused
 	}
 	p.selection, e = u.inputs()
+	if u.operatorConfig.OIDC.Authority != "" && p.Config.OIDC != u.operatorConfig.OIDC {
+		return p, upRefused
+	}
 	if e != nil || p.Owner.Context != p.Target.Context || p.Owner.Daemon != p.Target.Daemon {
 		return p, upRefused
 	}
@@ -150,6 +156,13 @@ func (u startup) state(p startupPlan, recovery bool, additional ...string) bool 
 		return false
 	}
 	expected := map[string]bool{"owner.json": true, "database-password": true, "config.json": true, "oidc-client-secret": true, initReceipt: true}
+	expected[bootstrapInput] = true
+	if u.operator != "" || u.submitting {
+		expected[u.file(bootstrapIntent)] = true
+	}
+	if u.operator != "" {
+		expected[u.file(bootstrapResult)] = true
+	}
 	for name := range u.archived {
 		expected[name] = true
 	}

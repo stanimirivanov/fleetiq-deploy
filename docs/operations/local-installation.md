@@ -282,6 +282,40 @@ Preview adds one step and recovery adds one observation if interrupted.
 FleetIQ #123 and #125 retain the dispatcher and qualification callers until
 authorized live parity and second-operator trials.
 
+## Installed bootstrap candidate
+
+Offline scope only. After installed up and public CA export, keep exclusive
+control of the instance, checkout and Docker target. Use the private
+`bootstrap.json` format below in the instance directory, mode 0600,
+one regular file owned by you, at most 16 KiB. Check the actor, provider
+authority and external subject privately. The authority must match the
+applied OIDC configuration. Use synthetic values for offline trials.
+
+```sh
+fleetiq-deploy local bootstrap development
+fleetiq-deploy local bootstrap development --execute SHA256
+fleetiq-deploy local bootstrap development --recover SHA256
+```
+
+Replace SHA256 with the preview digest after checking the project, daemon
+fingerprint, HTTPS endpoint and proposed action. Keep the digest private.
+Execution rechecks the healthy owned base and sends the identifiers only
+through the one-off backend environment. Docker administrators can see them.
+Startup never submits this command. Expect a recorded reply for the same
+identity. A fresh preview after restart or retained up permits observation
+without another submission. Keep the OIDC issuer, client and authority fixed.
+
+Use the third command only for a lost reply. Recovery checks the current
+preview and completed record. If the backend reply was lost, already
+present or ambiguous, preserve all files and stop. Have the installation
+owner investigate the original audit before further action. Never delete
+an intent, fall back to the dispatcher or infer login from HTTPS readiness.
+A completed local record cannot prove database contents.
+
+This adds preview to the single dispatcher call. FleetIQ #123 retains
+the dispatcher and #125 retains qualification until live parity, interrupted
+recovery and a second operator trial establish the replacement.
+
 ## Start, trust and bootstrap
 
 ```bash

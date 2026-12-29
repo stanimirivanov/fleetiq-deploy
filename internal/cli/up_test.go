@@ -127,6 +127,7 @@ func installedUp(t *testing.T, root, bin string) {
 	run(0, "up", "--execute", fresh)
 	run(0, "up", "--recover", fresh)
 	installedTrust(t, edge, root, bin, run)
+	approval := installedBootstrap(t, edge, root, bin, run)
 	installedDown(t, root, run, true)
 	run(1, "up")
 	write(dir+"config.json", config)
@@ -135,6 +136,9 @@ func installedUp(t *testing.T, root, bin string) {
 	remove("unhealthy")
 	ca, original := read(dir+"root-ca.crt"), read(dir+"up-applied.json")
 	retained := token(run(0, "up"))
+	write(dir+"config.json", strings.Replace(config, "example.org", "other.org", 1))
+	run(1, "up")
+	write(dir+"config.json", config)
 	// A replacement with matching labels and a coherent build receipt still
 	// does not belong to the stopped installation.
 	pair, result := read(".local/images.json"), read(".local/build-result")
@@ -184,6 +188,11 @@ func installedUp(t *testing.T, root, bin string) {
 	run(1, "up", "--recover", retained)
 	edge.unhealthy.Store(false)
 	run(0, "up", "--recover", retained)
+	run(1, "bootstrap", "--execute", approval)
+	run(0, "bootstrap", "--execute", token(run(0, "bootstrap")))
+	if read("bootstrapped") != "b" {
+		t.Fatal("retained replay")
+	}
 	run(0, "restart", "--execute", token(run(0, "restart")))
 	run(0, "down", "--execute", token(run(0, "down")))
 	run(1, "up", "--execute", retained)

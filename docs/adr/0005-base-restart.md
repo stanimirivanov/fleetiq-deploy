@@ -184,3 +184,20 @@ Require the exported CA before reuse and verify HTTPS after startup.
 Volume metadata cannot prove data integrity. Docker provides no atomic
 reservation between inspection and Compose. Keep the existing live,
 second-operator and caller retirement gates.
+
+## Addendum · explicit initial operator under #123
+
+[Installed bootstrap](../operations/local-installation.md#installed-bootstrap-candidate)
+uses startup locks and the applied restart comparison, including current
+HTTPS readiness. Compose alone cannot check the original running base
+or bind a repeat to the original operator. Use its one-off backend command
+with no dependencies or pulls. Keep identifiers in the child environment
+and suppress both output streams. Trust Docker administrators as above.
+
+Bind the single submission to the startup, owner, OIDC configuration and
+operator. Seal the private intent and result in that cycle's down history.
+Keep OIDC selection stable on reuse. A completed repeat observes the same
+identity without invoking Compose run. This records the exact successful
+first reply from the reviewed caller contract. An already-present reply
+alone cannot identify the operator. Leave that and all ambiguous outcomes
+fenced. No audit, login, live idempotence or retirement claim.
