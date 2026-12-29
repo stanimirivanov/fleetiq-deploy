@@ -99,11 +99,14 @@ func TestInstalledSources(t *testing.T) {
 		return string(b)
 	}
 	originalRoot := root
-	must(os.Rename(root, root+"\xff"))
-	root += "\xff"
-	run(1)
-	must(os.Rename(root, originalRoot))
-	root = originalRoot
+	for _, invalid := range []string{root + "\xff", base + strings.Repeat("/"+strings.Repeat("\x01", 200), 7) + "/deploy"} {
+		must(os.MkdirAll(filepath.Dir(invalid), 0700))
+		must(os.Rename(root, invalid))
+		root = invalid
+		run(1)
+		must(os.Rename(root, originalRoot))
+		root = originalRoot
+	}
 	plan := strings.Fields(run(0))
 	token := plan[len(plan)-1]
 	if entries, e := os.ReadDir(cache); e != nil || len(entries) != 1 {
