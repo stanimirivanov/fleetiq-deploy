@@ -266,7 +266,7 @@ func TestBaseRestart(t *testing.T) {
 		}
 		defer h.Close()
 		var out bytes.Buffer
-		e = operate(t.Context(), h, s, mode, token, &out)
+		e = operate(t.Context(), h, s, journal, mode, token, &out)
 		if (e == nil) != want || !want && out.Len() != 0 {
 			t.Fatalf("%s %s: %v %q", mode, fault, e, out.String())
 		}

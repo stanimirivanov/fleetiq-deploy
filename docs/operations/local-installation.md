@@ -226,6 +226,30 @@ Preview adds one step and interruption adds one observation. Retained
 startup and volume disposal remain separate. FleetIQ #123 and #125 retain
 the dispatcher and qualification caller pending live and operator trials.
 
+### Installed retained up candidate
+
+Use only the synthetic first-up checks under the same exclusive custody.
+Export the CA before down. Complete down or recover its original reply
+before requesting another preview. Restore complete OIDC and the reviewed
+build inputs. Keep the same owner, daemon, local images, public CA and
+both original unused volumes. Remove no evidence.
+
+```bash
+fleetiq-deploy local up development
+fleetiq-deploy local up development --execute DIGEST
+```
+
+Check the retained down record, CA file hash, target, images and OIDC
+settings in the new preview. Use only its final digest. Expect new
+containers and networks and verified HTTPS. Restart and down now use
+the latest completed startup. The exported CA stays in place.
+
+On interruption use `fleetiq-deploy local up development --recover DIGEST`
+with that same digest. Recovery observes without dispatch. Preserve all
+state and involve FleetIQ maintainers on refusal, missing individual IDs
+in older receipts or the 16-startup limit. Never clear a pending record,
+switch callers or discard volumes. No live login or data recovery claim.
+
 ### Installed public CA export candidate
 
 Use the same synthetic check and live authorization boundary as first up.

@@ -28,6 +28,7 @@ import (
 const composeSHA = "db1889184726840f75c4f9c001048430d4f25b3be3cb084d3ddd762bc0aed576"
 
 type site struct {
+	history
 	startupEvidence       *appliedBase
 	root, dir, name, home string
 	docker, compose       *os.File
@@ -191,7 +192,7 @@ func (s *site) load() (selection, error) {
 	if e != nil {
 		return p, e
 	}
-	raw, _ := read(filepath.Join(s.dir, "applied-compose.json"))
+	raw, _ := read(filepath.Join(s.dir, s.file(recipe)))
 	if json.Unmarshal(raw, &p.Applied) != nil || p.Applied == nil {
 		return p, refused
 	}

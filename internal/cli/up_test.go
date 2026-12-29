@@ -126,7 +126,57 @@ func installedUp(t *testing.T, root, bin string) {
 	run(0, "up", "--recover", fresh)
 	installedTrust(t, edge, root, bin, run)
 	installedDown(t, root, run, true)
-	if read("started") != "up" {
+	run(1, "up")
+	write(dir+"config.json", config)
+	write(dir+"oidc-client-secret", "synthetic-private")
+	remove := func(file string) { must(os.Remove(root + "/" + file)) }
+	remove("unhealthy")
+	ca, original := read(dir+"root-ca.crt"), read(dir+"up-applied.json")
+	retained := token(run(0, "up"))
+	for _, key := range []string{"down-result", "down-intent", "up-applied.json", "root-ca.crt", "restart-state.json"} {
+		saved := read(dir + key)
+		write(dir+key, "invalid")
+		run(1, "up")
+		run(1, "up", "--execute", retained)
+		write(dir+key, saved)
+	}
+	write(dir+"cycle-02-up-intent", "gap")
+	run(1, "up")
+	remove(dir + "cycle-02-up-intent")
+	run(1, "up", "--execute", fresh)
+	for _, fault := range []string{"changed", "foreign", "consumer", "leftover", "list-error", "replaced", "alternate", "wrong-id", "collision-container", "collision-network", "collision-volume"} {
+		write(fault, "")
+		run(1, "up")
+		run(1, "up", "--execute", retained)
+		remove(fault)
+	}
+	run(1, "up", "--execute", retained)
+	run(1, "restart")
+	run(1, "down")
+	run(1, "up", "--execute", retained)
+	remove("lost")
+	for _, fault := range []string{"old-service", "old-network", "consumer", "replaced", "endpoint", "unhealthy"} {
+		write(fault, "")
+		run(1, "up", "--recover", retained)
+		remove(fault)
+	}
+	edge.unhealthy.Store(true)
+	run(1, "up", "--recover", retained)
+	edge.unhealthy.Store(false)
+	run(0, "up", "--recover", retained)
+	run(0, "restart", "--execute", token(run(0, "restart")))
+	run(0, "down", "--execute", token(run(0, "down")))
+	run(1, "up", "--execute", retained)
+	next := token(run(0, "up"))
+	run(0, "up", "--execute", next)
+	run(0, "up", "--recover", next)
+	run(1, "up", "--recover", retained)
+	run(0, "restart")
+	run(0, "down")
+	if ca != read(dir+"root-ca.crt") || original != read(dir+"up-applied.json") {
+		t.Fatal("changed prior evidence")
+	}
+	if read("started") != "upupup" {
 		t.Fatal("unexpected clean dispatch count")
 	}
 }

@@ -22,13 +22,14 @@ const (
 )
 
 var upPending = errors.New("up unresolved: preserve the instance and recipe, observe with --recover and the original digest, investigate partial state without replay")
-var upRefused = errors.New("first up refused: check init, configured OIDC, reviewed build, pinned local images, empty project and original target")
+var upRefused = errors.New("up refused: check init, OIDC, build, local images, project vacancy, original target and retained down evidence")
 
 type startup struct {
 	builder
 	instanceLock, localLock *lock.Handle
 }
 type startupPlan struct {
+	Previous string `json:",omitzero"`
 	selection
 	Target                   dockerIdentity
 	Build, PostgresID, Token string
@@ -58,6 +59,12 @@ func withStartup(ctx context.Context, action, root, dir, name, mode, token strin
 	}
 	defer git.Close()
 	u := startup{builder{s, sourceGit{git}}, locks[2], locks[1]}
+	if !u.historyFor(action == "up" && mode != "--recover") {
+		return upRefused
+	}
+	if action == "trust" && u.cycle > 0 {
+		return trustRefused
+	}
 	if action == "down" {
 		return u.down(ctx, mode, token, out)
 	}
@@ -105,6 +112,10 @@ func (u startup) selectBase(ctx context.Context) (startupPlan, error) {
 		return p, upRefused
 	}
 	p.Target, p.Build = b.Target, b.token()
+	p.Previous = u.previous
+	if !u.continuity(b.Target) {
+		return p, upRefused
+	}
 	p.selection, e = u.inputs()
 	if e != nil || p.Owner.Context != p.Target.Context || p.Owner.Daemon != p.Target.Daemon {
 		return p, upRefused
@@ -114,6 +125,9 @@ func (u startup) selectBase(ctx context.Context) (startupPlan, error) {
 		return p, upRefused
 	}
 	p.PostgresID = pg[0].ID
+	if u.cycle > 0 && u.postgresID != p.PostgresID {
+		return p, upRefused
+	}
 	p.Applied, e = u.model(ctx, p.selection, p.Target.Host)
 	if e != nil {
 		return p, upRefused
@@ -131,21 +145,27 @@ func (u startup) selectBase(ctx context.Context) (startupPlan, error) {
 }
 
 func (u startup) state(p startupPlan, recovery bool, additional ...string) bool {
-	entries, e := os.ReadDir(u.dir)
+	entries, e := limitedEntries(u.dir, maxEntries)
 	if e != nil {
 		return false
 	}
 	expected := map[string]bool{"owner.json": true, "database-password": true, "config.json": true, "oidc-client-secret": true, initReceipt: true}
+	for name := range u.archived {
+		expected[name] = true
+	}
+	if u.cycle > 0 {
+		expected[caFile] = true
+	}
 	if recovery {
 		for name, want := range map[string][]byte{upIntent: []byte(p.Token), recipe: p.Recipe} {
-			actual, e := durable.Read(u.instanceLock, name, 2<<20)
+			actual, e := durable.Read(u.instanceLock, u.file(name), 2<<20)
 			if e != nil || !bytes.Equal(actual, want) {
 				return false
 			}
-			expected[name] = true
+			expected[u.file(name)] = true
 		}
-		expected[upResult] = true
-		expected[appliedState] = true
+		expected[u.file(upResult)] = true
+		expected[u.file(appliedState)] = true
 	}
 	for _, name := range additional {
 		expected[name] = true
@@ -165,18 +185,23 @@ func (u startup) start(ctx context.Context, mode, token string, out io.Writer) e
 		return upRefused
 	}
 	if !recoverOnly {
-		if !u.emptyProject(ctx, p.Target.Host) {
+		if !u.vacant(ctx, p) {
 			return upRefused
 		}
 		if mode == "preview" {
+			if u.cycle > 0 {
+				if _, e = fmt.Fprintf(out, "Reuse retained database and certificates after down %s with CA %s and verify HTTPS\n", u.previous, u.caHash); e != nil {
+					return e
+				}
+			}
 			_, e = fmt.Fprintf(out, "Create fleetiq-dev-%s owner %s on %s %q daemon %s\npostgres %s %s backend %s edge %s\napplication and internal database networks, database and certificates volumes, edge 127.0.0.1:%d OIDC issuer %q client %q authority %q\nSave applied recipe and wait for Docker health without pull, build or CA trust\npreview %s\n", u.name, p.Owner.ID, p.Target.Context, p.Target.Host, p.Target.Daemon, p.Lock.Images.Postgres, p.PostgresID, p.Images.Backend, p.Images.Edge, p.Config.Port, p.Config.OIDC.Issuer, p.Config.OIDC.Client, p.Config.OIDC.Authority, p.Token)
 			return e
 		}
-		if durable.CreateOnce(u.instanceLock, upIntent, []byte(token)) != nil || durable.CreateOnce(u.instanceLock, recipe, p.Recipe) != nil {
+		if durable.CreateOnce(u.instanceLock, u.file(upIntent), []byte(token)) != nil || durable.CreateOnce(u.instanceLock, u.file(recipe), p.Recipe) != nil {
 			return upPending
 		}
 		again, e := u.selectBase(ctx)
-		if e != nil || again.Token != token || !u.state(p, true) || !u.emptyProject(ctx, p.Target.Host) || ctx.Err() != nil {
+		if e != nil || again.Token != token || !u.state(p, true) || !u.vacant(ctx, p) || ctx.Err() != nil {
 			return upPending
 		}
 		if _, e = u.base(ctx, "up", "--detach", "--wait", "--wait-timeout", "180", "--no-build", "--pull", "never", "--no-recreate", "postgres", "backend", "edge"); e != nil {
@@ -184,7 +209,7 @@ func (u startup) start(ctx context.Context, mode, token string, out io.Writer) e
 		}
 	}
 	snap, e := u.inspectBase(ctx, p.selection, p.PostgresID, running)
-	if e != nil {
+	if e != nil || !u.accept(ctx, p, snap) {
 		return upPending
 	}
 	again, e := u.selectBase(ctx)
@@ -192,17 +217,21 @@ func (u startup) start(ctx context.Context, mode, token string, out io.Writer) e
 		return upPending
 	}
 	result := []byte(token + snap.token())
-	previous, e := durable.Read(u.instanceLock, upResult, 128)
+	previous, e := durable.Read(u.instanceLock, u.file(upResult), 128)
 	if errors.Is(e, os.ErrNotExist) {
-		if !u.saveApplied(p, snap) {
+		if !u.verifyApplied(p, snap, true) {
 			return upPending
 		}
-		e = durable.CreateOnce(u.instanceLock, upResult, result)
-	} else if !bytes.Equal(previous, result) {
+		e = durable.CreateOnce(u.instanceLock, u.file(upResult), result)
+	} else if !bytes.Equal(previous, result) || !u.verifyApplied(p, snap, false) {
 		return upPending
 	}
 	if e != nil {
 		return upPending
+	}
+	if u.cycle > 0 {
+		_, e = fmt.Fprintln(out, "observed healthy retained base and verified HTTPS", snap.Target, token)
+		return e
 	}
 	_, e = fmt.Fprintln(out, "observed healthy base containers", snap.Target, token, "CA export and HTTPS verification pending")
 	return e
