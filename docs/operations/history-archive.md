@@ -53,3 +53,31 @@ The deployment gate exercises the real worker's checked-schema startup,
 graceful stop and restart with synthetic private mounts and an inactive archive
 policy. The platform producer regression exercises interrupted durable
 publication against PostgreSQL and S3. The [installed lifecycle runbook](history-lifecycle-qualification.md) describes the private provider and bounded recovery checks.
+
+## Installed backend candidate
+
+Offline scope under #123 story 19. Use synthetic fixtures only. Require
+exclusive custody of the checkout, engine and private instance, a healthy
+Go base with exported CA and normal OIDC, and no applied overlay. Keep
+archive.json private and supply both key files as above. The CLI checks
+file metadata and readability for UID and GID 10001. The reviewed entrypoint
+checks the single line inside each mount.
+
+```sh
+fleetiq-deploy local archive-prepare development
+fleetiq-deploy local archive-prepare development --execute PREVIEW_DIGEST
+```
+
+Check the project, target, CA and selection digest before execution.
+The backend alone is recreated, interrupting service. Expect trusted HTTPS
+and a verified replacement with storage mounts. No worker starts.
+After interruption or to recheck success, observe the same attempt with
+`fleetiq-deploy local archive-prepare development --recover PREVIEW_DIGEST`.
+Keep the digest, matching binary, private files and archive-state.json.
+A partial change or lost intent requires investigation. Never delete
+the journal, switch callers or retry execution to clear a pending change.
+Even after success, base actions and other overlays remain fenced.
+
+FleetIQ #123 retains the existing lifecycle caller and #125 retains
+qualification through worker parity, authorized live storage and retained
+data checks, and independent operator acceptance.

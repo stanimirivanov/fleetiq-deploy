@@ -573,7 +573,8 @@ durable work and second-operator evidence.
 
 The archive overlay selects one tenant and mounts private object storage inputs.
 Start it only after upgrading to the compatible producer and migrating the
-database. See [the archive worker guide](history-archive.md).
+database. See [the archive worker guide](history-archive.md) and its
+[offline backend prerequisite](history-archive.md#installed-backend-candidate).
 
 ## Opt-in local synthetic demo identity
 

@@ -9,6 +9,9 @@ import (
 	"strings"
 )
 
+var baseBackend string
+var archiveHash = strings.Repeat("f", 64)
+
 func main() {
 	starts, _ := os.ReadFile("started")
 	if exists("device-swap") {
@@ -24,6 +27,10 @@ func main() {
 				ids[i] = strings.Repeat(fmt.Sprint(3*generation+i+1), 64)
 			}
 		}
+	}
+	baseBackend = ids[1]
+	if exists("archive") {
+		ids[1] = strings.Repeat("0", 64)
 	}
 	a := os.Args[1:]
 	if a[0] == "--project-name" {
@@ -316,6 +323,10 @@ func lifecycle(a []string) bool {
 				start = "2026-01-04T03:04:05Z"
 			}
 		}
+		if i == 1 && exists("archive") {
+			start = "2026-01-08T03:04:05Z"
+			l[prefix+"config-hash"] = archiveHash
+		}
 		o["State"] = map[string]any{"Running": true, "StartedAt": start, "Health": map[string]string{"Status": health}}
 		ref := vars["FLEETIQ_"+strings.ToUpper(name)+"_IMAGE"]
 		o["Image"] = ref
@@ -352,6 +363,11 @@ func lifecycle(a []string) bool {
 			env = []string{"FLEETIQ_BIND_ADDRESS=0.0.0.0:8080"}
 			for _, k := range []string{"FLEETIQ_BROWSER_ORIGIN", "FLEETIQ_OIDC_ISSUER", "FLEETIQ_OIDC_CLIENT_ID", "FLEETIQ_OIDC_IDENTITY_AUTHORITY"} {
 				env = append(env, k+"="+vars[k])
+			}
+			if exists("archive") {
+				env = append(env, "FLEETIQ_ARCHIVE_ENDPOINT=https://storage.example/", "FLEETIQ_ARCHIVE_BUCKET=archive", "FLEETIQ_ARCHIVE_REGION=eu")
+				bind(root+"/.local/instances/fresh/archive-access-key", "/run/secrets/archive_access_key")
+				bind(root+"/.local/instances/fresh/archive-secret-key", "/run/secrets/archive_secret_key")
 			}
 			if exists("oidc") {
 				env = env[:4]
@@ -398,6 +414,16 @@ func network(role string) string {
 func compose(a []string) {
 	if a[1] != project || os.Getenv("DOCKER_HOST") != "unix:///fixture.sock" {
 		os.Exit(1)
+	}
+	if a[6] == "--file" && strings.HasSuffix(a[7], "/local/archive/compose.yaml") && os.Getenv("FLEETIQ_ARCHIVE_TENANT_ID") == "synthetic-private" {
+		switch strings.Join(a[8:], " ") {
+		case "config --hash *":
+			fmt.Println("postgres", ids[0], "backend", archiveHash, "edge", ids[2], "archive-worker", workers[0])
+			return
+		case "up --detach --wait --wait-timeout 180 --no-deps --no-build --pull never --force-recreate backend":
+			overlayCall("archive", "u")
+			return
+		}
 	}
 	if a[6] == "--file" && strings.HasSuffix(a[7], "/local/pipeline/compose.yaml") {
 		if len(a) > 10 && a[8] == "--file" && strings.HasSuffix(a[9], "/local/analytics/compose.yaml") {
@@ -467,7 +493,7 @@ func compose(a []string) {
 	case "config --format json":
 		fmt.Println(`{"name":"fleetiq-dev-fresh"}`)
 	case "config --hash *":
-		fmt.Println("postgres", ids[0], "backend", ids[1], "edge", ids[2])
+		fmt.Println("postgres", ids[0], "backend", baseBackend, "edge", ids[2])
 	case "up --detach --wait --wait-timeout 180 --no-build --pull never --no-recreate postgres backend edge":
 		if exists("stopped") {
 			must(os.Remove("stopped"))

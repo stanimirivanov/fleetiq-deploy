@@ -76,6 +76,20 @@ func TestPinnedRender(t *testing.T) {
 		t.Fatal(e)
 	}
 	s.routerEnv(lock.Images.Alertmanager)
+	if e := os.Mkdir(f.root+"/local/archive", 0700); e != nil {
+		t.Fatal(e)
+	}
+	archive, err := os.ReadFile("../../local/archive/compose.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, f.root+"/local/archive/compose.yaml", archive)
+	s.env = append(s.env, "FLEETIQ_ARCHIVE_ENDPOINT=https://storage.example/", "FLEETIQ_ARCHIVE_TENANT_ID=a", "FLEETIQ_ARCHIVE_REGION=eu", "FLEETIQ_ARCHIVE_BUCKET=archive", "FLEETIQ_ARCHIVE_ACCESS_KEY_FILE="+s.dir+"/archive-access-key", "FLEETIQ_ARCHIVE_SECRET_KEY_FILE="+s.dir+"/archive-secret-key")
+	s.archive = &archiveInspection{}
+	if err = s.archiveHashes(t.Context(), hashes); err != nil {
+		t.Fatal(err)
+	}
+	s.archive = nil
 	analytics, e := s.overlayHashes(t.Context(), analyticsGroup)
 	if e != nil {
 		t.Fatal(e)

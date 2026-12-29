@@ -31,6 +31,7 @@ type site struct {
 	history
 	startupEvidence       *appliedBase
 	overlayScope          *overlayInspection
+	archive               *archiveInspection
 	root, dir, name, home string
 	docker, compose       *os.File
 	call                  func(context.Context, *os.File, []string, ...string) ([]byte, error)

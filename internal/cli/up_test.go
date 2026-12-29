@@ -211,6 +211,7 @@ func installedUp(t *testing.T, root, bin string) {
 	if read("started") != "upupup" {
 		t.Fatal("unexpected clean dispatch count")
 	}
+	installedArchive(t, root, run)
 	installedPipeline(t, root, edge.port, run)
 	installedAnalytics(t, root, run)
 }

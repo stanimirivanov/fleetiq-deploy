@@ -93,4 +93,7 @@ func (g overlayGroup) expand(old overlayGroup, m membership) membership {
 }
 
 // IsOverlay reports whether the installed action selects a local overlay.
-func IsOverlay(action string) bool { _, ok := overlayActions[action]; return ok }
+func IsOverlay(action string) bool {
+	_, ok := overlayActions[action]
+	return ok || action == archivePrepare
+}
