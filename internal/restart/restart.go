@@ -133,6 +133,9 @@ func Run(ctx context.Context, action string, args []string, out io.Writer) error
 			return upPending
 		}
 		site.startupEvidence = &a
+	} else if state.full && !state.restart {
+		// Creating the first legacy journal must not put recovery over the limit.
+		return refused
 	}
 	return operate(ctx, h, site, site.file(journal), mode, token, out)
 }

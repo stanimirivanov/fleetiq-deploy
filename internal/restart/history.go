@@ -198,7 +198,7 @@ func (u startup) accept(ctx context.Context, p startupPlan, s snapshot) bool {
 // cycle namespace, even when a missing intent stops history traversal.
 // Legacy installations also have applied-compose.json and may have a CA.
 type lifecycle struct {
-	initialized, startup, restart bool
+	initialized, startup, restart, full bool
 }
 
 func classifyLifecycle(dir string) (lifecycle, error) {
@@ -207,6 +207,7 @@ func classifyLifecycle(dir string) (lifecycle, error) {
 	if err != nil {
 		return state, err
 	}
+	state.full = len(entries) == maxEntries
 	for _, entry := range entries {
 		name := entry.Name()
 		switch name {

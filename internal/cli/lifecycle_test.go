@@ -28,7 +28,6 @@ func legacyRestart(t *testing.T, root string, run func(int, string, ...string) s
 		must(os.Rename(dir+name, root+"/"+name))
 	}
 	plan := preview()
-	overfull(t, dir, func() { run(1, "restart"); run(1, "restart", "--execute", plan) })
 	for _, name := range orphanRecords {
 		must(os.WriteFile(dir+name, []byte("orphan"), 0600))
 		run(1, "restart")
@@ -40,22 +39,31 @@ func legacyRestart(t *testing.T, root string, run func(int, string, ...string) s
 		}
 		must(os.Remove(dir + name))
 	}
+	// Reserve the last of 121 entries for the journal before dispatch.
+	clearPadding := padInstance(t, dir, 120)
+	must(os.WriteFile(dir+"last", nil, 0600))
+	run(1, "restart")
+	run(1, "restart", "--execute", plan)
+	must(os.Remove(dir + "last"))
 	if preview() != plan {
 		t.Fatal("legacy preview changed")
 	}
 	must(os.WriteFile(root+"/lost", nil, 0600))
 	run(1, "restart", "--execute", plan)
 	must(os.Remove(root + "/lost"))
+	clearPadding()
 	for _, name := range orphanRecords {
 		must(os.WriteFile(dir+name, []byte("orphan"), 0600))
 		run(1, "restart", "--recover", plan)
 		must(os.Remove(dir + name))
 	}
+	clearPadding = padInstance(t, dir, 121)
 	run(0, "restart", "--recover", plan)
 	run(0, "restart", "--execute", preview())
 	if calls, err := os.ReadFile(root + "/restarted"); err != nil || string(calls) != "rr" {
 		t.Fatal("legacy restart replay or missing dispatch")
 	}
+	clearPadding()
 	must(os.Remove(root + "/restarted"))
 	must(os.Remove(dir + "restart-state.json"))
 	for _, name := range records {
@@ -63,21 +71,25 @@ func legacyRestart(t *testing.T, root string, run func(int, string, ...string) s
 	}
 }
 
-// Exceed the directory budget without relying on any reserved filename.
-func overfull(t *testing.T, dir string, check func()) {
+func padInstance(t *testing.T, dir string, total int) func() {
 	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var paths []string
-	for i := range 128 {
+	for i := len(entries); i < total; i++ {
 		path := fmt.Sprintf("%s/extra-%d", dir, i)
 		if err := os.WriteFile(path, nil, 0600); err != nil {
 			t.Fatal(err)
 		}
 		paths = append(paths, path)
 	}
-	check()
-	for _, path := range paths {
-		if err := os.Remove(path); err != nil {
-			t.Fatal(err)
+	return func() {
+		for _, path := range paths {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 }

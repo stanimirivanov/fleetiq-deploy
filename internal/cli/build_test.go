@@ -81,7 +81,10 @@ func installedBuild(t *testing.T, root, bin string) {
 	orphan := ".local/instances/.init-123456"
 	must(os.Mkdir(root+"/"+orphan, 0700))
 	write(orphan+"/canary", "retained")
-	overfull(t, root+"/"+orphan, func() { run(1); run(1, "--execute", token) })
+	clearPadding := padInstance(t, root+"/"+orphan, 122)
+	run(1)
+	run(1, "--execute", token)
+	clearPadding()
 	write(orphan+"/cycle-02-restart-state.json", "pending")
 	run(1, "--execute", token)
 	must(os.Remove(root + "/" + orphan + "/cycle-02-restart-state.json"))
