@@ -118,7 +118,7 @@ func installedArchive(t *testing.T, root string, run func(int, string, ...string
 	run(1, start, "--execute", up)
 	run(1, action, "--recover", token)
 	run(1, stop, "--recover", up)
-	for _, fault := range []string{"archiver-old", "archive-intruder", "key-swap", "wrong-worker", "tenant-drift", "worker-mount", "publish-all", "archive-later"} {
+	for _, fault := range []string{"preparation-stale", "archiver-old", "archive-intruder", "key-swap", "wrong-worker", "tenant-drift", "worker-mount", "publish-all", "archive-later"} {
 		put(root+"/"+fault, "")
 		run(1, start, "--recover", up)
 		must(os.Remove(root + "/" + fault))

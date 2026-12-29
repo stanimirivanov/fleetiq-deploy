@@ -66,6 +66,10 @@ func (u startup) observeWorker(ctx context.Context, r *archiveRecord, present bo
 		return workerState{}, nil
 	}
 	m := u.overlayScope.membership
+	// An existing worker cannot establish first creation by this preparation.
+	if !m.Starts[0].After(r.Start) {
+		return workerState{}, overlayRefused
+	}
 	for _, id := range []string{m.IDs[0], m.Networks[0]} {
 		if u.used[id] || slices.Contains(u.startupEvidence.Original.Resources[:], id) || id == r.Backend {
 			return workerState{}, overlayRefused

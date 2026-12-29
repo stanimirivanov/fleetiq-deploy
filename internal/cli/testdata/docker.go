@@ -687,9 +687,18 @@ func worker(key string, l, vars map[string]string) {
 	}
 	calls, e := os.ReadFile(group)
 	must(e)
-	start := fmt.Sprintf("2026-01-%02dT03:04:05Z", 6+strings.Count(string(calls), "u")+strings.Count(string(calls), "r"))
-	if group == "archiver" && exists("stale-start") {
-		start = "2026-01-07T03:04:05Z"
+	startDay := 6 + strings.Count(string(calls), "u")
+	if group == "archiver" {
+		startDay += 2 + strings.Count(string(calls), "r")
+	}
+	start := fmt.Sprintf("2026-01-%02dT03:04:05Z", startDay)
+	if group == "archiver" {
+		if exists("stale-start") {
+			start = "2026-01-09T03:04:05Z"
+		}
+		if exists("preparation-stale") {
+			start = "2026-01-07T03:04:05Z"
+		}
 	}
 	if exists(group + "-restart") {
 		start = "2026-01-27T03:04:05Z"

@@ -279,7 +279,8 @@ ID to separate worker membership before comparing the startup digest.
 
 Compose up targets only the worker without recreation. Docker stop and
 restart target the inspected ID. Require the same egress bridge and
-container across transitions, an unchanged start on stop and a later
+container across transitions. Require a first start after backend preparation,
+an unchanged start on stop and a later
 start on restart or resume. Observe pending effects without replay.
 Preserve the extended journal and matching binary on rollback. Older
 binaries reject the extra field. Caller retirement and live evidence stay
