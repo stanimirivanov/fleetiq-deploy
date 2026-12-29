@@ -51,7 +51,7 @@ func installedPipeline(t *testing.T, root, httpsPort string, run func(int, strin
 	run(1, "pipeline-up", "--execute", up)
 	run(1, "pipeline-up", "--execute", up)
 	run(1, "pipeline-stop")
-	for _, fault := range []string{"public", "publish-all", "saved-port", "extra-port", "published", "channel", "endpoint", "partial-device", "replaced", "foreign", "consumer", "unhealthy"} {
+	for _, fault := range []string{"pipeline-pre-base", "public", "publish-all", "saved-port", "extra-port", "published", "channel", "endpoint", "partial-device", "replaced", "foreign", "consumer", "unhealthy"} {
 		put(root+"/"+fault, "")
 		run(1, "pipeline-up", "--recover", up)
 		must(os.Remove(root + "/" + fault))
@@ -121,7 +121,7 @@ func installedPipeline(t *testing.T, root, httpsPort string, run func(int, strin
 		run(0, action, "--recover", approval)
 		run(0, action, "--recover", approval)
 	}
-	recoverAction(both, approval, "partial-device", "partial-workers", "public", "extra-port", "router-unhealthy", "pipeline-exited", "analytics-exited")
+	recoverAction(both, approval, "analytics-pre-base", "partial-device", "partial-workers", "public", "extra-port", "router-unhealthy", "pipeline-exited", "analytics-exited")
 	for _, action := range []string{"pipeline-up", "analytics-up", "restart", "down"} {
 		run(1, action)
 	}
@@ -151,7 +151,9 @@ func installedPipeline(t *testing.T, root, httpsPort string, run func(int, strin
 	// Reset only the synthetic overlay before the independent analytics scenario.
 	must(os.Remove(root + "/pipeline"))
 	must(os.Remove(dir + "pipeline-state.json"))
-	run(0, both, "--execute", token(both))
+	put(root+"/lost", "")
+	recoverAction(both, token(both), "pipeline-pre-base", "analytics-pre-base")
+	must(os.Remove(root + "/lost"))
 	run(0, both, "--execute", token(both))
 	if read(root+"/combined") != "uuu" {
 		t.Fatal("fresh combined replay")

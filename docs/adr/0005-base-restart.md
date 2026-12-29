@@ -247,6 +247,10 @@ for intent and result and fits the existing directory bound through cycle 16.
 Preserve standalone ordering. Combined records put analytics first, append
 the pipeline and bind the device bridge separately.
 
+For standalone and combined up, require every observed member to have
+started after all three base services. This also applies during recovery.
+Keep applied stop available when current settings are broken.
+
 Render both files together and compare any applied subset before one scoped
 Compose up. Stop only the selected container IDs. Observe both groups,
 including exited members, before and after each action. Preserve peer starts

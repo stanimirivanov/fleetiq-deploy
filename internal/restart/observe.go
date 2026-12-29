@@ -265,6 +265,16 @@ func (s *site) inspectBase(ctx context.Context, p selection, postgresID string, 
 		}
 	}
 	if mode == restarting && s.startupEvidence != nil {
+		// Every overlay starts against a ready base. Check actual starts,
+		// including the replacement backend before archive normalization.
+		if scope := s.overlayScope; scope != nil && scope.applied {
+			latest := slices.MaxFunc(snap.Starts[:], time.Time.Compare)
+			for _, start := range scope.Starts {
+				if !start.After(latest) {
+					return snap, refused
+				}
+			}
+		}
 		// Startup precedes CA export. Compare its exact identity, then bind
 		// the public CA separately in the existing restart approval.
 		base := p

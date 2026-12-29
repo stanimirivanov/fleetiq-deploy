@@ -700,6 +700,9 @@ func worker(key string, l, vars map[string]string) {
 			start = "2026-01-07T03:04:05Z"
 		}
 	}
+	if i == 0 && exists(group+"-pre-base") {
+		start = "2025-01-01T00:00:00Z"
+	}
 	if exists(group + "-restart") {
 		start = "2026-01-27T03:04:05Z"
 	}
