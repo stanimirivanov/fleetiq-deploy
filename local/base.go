@@ -1,0 +1,9 @@
+// Package local embeds reviewed inputs only for the local Compose lifecycle.
+package local
+
+import "embed"
+
+//go:embed artifacts.lock.json images/backend.Dockerfile* images/edge.Dockerfile* compose.yaml Caddyfile backend-entrypoint.sh healthcheck.sh
+var base embed.FS
+
+func LocalBase() embed.FS { return base }

@@ -1,0 +1,273 @@
+package restart
+
+import (
+	"context"
+	"encoding/json/v2"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+const prefix = "com.docker.compose."
+
+type labels map[string]string
+
+func (l labels) owned(project, owner string) bool {
+	return l[prefix+"project"] == project && l["com.fleetiq.deploy.owner"] == owner
+}
+
+type mount struct {
+	Type, Name, Source, Destination string
+	RW                              bool
+}
+
+type object struct {
+	Internal                                       bool
+	ID, Name, CreatedAt, Mountpoint, Driver, Image string
+	Labels                                         labels
+	Config                                         struct {
+		Labels labels
+		Image  string
+		Env    []string
+	}
+	State struct {
+		Running, Paused, Restarting bool
+		StartedAt                   time.Time
+		Health                      struct{ Status string }
+	}
+	Mounts          []mount
+	NetworkSettings struct {
+		Networks map[string]struct{ NetworkID string }
+		Ports    map[string][]struct{ HostIp, HostPort string }
+	}
+}
+
+func decode(raw []byte, dst any) bool {
+	return json.Unmarshal(raw, dst, json.MatchCaseInsensitiveNames(true)) == nil
+}
+
+func (s *site) observe(ctx context.Context) (snapshot, error) {
+	var snap snapshot
+	p, e := s.load()
+	if e != nil {
+		return snap, refused
+	}
+	o := p.Owner
+	dock := func(args ...string) string {
+		b, e := s.call(ctx, s.docker, nil, args...)
+		if e != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(b))
+	}
+	if dock("context", "show") != o.Context {
+		return snap, refused
+	}
+	var contexts []struct {
+		Endpoints map[string]struct{ Host string }
+	}
+	if !decode([]byte(dock("context", "inspect", o.Context)), &contexts) || len(contexts) != 1 {
+		return snap, refused
+	}
+	host := contexts[0].Endpoints["docker"].Host
+	socket := strings.TrimPrefix(host, "unix://")
+	if socket == host || !filepath.IsAbs(socket) || filepath.Clean(socket) != socket || socket == "/" || strings.ContainsAny(socket, "?#\r\n") {
+		return snap, refused
+	}
+	run := func(args ...string) string { return dock(append([]string{"--host", host}, args...)...) }
+	if run("info", "--format", "{{.OSType}} {{.ID}}") != "linux "+o.Daemon {
+		return snap, refused
+	}
+	hashes, e := s.render(ctx, p, host)
+	if e != nil {
+		return snap, refused
+	}
+	project := "fleetiq-dev-" + s.name
+	filter := "label=" + prefix + "project=" + project
+	inspect := func(kind, name string) object {
+		var objects []object
+		if !decode([]byte(run(kind, "inspect", name)), &objects) || len(objects) != 1 {
+			return object{}
+		}
+		return objects[0]
+	}
+	identity := []any{p, host}
+	networks := map[string]string{}
+	for _, kind := range []string{"volume", "network"} {
+		names := strings.Fields(run(kind, "ls", "--filter", filter, "--format", "{{.Name}}"))
+		slices.Sort(names)
+		expected := []string{project + "_certificates", project + "_database"}
+		if kind == "network" {
+			expected[0] = project + "_application"
+		}
+		if !slices.Equal(names, expected) {
+			return snap, refused
+		}
+		for _, name := range names {
+			r := inspect(kind, name)
+			if r.Name != name || !r.Labels.owned(project, o.ID) || r.Labels[prefix+kind] != strings.TrimPrefix(name, project+"_") {
+				return snap, refused
+			}
+			if kind == "network" {
+				if !digest.MatchString(r.ID) || r.Internal != (name == project+"_database") {
+					return snap, refused
+				}
+				networks[name] = r.ID
+			} else if r.Driver != "local" || r.Mountpoint == "" || r.CreatedAt == "" {
+				return snap, refused
+			}
+			identity = append(identity, r.ID, r.CreatedAt, r.Mountpoint)
+		}
+	}
+	ids := strings.Fields(run("ps", "--all", "--quiet", "--no-trunc", "--filter", filter))
+	if len(ids) != 3 {
+		return snap, refused
+	}
+	slices.Sort(ids)
+	services := []string{"postgres", "backend", "edge"}
+	for _, cid := range ids {
+		if !digest.MatchString(cid) {
+			return snap, refused
+		}
+		r := inspect("container", cid)
+		l := r.Config.Labels
+		name := l[prefix+"service"]
+		i := slices.Index(services, name)
+		if i < 0 ||
+			!snap.Starts[i].IsZero() ||
+			r.ID != cid ||
+			!l.owned(project, o.ID) ||
+			hashes[name] == "" ||
+			l[prefix+"config-hash"] != hashes[name] ||
+			l[prefix+"oneoff"] != "False" ||
+			!r.State.Running ||
+			r.State.Paused ||
+			r.State.Restarting ||
+			r.State.StartedAt.IsZero() {
+			return snap, refused
+		}
+		if r.State.Health.Status == "starting" {
+			return snap, starting
+		}
+		if r.State.Health.Status != "healthy" {
+			return snap, refused
+		}
+		snap.Starts[i] = r.State.StartedAt
+		ref := []string{p.Lock.Images.Postgres, p.Images.Backend, p.Images.Edge}[i]
+		image := inspect("image", ref)
+		if !imageID.MatchString(r.Image) || image.ID != r.Image || r.Config.Image != ref {
+			return snap, refused
+		}
+		if i > 0 {
+			source := []source{p.Lock.Sources.Platform, p.Lock.Sources.UX}[i-1]
+			lab := image.Config.Labels
+			_, dev := lab["com.fleetiq.development"]
+			if dev ||
+				image.ID != ref ||
+				lab["org.opencontainers.image.revision"] != source.Commit ||
+				lab["org.opencontainers.image.source"] != source.Repository ||
+				lab["com.fleetiq.deploy.packaging"] != p.Images.Packaging {
+				return snap, refused
+			}
+		}
+		if !s.matches(r, name, networks, project, fmt.Sprint(p.Config.Port)) {
+			return snap, refused
+		}
+		identity = append(identity, cid, name, r.Image, hashes[name])
+	}
+	raw, e := json.Marshal(identity, json.Deterministic(true))
+	if e != nil || !s.ready(ctx, fmt.Sprint(p.Config.Port), p.CA) {
+		return snap, refused
+	}
+	snap.Identity = sum(raw)
+	snap.Target = fmt.Sprintf("%s context=%s daemon=%s https://localhost:%d applied=%s ca=%s", project, o.Context, sum([]byte(o.Daemon)), p.Config.Port, sum(raw), sum(p.CA))
+	return snap, nil
+}
+
+func (s *site) matches(r object, name string, networks map[string]string, project, port string) bool {
+	for key, id := range networks {
+		want := name == "backend" || name == "edge" && key == project+"_application" || name == "postgres" && key == project+"_database"
+		n, ok := r.NetworkSettings.Networks[key]
+		if ok != want || ok && n.NetworkID != id {
+			return false
+		}
+	}
+	if len(r.NetworkSettings.Networks) != map[string]int{"postgres": 1, "edge": 1, "backend": 2}[name] {
+		return false
+	}
+	published := false
+	for key, bindings := range r.NetworkSettings.Ports {
+		if len(bindings) == 0 {
+			continue
+		}
+		if name != "edge" || key != "8443/tcp" || len(bindings) != 1 || bindings[0].HostIp != "127.0.0.1" || bindings[0].HostPort != port {
+			return false
+		}
+		published = true
+	}
+	if published != (name == "edge") {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, entry := range r.Config.Env {
+		key, _, _ := strings.Cut(entry, "=")
+		if key == "DATABASE_URL" {
+			return false
+		}
+		if !strings.HasPrefix(key, "FLEETIQ_") {
+			continue
+		}
+		if name != "backend" || seen[key] {
+			return false
+		}
+		seen[key] = true
+	}
+	if name == "backend" && (len(seen) != 5 || !slices.Contains(r.Config.Env, "FLEETIQ_BIND_ADDRESS=0.0.0.0:8080")) {
+		return false
+	}
+	if name == "backend" {
+		for _, v := range s.env {
+			if strings.HasPrefix(v, "FLEETIQ_OIDC_") && !strings.HasPrefix(v, "FLEETIQ_OIDC_SECRET_FILE=") || strings.HasPrefix(v, "FLEETIQ_BROWSER_ORIGIN=") {
+				if !slices.Contains(r.Config.Env, v) {
+					return false
+				}
+			}
+		}
+	}
+	mounts := map[string]string{}
+	if name != "edge" {
+		mounts["/run/secrets/database_password"] = filepath.Join(s.dir, "database-password")
+	}
+	switch name {
+	case "postgres":
+		mounts["/var/lib/postgresql"] = project + "_database"
+	case "backend":
+		mounts["/run/secrets/oidc_client_secret"] = filepath.Join(s.dir, "oidc-client-secret")
+		for _, file := range []string{"backend-entrypoint.sh", "healthcheck.sh"} {
+			mounts["/opt/fleetiq/"+file] = filepath.Join(s.root, "local", file)
+		}
+	case "edge":
+		mounts["/data"] = project + "_certificates"
+		mounts["/etc/caddy/Caddyfile"] = filepath.Join(s.root, "local/Caddyfile")
+	}
+	for _, m := range r.Mounts {
+		if m.Type == "tmpfs" && (m.Destination == "/tmp" && name != "postgres" || m.Destination == "/config" && name == "edge") {
+			continue
+		}
+		expected, ok := mounts[m.Destination]
+		if !ok {
+			return false
+		}
+		if filepath.IsAbs(expected) {
+			if m.Type != "bind" || m.Source != expected || m.RW {
+				return false
+			}
+		} else if m.Type != "volume" || m.Name != expected || !m.RW {
+			return false
+		}
+		delete(mounts, m.Destination)
+	}
+	return len(mounts) == 0
+}
