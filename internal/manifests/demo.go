@@ -51,6 +51,9 @@ func (r *Renderer) checkSpecialists(ctx context.Context, result *CandidateEviden
 		}
 	}
 	f := fixtures{r, dir, text(object(selection["backend"])["reference"])}
+	if err = f.probes(ctx, result); err != nil {
+		return err
+	}
 	if err = f.network(ctx, result); err != nil {
 		return err
 	}
@@ -265,6 +268,9 @@ func (f fixtures) workerPhases(ctx context.Context, result *CandidateEvidence) e
 			delete(spec, "replicas")
 		}
 		if baseline == nil {
+			if err := f.workerPolicy(docs); err != nil {
+				return err
+			}
 			baseline = docs
 		} else if !reflect.DeepEqual(baseline, docs) {
 			return errors.New("worker phase changed more than replica counts")

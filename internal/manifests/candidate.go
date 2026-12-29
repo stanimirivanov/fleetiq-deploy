@@ -32,6 +32,8 @@ type PreviewMeasurement struct {
 // CandidateEvidence records only the ported offline sensors. It cannot be used
 // as the complete manifest-gate receipt while product checks remain pending.
 type CandidateEvidence struct {
+	Tools             map[string]string    `json:"tools"`
+	FixtureSchemas    map[string]int       `json:"fixtureSchemas"`
 	ProjectionSchemas map[string]int       `json:"projectionSchemas"`
 	NetworkSchemas    int                  `json:"networkSchemas"`
 	ArgoSchemas       int                  `json:"argoSchemas"`
@@ -90,6 +92,10 @@ func CheckCandidate(ctx context.Context, cache string, acquire AcquireInputs, ex
 		return evidence, err
 	}
 	result := CandidateEvidence{Kubernetes: lock.KubernetesVersion(), Bootstrap: bootstrap, Activation: "not-performed"}
+	result.Tools = map[string]string{}
+	for name, tool := range lock.declaration.Tools {
+		result.Tools[name] = tool.Version
+	}
 	qualifiedEdge, err := readQualifiedEdge(manifestdata.Reviewed())
 	if err != nil {
 		return evidence, err

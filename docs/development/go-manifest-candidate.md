@@ -48,6 +48,10 @@ external chart references before rendering and ambiguous JSON before use.
 
 ## Offline qualification
 
+Use `go run ./cmd/stage-manifests --download "$CACHE"` with network access
+to stage the reviewed public prerequisites. For disconnected staging,
+use a directory of already downloaded files as follows.
+
 Download the public URLs from `tools/manifests/tools.lock.json` into a separate
 source directory. Name archives after the tool key and schema sources after
 `file`, including both unmodified CRD YAML sources. Stage to a new directory
@@ -63,27 +67,32 @@ FLEETIQ_MANIFEST_TOOLS="$CACHE" go test -tags=native -count=1 -v ./internal/mani
 Use absolute paths. The native tests require the staged cache and mutate
 only private copies. The candidate reports partial progress on stderr.
 
+## Evidence boundaries
+
+The branch workflow exercises the SDK, native previews, seven database phases,
+four worker phases, five scoped renders, temporary routes, Conftest carrier
+and route denials, owner and upgrade workflows, projection admission, demo
+network composition, Argo namespaces and seven probe schema sets. Warm-cache
+controls change a tool and a schema, substitute links, require zero native
+calls on refusal and run again after restoring the original bytes.
+
+The synthetic probe image has no installed implementation in this delivery.
+Its manifests test schema shape only. The checkout recovery test treats the
+frozen reader as inert chart data. No recovery script is installed or run.
+The installed candidate measures ordinary, stalled and copied-label reader
+controls separately. For projected volumes, it requires mode 0440 (decimal
+288). A comparison copy of the CEL expression accounts for the previous YAML
+reader decoding 0440 as decimal 440. The rendered policy is never rewritten.
+
+The command exits 1 with empty stdout and reports partial measurements on
+stderr. Do not treat those measurements as a release or installation receipt.
+
 ## Gate migration
 
 The current `tools/manifests/check.mjs`, `tools/verify.mjs`, `tools/releases/qualify.mjs`
 and publisher paths define the supported receipt and caller boundaries. Their
 frozen implementations remain migration evidence during this hold. For cutover:
 
-- Independently qualify ordinary and analytics policy. Finish scoped data identities,
-  and specialist cross-resource routes. Retain the existing negative cases.
-- Port the minimal-demo network and probe phases, Argo namespaces, data and
-  rebuild carrier/observer/owner scenarios (including real Conftest), worker
-  phases, projection observer/reader/admission controls, and workload database
-  grant and upgrade workflows. Preserve exact inventory and refusal cases.
-- Replace procedural legacy probe content and tests before shipping the complete
-  candidate. The current preview data bundle excludes the scripted projection-reader template and its
-  recovery executable and refuses nonempty projection selections. The chart's projection-specific render must be ported
-  before claiming that fixture's coverage.
-- Retain the D1 and D2 adapters at the `CheckCandidate` entry point.
-  Add native valid and refusal fixtures from the existing inventory, including
-  warm alterations, links, schema references, no missed render, version mismatch,
-  no redacted diagnostic leakage, and temporary cleanup. Repeat with the installed
-  artifact under `GOWORK=off`, using only staged approved prerequisites.
 - Preserve the successful manifest JSON shape from `check.mjs`, including bootstrap,
   Kubernetes and tool versions, every state and specialist measurement, and
   `activation: not-performed`. Reconcile the complete verification receipt and
@@ -93,6 +102,12 @@ frozen implementations remain migration evidence during this hold. For cutover:
   CI renderer must use the equivalent Go checks. Manual publication is separate
   and remains subject to its own authorization and migration. Go code must not
   invoke the former runner as a fallback.
+
+The Go catalogue test compares every ordered sensor list to the existing
+declaration. Go tests cover routing and receipt decisions. The issue-branch
+workflow tests the offline candidate only. The existing PR workflow still
+selects full qualification for Go and workflow changes, including source
+access, application image transfer and four live qualifiers.
 
 All ten verification groups in `tools/verification-catalogue.mjs` retain these
 conditions. Only the manifest sensor is in #217's scope.
@@ -110,12 +125,9 @@ conditions. Only the manifest sensor is in #217's scope.
 | development | Toolchain, policy, development reload |
 | acceptance | All checks enumerated by the existing acceptance catalogue, with complete unchanged-source evidence |
 
-The existing pull-request workflow triggers legacy interpreter tooling even for
-this Go-only change. Preserve the required checks. Keep
-the PR unopened until the equivalent checks and their invocation path are
-reviewed. A draft PR would also trigger that workflow. Missing native inputs or
-unrun cases remain incomplete qualification. Do not publish, deploy, activate
-or advance an existing consumer pin from a candidate result.
+A draft triggers the same PR jobs. Keep required checks intact until the
+equivalent Go runners and their invocation paths are qualified. Missing inputs
+or unrun cases remain incomplete qualification.
 
 Before activation, rollback consists of withdrawing the offline candidate. Any
 later activation needs an independently qualified compatible Go predecessor or

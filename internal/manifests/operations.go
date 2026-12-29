@@ -79,6 +79,11 @@ func (f fixtures) operations(ctx context.Context, result *CandidateEvidence) err
 		}
 		docs = append(docs, pair...)
 	}
+	for _, bad := range [][]string{nil, {"--set-string", "workflowName=demo-owner-*"}, {"--set-string", "workflowName=demo-owner-grant-01", "--set-string", "attempt=" + simulatorAttempt}} {
+		if _, err := render("fleetiq", "rebuild-current-owner-route", bad...); !errors.Is(err, errRejected) {
+			return errors.New("invalid owner route not refused")
+		}
+	}
 	const attempt = "demo-launch-abcdef0123456789abcdef01"
 	routes, err := render("fleetiq", "rebuild-current-route", "--set-string", "attempt="+attempt)
 	if err != nil {
@@ -110,6 +115,14 @@ func (f fixtures) operations(ctx context.Context, result *CandidateEvidence) err
 		}
 		if err = f.rebuildPolicy(ctx, approved, carrier, routes); err != nil {
 			return err
+		}
+		if !registered {
+			if err = f.rebuildPolicy(ctx, approved, carrier, nil); !errors.Is(err, errRejected) {
+				return errors.New("missing route policy control failed")
+			}
+			if err = f.rebuildPolicy(ctx, approved, nil, routes); !errors.Is(err, errRejected) {
+				return errors.New("missing carrier policy control failed")
+			}
 		}
 		docs = append(docs, carrier...)
 	}

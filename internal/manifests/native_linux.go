@@ -66,7 +66,12 @@ func ExecuteNative(ctx context.Context, call Invocation) ([]byte, error) {
 	defer f.Close()
 	spec := process.Spec{Executable: f, Timeout: call.Timeout, Cleanup: 2 * time.Second, MaxStdout: call.MaxOutputBytes, MaxStderr: call.MaxOutputBytes}
 	result, err := process.Run(ctx, spec.WithInvocation(append([]string{call.Program}, call.Args...), call.Dir, call.Env, nil))
-	if result.Evidence.CleanupConfirmed && result.Evidence.Completed == process.Yes && refused(err) {
+	// Conftest with --fail-on-warn reserves exit 1 for warnings and 2 for failures.
+	refusalStatus := 1
+	if filepath.Base(call.Program) == "conftest" {
+		refusalStatus = 2
+	}
+	if result.Evidence.CleanupConfirmed && result.Evidence.Completed == process.Yes && refused(err, refusalStatus) {
 		return nil, errRejected
 	}
 	if err != nil {
@@ -78,15 +83,15 @@ func ExecuteNative(ctx context.Context, call Invocation) ([]byte, error) {
 	return result.Stdout(), nil
 }
 
-// A negative Helm fixture must exit normally with status one. Concurrent
+// A negative fixture must exit normally with its expected status. Concurrent
 // timeout, cleanup, launch and pipe errors invalidate the observation.
 var errRejected = errors.New("native fixture refused")
 
-func refused(err error) bool {
+func refused(err error, status int) bool {
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
 		causes := joined.Unwrap()
-		return len(causes) == 1 && refused(causes[0])
+		return len(causes) == 1 && refused(causes[0], status)
 	}
 	exit, ok := err.(*process.ExitError)
-	return ok && exit.Status.Exited() && exit.Status.ExitStatus() == 1
+	return ok && exit.Status.Exited() && exit.Status.ExitStatus() == status
 }

@@ -3,13 +3,16 @@
 package manifests_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +25,9 @@ func TestInstalledInputs(t *testing.T) {
 	evidence, err := manifests.CheckCandidate(ctx, os.Getenv("FLEETIQ_MANIFEST_TOOLS"), manifests.AcquireNative, manifests.ExecuteNative)
 	if !errors.Is(err, manifests.ErrIncomplete) || len(evidence.States) != 9 {
 		t.Fatalf("native previews incomplete: %v", err)
+	}
+	if !maps.Equal(evidence.FixtureSchemas, map[string]int{"ingestion": 7, "services": 20, "database": 14, "gateway-neutral": 13, "gateway-neutral-candidate": 1, "clock-neutral": 4, "clock-neutral-missing-sample": 4}) {
+		t.Fatalf("missing probe phases %v", evidence.FixtureSchemas)
 	}
 	if evidence.ProjectionSchemas["authorization"] != 38 || evidence.ProjectionSchemas["reader"] != 8 {
 		t.Fatalf("missing reader checks %v", evidence.ProjectionSchemas)
@@ -105,5 +111,25 @@ func TestWarmNativeSubstitutionAndRestoration(t *testing.T) {
 			t.Fatal(err)
 		}
 		check(true)
+	}
+}
+
+func TestNativeWorkerRefusesSubstitution(t *testing.T) {
+	cache := os.Getenv("FLEETIQ_MANIFEST_TOOLS")
+	// The executable remains the real pinned Helm. Change its rendered output at
+	// the policy boundary to exercise a schema-valid workload substitution.
+	changed := false
+	run := func(ctx context.Context, call manifests.Invocation) ([]byte, error) {
+		b, err := manifests.ExecuteNative(ctx, call)
+		if err == nil && filepath.Base(call.Program) == "helm" && slices.Contains(call.Args, "operation=workers") {
+			mutated := bytes.Replace(b, []byte("fleetiq-db-ingest-tcp-url"), []byte("fleetiq-db-replay-worker-url"), 1)
+			changed = !bytes.Equal(b, mutated)
+			return mutated, nil
+		}
+		return b, err
+	}
+	_, err := manifests.CheckCandidate(t.Context(), cache, manifests.AcquireNative, run)
+	if !changed || err == nil || !strings.Contains(err.Error(), "worker identity") {
+		t.Fatalf("wrong worker refusal: %v", err)
 	}
 }

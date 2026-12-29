@@ -231,10 +231,13 @@ func analyticsContainer(pod, container, backend Document, scoped bool) error {
 }
 
 func alertmanagerPolicy(pod, container Document) error {
+	return checkRouter(pod, container, Document{"name": "configuration", "secret": Document{"secretName": "fleet-alertmanager", "defaultMode": 288}})
+}
+func checkRouter(pod, container, configuration Document) error {
 	args := []any{"--config.file=/etc/alertmanager/alertmanager.yml", "--storage.path=/alertmanager", "--cluster.listen-address=", "--web.listen-address=0.0.0.0:9093"}
 	ports := []any{Document{"name": "router", "containerPort": 9093, "protocol": "TCP"}}
 	volumes := []any{
-		Document{"name": "configuration", "secret": Document{"secretName": "fleet-alertmanager", "defaultMode": 288}},
+		configuration,
 		Document{"name": "router-data", "emptyDir": Document{"sizeLimit": "128Mi"}},
 	}
 	mounts := []any{

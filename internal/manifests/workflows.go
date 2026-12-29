@@ -189,11 +189,21 @@ func (f fixtures) workflowPolicy(docs []Document, phase string) error {
 			return errors.New("mutable workflow image")
 		}
 		if name == "migrate" {
+			if !strings.HasPrefix(image, "ghcr.io/stanimirivanov/fleetiq-platform@sha256:") {
+				return errors.New("unexpected migrator repository")
+			}
 			if !reflect.DeepEqual(c["command"], []any{"/usr/local/bin/fleetiq-server"}) || !reflect.DeepEqual(c["args"], []any{"migrate"}) || phase == "demo" && image != f.image {
 				return errors.New("migration command drift")
 			}
 		} else {
 			args := list(c["args"])
+			if phase == "example" && !strings.HasPrefix(image, "ghcr.io/cloudnative-pg/postgresql@sha256:") {
+				return errors.New("unexpected SQL repository")
+			}
+			ref := named(list(c["env"]), "FLEETIQ_MIGRATION_INVENTORY")["valueFrom"]
+			if !reflect.DeepEqual(ref, Document{"configMapKeyRef": Document{"name": batch["name"], "key": "inventory.json"}}) {
+				return errors.New("workflow inventory reference drift")
+			}
 			if !reflect.DeepEqual(c["command"], []any{"psql"}) || len(args) == 0 || args[len(args)-1] != "--file=/operation/"+name+".sql" || phase == "demo" && image != postgresImage {
 				return errors.New("unreviewed SQL command")
 			}

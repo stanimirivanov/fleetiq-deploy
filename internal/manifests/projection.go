@@ -228,11 +228,17 @@ func guardPolicy(docs []Document, pod string, inputs Document, qualification str
 	if len(docs) != 6 || len(conditions) != 1 || len(validations) != 1 || policy["failurePolicy"] != "Fail" {
 		return errors.New("missing reader admission controls")
 	}
+	if !admissionScope(policy, admitted) || object(conditions[0])["name"] != "named-reader-and-its-credential" {
+		return errors.New("unreviewed reader admission scope")
+	}
 	condition := "4b2c5074a1875a7dc6078bf3414e3995c5c67d401300495602a76e62d1ed57ab"
 	validation := "b218914a5ee3a717482fb18bfb3159bf70274f64988f7fc503166c4d91b79c48"
 	if copied {
 		condition = "9b225e1b97b85cf83554af76ce0801de9b2abffe7630ae7e1080a02b892d30f4"
 		validation = "c9b9b77cff45eae19c53c246f3666610c8e67496bed32819083d29f3c2b0c777"
+	}
+	if qualification == "recovery" {
+		validation = "b306f6bd2f5261a6c9c3cb5bc591d271b87737fe50da69ada99570170ff38616"
 	}
 	if qualification == "stalled-get" {
 		validation = "e2269e1c486d25af4ae27cb45881d56e81984806a44af58b22319653b0056e63"
@@ -281,4 +287,17 @@ func guardPolicy(docs []Document, pod string, inputs Document, qualification str
 		}
 	}
 	return nil
+}
+
+func admissionScope(policy Document, admitted bool) bool {
+	rule := func(ops []any, resources ...any) Document {
+		return Document{"apiGroups": []any{""}, "apiVersions": []any{"v1"}, "operations": ops, "resources": resources}
+	}
+	rules := []any{rule([]any{"CREATE", "UPDATE"}, "pods", "secrets"), rule([]any{"CREATE"}, "serviceaccounts/token"),
+		rule([]any{"CONNECT", "CREATE", "UPDATE", "DELETE"}, "pods/exec", "pods/attach", "pods/portforward", "pods/proxy", "pods/ephemeralcontainers", "pods/resize")}
+	if admitted {
+		rules = append(rules, rule([]any{"UPDATE"}, "pods/status"))
+	}
+	vars := []any{Document{"name": "reviewObject", "expression": "dyn(object)"}, Document{"name": "priorObject", "expression": "dyn(oldObject)"}}
+	return len(policy) == 5 && reflect.DeepEqual(policy["matchConstraints"], Document{"resourceRules": rules}) && reflect.DeepEqual(policy["variables"], vars)
 }

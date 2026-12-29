@@ -3,6 +3,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"os"
@@ -52,7 +53,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	defer cancel()
 	evidence, err := manifests.CheckCandidate(ctx, cache, manifests.AcquireNative, manifests.ExecuteNative)
 	if len(evidence.States) > 0 {
-		fmt.Fprintf(stderr, "offline previews checked: %d, bootstrap resources: %d, activation: %s\n", len(evidence.States), evidence.Bootstrap.Resources, evidence.Activation)
+		if raw, encodeErr := json.Marshal(evidence, json.Deterministic(true)); encodeErr == nil {
+			fmt.Fprintf(stderr, "partial offline measurements %s\n", raw)
+		}
 	}
 	if err != nil {
 		if err == manifests.ErrIncomplete {
