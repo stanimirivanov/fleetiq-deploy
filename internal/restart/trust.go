@@ -101,9 +101,14 @@ func (u startup) trust(ctx context.Context, mode, token string, out io.Writer) e
 		if token != plan.token {
 			return trustRefused
 		}
+	default:
+		return ErrUsage
 	}
 	data, e := durable.Read(u.instanceLock, caFile, int64(len(plan.ca)))
 	if e != nil || !bytes.Equal(data, plan.ca) {
+		if mode == "--recover" {
+			return trustRefused
+		}
 		return trustPending
 	}
 	_, e = fmt.Fprintf(out, "Observed %s with public CA SHA256 %s and verified HTTPS readiness. Host trust unchanged.\n", caFile, plan.fingerprint)
