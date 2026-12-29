@@ -106,6 +106,9 @@ func (s *site) initPlan(ctx context.Context, template []byte) (dockerIdentity, s
 	if e != nil || !s.emptyProject(ctx, d.Host) || ctx.Err() != nil {
 		return d, "", initRefused
 	}
+	return s.initIdentity(d, root, template)
+}
+func (s *site) initIdentity(d dockerIdentity, root string, template []byte) (dockerIdentity, string, error) {
 	b, e := json.Marshal([]any{"init-v1", s.dir, root, d, sum(template), composeSHA})
 	return d, sum(b), e
 }
@@ -204,13 +207,21 @@ func (s *site) publish(ctx context.Context, d dockerIdentity, template []byte, p
 
 // Only the private receipt carries a fingerprint of the original file set.
 func initProof(dir, plan string) ([]byte, error) {
+	original, e := fileProof(dir, plan, "owner.json", "config.json", "database-password", "oidc-client-secret")
+	if e != nil {
+		return nil, e
+	}
+	immutable, e := fileProof(dir, plan, "owner.json", "database-password")
+	return append(original, immutable...), e
+}
+func fileProof(dir, plan string, names ...string) ([]byte, error) {
 	inode, e := directoryID(dir)
 	info, err := os.Lstat(dir)
 	if e != nil || err != nil || info.Mode().Perm() != 0700 {
 		return nil, initRefused
 	}
 	inputs := []string{plan, inode}
-	for _, name := range []string{"owner.json", "config.json", "database-password", "oidc-client-secret"} {
+	for _, name := range names {
 		b, id := read(filepath.Join(dir, name))
 		if len(b) == 0 || id == "" {
 			return nil, initRefused
@@ -240,5 +251,5 @@ func intact(h *lock.Handle, dir, plan string) bool {
 	}
 	receipt, e := durable.Read(h, initReceipt, 128)
 	proof, err := initProof(dir, plan)
-	return e == nil && err == nil && bytes.Equal(receipt, proof)
+	return e == nil && err == nil && (bytes.Equal(receipt, proof) || bytes.Equal(receipt, proof[:64]))
 }

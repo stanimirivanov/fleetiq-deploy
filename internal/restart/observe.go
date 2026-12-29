@@ -54,6 +54,10 @@ func (s *site) observe(ctx context.Context) (snapshot, error) {
 	if e != nil {
 		return snap, refused
 	}
+	return s.observeBase(ctx, p, "")
+}
+func (s *site) observeBase(ctx context.Context, p selection, postgresID string) (snapshot, error) {
+	var snap snapshot
 	o := p.Owner
 	target, e := s.dockerTarget(ctx, o.Context)
 	if e != nil || target.Context != o.Context || target.Daemon != o.Daemon {
@@ -138,7 +142,7 @@ func (s *site) observe(ctx context.Context) (snapshot, error) {
 		snap.Starts[i] = r.State.StartedAt
 		ref := []string{p.Lock.Images.Postgres, p.Images.Backend, p.Images.Edge}[i]
 		image := inspect("image", ref)
-		if !imageID.MatchString(r.Image) || image.ID != r.Image || r.Config.Image != ref {
+		if i == 0 && postgresID != "" && r.Image != postgresID || !imageID.MatchString(r.Image) || image.ID != r.Image || r.Config.Image != ref {
 			return snap, refused
 		}
 		if i > 0 {
@@ -153,11 +157,14 @@ func (s *site) observe(ctx context.Context) (snapshot, error) {
 		identity = append(identity, cid, name, r.Image, hashes[name])
 	}
 	raw, e := json.Marshal(identity, json.Deterministic(true))
-	if e != nil || !s.ready(ctx, fmt.Sprint(p.Config.Port), p.CA) {
+	if e != nil || postgresID == "" && !s.ready(ctx, fmt.Sprint(p.Config.Port), p.CA) {
 		return snap, refused
 	}
 	snap.Identity = sum(raw)
 	snap.Target = fmt.Sprintf("%s context=%s daemon=%s https://localhost:%d applied=%s ca=%s", project, o.Context, sum([]byte(o.Daemon)), p.Config.Port, sum(raw), sum(p.CA))
+	if postgresID != "" {
+		snap.Target = project
+	}
 	return snap, nil
 }
 
