@@ -115,6 +115,20 @@ func lifecycle(a []string) bool {
 		return false
 	}
 	if a[0] == "ps" {
+		if strings.HasPrefix(a[len(a)-1], "volume=") {
+			switch a[len(a)-1] {
+			case "volume=" + project + "_database":
+				fmt.Println(ids[0])
+			case "volume=" + project + "_certificates":
+				fmt.Println(ids[2])
+			default:
+				os.Exit(1)
+			}
+			if exists("consumer") {
+				fmt.Println(strings.Repeat("9", 64))
+			}
+			return true
+		}
 		fmt.Println(ids[0], ids[1])
 		if !exists("partial") {
 			fmt.Println(ids[2])
@@ -152,6 +166,19 @@ func lifecycle(a []string) bool {
 		l[prefix+a[0]] = role
 		if a[0] == "network" {
 			o["Id"] = network(role)
+			o["Driver"] = "bridge"
+			peer := ids[0]
+			if role == "application" {
+				peer = ids[2]
+			}
+			members := map[string]struct{}{ids[1]: {}, peer: {}}
+			if exists("endpoint") {
+				members[strings.Repeat("9", 64)] = struct{}{}
+			}
+			if exists("missing") {
+				delete(members, peer)
+			}
+			o["Containers"] = members
 			o["Internal"] = role == "database" && !exists("external")
 		} else {
 			o["Driver"] = "local"

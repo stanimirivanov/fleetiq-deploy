@@ -24,6 +24,7 @@ type mount struct {
 }
 
 type object struct {
+	Containers                                     map[string]struct{}
 	Internal                                       bool
 	ID, Name, CreatedAt, Mountpoint, Driver, Image string
 	Labels                                         labels
@@ -83,6 +84,8 @@ func (s *site) observeBase(ctx context.Context, p selection, postgresID string) 
 	}
 	identity := []any{p, host}
 	networks := map[string]string{}
+	endpoints := map[string]map[string]struct{}{}
+	serviceIDs := map[string]string{}
 	for _, kind := range []string{"volume", "network"} {
 		names := strings.Fields(run(kind, "ls", "--filter", filter, "--format", "{{.Name}}"))
 		slices.Sort(names)
@@ -103,6 +106,10 @@ func (s *site) observeBase(ctx context.Context, p selection, postgresID string) 
 					return snap, refused
 				}
 				networks[name] = r.ID
+				if postgresID != "" && (r.Driver != "bridge" || len(r.Containers) != 2) {
+					return snap, refused
+				}
+				endpoints[name] = r.Containers
 			} else if r.Driver != "local" || r.Mountpoint == "" || r.CreatedAt == "" {
 				return snap, refused
 			}
@@ -143,6 +150,7 @@ func (s *site) observeBase(ctx context.Context, p selection, postgresID string) 
 			return snap, refused
 		}
 		snap.Starts[i] = r.State.StartedAt
+		serviceIDs[name] = cid
 		ref := []string{p.Lock.Images.Postgres, p.Images.Backend, p.Images.Edge}[i]
 		image := inspect("image", ref)
 		if i == 0 && postgresID != "" && r.Image != postgresID || !imageID.MatchString(r.Image) || image.ID != r.Image || r.Config.Image != ref {
@@ -158,6 +166,22 @@ func (s *site) observeBase(ctx context.Context, p selection, postgresID string) 
 			return snap, refused
 		}
 		identity = append(identity, cid, name, r.Image, hashes[name])
+	}
+	// Project filters cannot see unrelated containers attached to owned resources.
+	if postgresID != "" {
+		for role, peer := range map[string]string{"application": "edge", "database": "postgres"} {
+			members := endpoints[project+"_"+role]
+			for _, service := range []string{"backend", peer} {
+				if _, ok := members[serviceIDs[service]]; !ok {
+					return snap, refused
+				}
+			}
+		}
+		for role, consumer := range map[string]string{"certificates": "edge", "database": "postgres"} {
+			if run("ps", "--all", "--quiet", "--no-trunc", "--filter", "volume="+project+"_"+role) != serviceIDs[consumer] {
+				return snap, refused
+			}
+		}
 	}
 	raw, e := json.Marshal(identity, json.Deterministic(true))
 	if e != nil || postgresID == "" && !s.ready(ctx, fmt.Sprint(p.Config.Port), p.CA) {

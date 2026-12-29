@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -233,6 +234,7 @@ func (s *site) inputs() (selection, error) {
 	if e != nil ||
 		u.Scheme != "https" ||
 		u.Hostname() == "" ||
+		!validIssuerPort(u) ||
 		u.User != nil ||
 		strings.ContainsAny(c.OIDC.Issuer, "?#\r\n") ||
 		strings.Contains(strings.ToLower(u.Hostname()), ".invalid") ||
@@ -250,6 +252,14 @@ func (s *site) inputs() (selection, error) {
 	}
 	p.Files = a + b
 	return p, nil
+}
+
+func validIssuerPort(u *url.URL) bool {
+	if u.Port() == "" {
+		return !strings.HasSuffix(u.Host, ":")
+	}
+	port, e := strconv.ParseUint(u.Port(), 10, 16)
+	return e == nil && port > 0
 }
 
 func healthy(ctx context.Context, port string, ca []byte) bool {

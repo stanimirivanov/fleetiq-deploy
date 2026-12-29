@@ -49,6 +49,11 @@ func installedUp(t *testing.T, root, bin string) {
 	write(dir+"oidc-client-secret", "synthetic-private")
 	run(1, "up")
 	write(dir+"init-state.json", receipt)
+	for _, port := range []string{":90000", ":0", ":"} {
+		write(dir+"config.json", strings.Replace(config, "example.org", "example.org"+port, 1))
+		run(1, "up")
+	}
+	write(dir+"config.json", config)
 	preview := run(0, "up")
 	if !strings.Contains(preview, "127.0.0.1:58443") {
 		t.Fatal(preview)
@@ -82,7 +87,7 @@ func installedUp(t *testing.T, root, bin string) {
 	if !strings.Contains(run(1, "restart"), "up unresolved") {
 		t.Fatal("restart not fenced")
 	}
-	for _, fault := range []string{"partial", "unhealthy", "external", "alternate", "overlay", "exposed", "foreign", "oidc"} {
+	for _, fault := range []string{"endpoint", "missing", "consumer", "partial", "unhealthy", "external", "alternate", "overlay", "exposed", "foreign", "oidc"} {
 		write(fault, "")
 		run(1, "up", "--recover", plan)
 		must(os.Remove(root + "/" + fault))
