@@ -55,15 +55,29 @@ func (s *site) observe(ctx context.Context) (snapshot, error) {
 	if e != nil {
 		return snap, refused
 	}
-	return s.observeBase(ctx, p, "")
+	var postgresID string
+	if s.startupEvidence != nil {
+		postgresID = s.startupEvidence.Plan.PostgresID
+	}
+	snap, e = s.inspectBase(ctx, p, postgresID, restarting)
+	if e != nil {
+		return snap, e
+	}
+	if !s.ready(ctx, fmt.Sprint(p.Config.Port), p.CA) {
+		return snap, refused
+	}
+	return snap, nil
 }
 
-// First up pins the local PostgreSQL ID before dispatch. Restart also
-// requires HTTPS readiness using the independently exported CA.
-func (s *site) observeBase(ctx context.Context, p selection, postgresID string) (snapshot, error) {
-	return s.inspectBase(ctx, p, postgresID, false)
-}
-func (s *site) inspectBase(ctx context.Context, p selection, postgresID string, stopping bool) (snapshot, error) {
+type inspection int
+
+const (
+	running inspection = iota
+	restarting
+	stopping
+)
+
+func (s *site) inspectBase(ctx context.Context, p selection, postgresID string, mode inspection) (snapshot, error) {
 	var snap snapshot
 	o := p.Owner
 	target, e := s.dockerTarget(ctx, o.Context)
@@ -109,7 +123,7 @@ func (s *site) inspectBase(ctx context.Context, p selection, postgresID string, 
 					return snap, refused
 				}
 				networks[name] = r.ID
-				if postgresID != "" && (r.Driver != "bridge" || len(r.Containers) != 2) {
+				if r.Driver != "bridge" || len(r.Containers) != 2 {
 					return snap, refused
 				}
 				endpoints[name] = r.Containers
@@ -149,10 +163,10 @@ func (s *site) inspectBase(ctx context.Context, p selection, postgresID string, 
 			r.State.StartedAt.IsZero() {
 			return snap, refused
 		}
-		if !stopping && r.State.Health.Status == "starting" {
+		if mode != stopping && r.State.Health.Status == "starting" {
 			return snap, starting
 		}
-		if !stopping && r.State.Health.Status != "healthy" {
+		if mode != stopping && r.State.Health.Status != "healthy" {
 			return snap, refused
 		}
 		snap.Starts[i] = r.State.StartedAt
@@ -174,28 +188,43 @@ func (s *site) inspectBase(ctx context.Context, p selection, postgresID string, 
 		identity = append(identity, cid, name, r.Image, hashes[name])
 	}
 	// Project filters cannot see unrelated containers attached to owned resources.
-	if postgresID != "" {
-		for role, peer := range map[string]string{"application": "edge", "database": "postgres"} {
-			members := endpoints[project+"_"+role]
-			for _, service := range []string{"backend", peer} {
-				if _, ok := members[serviceIDs[service]]; !ok {
-					return snap, refused
-				}
-			}
-		}
-		for role, consumer := range map[string]string{"certificates": "edge", "database": "postgres"} {
-			if run("ps", "--all", "--quiet", "--no-trunc", "--filter", "volume="+project+"_"+role) != serviceIDs[consumer] {
+	for role, peer := range map[string]string{"application": "edge", "database": "postgres"} {
+		members := endpoints[project+"_"+role]
+		for _, service := range []string{"backend", peer} {
+			if _, ok := members[serviceIDs[service]]; !ok {
 				return snap, refused
 			}
 		}
 	}
+	for role, consumer := range map[string]string{"certificates": "edge", "database": "postgres"} {
+		if run("ps", "--all", "--quiet", "--no-trunc", "--filter", "volume="+project+"_"+role) != serviceIDs[consumer] {
+			return snap, refused
+		}
+	}
+	if mode == restarting && s.startupEvidence != nil {
+		// Startup precedes CA export. Compare its exact identity, then bind
+		// the public CA separately in the existing restart approval.
+		base := p
+		base.CA = nil
+		identity[0] = base
+		raw, err := json.Marshal(identity, json.Deterministic(true))
+		if err != nil || sum(raw) != s.startupEvidence.Original.Identity {
+			return snap, refused
+		}
+		for i, start := range snap.Starts {
+			if start.Before(s.startupEvidence.Original.Starts[i]) {
+				return snap, refused
+			}
+		}
+		identity[0] = p
+	}
 	raw, e := json.Marshal(identity, json.Deterministic(true))
-	if e != nil || postgresID == "" && !s.ready(ctx, fmt.Sprint(p.Config.Port), p.CA) {
+	if e != nil {
 		return snap, refused
 	}
 	snap.Identity = sum(raw)
 	snap.Target = fmt.Sprintf("%s context=%s daemon=%s https://localhost:%d applied=%s ca=%s", project, o.Context, sum([]byte(o.Daemon)), p.Config.Port, sum(raw), sum(p.CA))
-	if postgresID != "" {
+	if mode != restarting {
 		snap.Target = project
 		snap.edgeID = serviceIDs["edge"]
 	}

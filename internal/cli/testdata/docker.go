@@ -221,6 +221,9 @@ func lifecycle(a []string) bool {
 		start := "2026-01-02T03:04:05Z"
 		if exists("restarted") {
 			start = "2026-01-03T03:04:05Z"
+			if calls, _ := os.ReadFile("restarted"); string(calls) == "rr" {
+				start = "2026-01-05T03:04:05Z"
+			}
 			if i == 2 && exists("drift") {
 				start = "2026-01-04T03:04:05Z"
 			}
@@ -308,7 +311,14 @@ func compose(a []string) {
 			os.Exit(1)
 		}
 	case "restart --no-deps postgres backend edge":
-		must(os.WriteFile("restarted", nil, 0600))
+		f, e := os.OpenFile("restarted", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+		must(e)
+		_, e = f.WriteString("r")
+		must(e)
+		must(f.Close())
+		if exists("lost") {
+			os.Exit(1)
+		}
 	case "config --format json":
 		fmt.Println(`{"name":"fleetiq-dev-fresh"}`)
 	case "config --hash *":

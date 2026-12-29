@@ -183,7 +183,7 @@ func (u startup) start(ctx context.Context, mode, token string, out io.Writer) e
 			return upPending
 		}
 	}
-	snap, e := u.observeBase(ctx, p.selection, p.PostgresID)
+	snap, e := u.inspectBase(ctx, p.selection, p.PostgresID, running)
 	if e != nil {
 		return upPending
 	}
@@ -206,14 +206,4 @@ func (u startup) start(ctx context.Context, mode, token string, out io.Writer) e
 	}
 	_, e = fmt.Fprintln(out, "observed healthy base containers", snap.Target, token, "CA export and HTTPS verification pending")
 	return e
-}
-
-func upResolved(h *lock.Handle, dir string) bool {
-	intent, e := durable.Read(h, upIntent, 64)
-	if errors.Is(e, os.ErrNotExist) {
-		_, e = os.Lstat(dir + "/" + upResult)
-		return os.IsNotExist(e)
-	}
-	result, err := durable.Read(h, upResult, 128)
-	return e == nil && err == nil && digest.Match(intent) && len(result) == 128 && bytes.Equal(intent, result[:64]) && digest.Match(result[64:])
 }
