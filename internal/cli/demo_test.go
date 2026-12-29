@@ -49,6 +49,10 @@ func demoInputs(t *testing.T, root, bin string) {
 		return string(b)
 	}
 	write := func(name, value string) { t.Helper(); must(os.WriteFile(root+"/"+name, []byte(value), 0600)) }
+	must(os.Mkdir(root+"/local/demo", 0700))
+	identity, e := os.ReadFile("../../local/demo/identity.yaml")
+	must(e)
+	write("local/demo/identity.yaml", string(identity))
 	calls := read("calls")
 	first := run(0, private)
 	_, token, ok := strings.Cut(strings.TrimSpace(first), "--check ")
@@ -56,6 +60,32 @@ func demoInputs(t *testing.T, root, bin string) {
 		t.Fatal(first)
 	}
 	check := func(code int) { t.Helper(); run(code, private, "--check", token) }
+	const topology = "local/demo/identity.yaml"
+	for _, part := range []string{"schemaVersion: 1", "issuer.fleetiq", "58443", "/auth/callback"} {
+		write(topology, strings.Replace(string(identity), part, "private-canary", 1))
+		run(1, private)
+		check(1)
+		write(topology, string(identity))
+		check(0)
+	}
+	for _, name := range []string{"local/demo/identity.yaml", "local/Caddyfile"} {
+		saved := read(name)
+		must(os.Rename(root+"/"+name, root+"/"+name+".saved"))
+		run(1, private)
+		must(os.Symlink(root+"/"+name+".saved", root+"/"+name))
+		check(1)
+		must(os.Rename(root+"/"+name+".saved", root+"/"+name))
+		write(name, saved+"# private-canary\n")
+		run(1, private)
+		check(1)
+		write(name, saved)
+		check(0)
+	}
+	const public = "issuer https://issuer.fleetiq.test:59443 browser https://fleet.fleetiq.test:58443 callback https://fleet.fleetiq.test:58443/api/v1/auth/callback " +
+		"identity b3a85794b29266e1014eb596e02971c1d1bd5c5fd89a1000b581831c0bb62d12 caddy 01b640c7c4fd1717e756f5f72650ac1cdbb81485afd96aeeb98a967ee28639fe --check "
+	if !strings.Contains(first, public+token) {
+		t.Fatal(first)
+	}
 	result := root + "/.local/build-result"
 	must(os.Rename(result, result+".saved"))
 	run(1, private)
