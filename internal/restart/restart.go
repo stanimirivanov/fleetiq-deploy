@@ -29,11 +29,12 @@ var (
 const journal = "restart-state.json"
 
 type snapshot struct {
-	volumes  string
-	edgeID   string // Already bound by Identity. Keep the serialized #233 snapshot unchanged.
-	Identity string
-	Target   string
-	Starts   [3]time.Time
+	Volumes   string    `json:",omitzero"`
+	Resources [5]string `json:",omitzero"`
+	edgeID    string    // Already bound by Identity. Keep the serialized #233 snapshot unchanged.
+	Identity  string
+	Target    string
+	Starts    [3]time.Time
 }
 
 type record struct {
@@ -114,7 +115,11 @@ func Run(ctx context.Context, action string, args []string, out io.Writer) error
 		return refused
 	}
 	defer site.close()
-	if _, err := os.Lstat(dir + "/" + downIntent); !errors.Is(err, os.ErrNotExist) {
+	u := startup{builder: builder{site: site}, instanceLock: h}
+	if !u.historyFor(false) {
+		return upPending
+	}
+	if _, err := os.Lstat(dir + "/" + site.file(downIntent)); !errors.Is(err, os.ErrNotExist) {
 		return downPending
 	}
 	// Only pre-Go installations lack all lifecycle evidence. Never adopt
@@ -123,7 +128,6 @@ func Run(ctx context.Context, action string, args []string, out io.Writer) error
 		if _, err := os.Lstat(filepath.Join(dir, name)); errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		u := startup{builder: builder{site: site}, instanceLock: h}
 		a, err := u.appliedBase(ctx, forRestart)
 		if err != nil {
 			return upPending
@@ -131,12 +135,12 @@ func Run(ctx context.Context, action string, args []string, out io.Writer) error
 		site.startupEvidence = &a
 		break
 	}
-	return operate(ctx, h, site, mode, token, out)
+	return operate(ctx, h, site, site.file(journal), mode, token, out)
 }
 
-func operate(ctx context.Context, h *lock.Handle, t target, mode, token string, out io.Writer) error {
+func operate(ctx context.Context, h *lock.Handle, t target, name, mode, token string, out io.Writer) error {
 	var r record
-	data, e := durable.Read(h, journal, 4096)
+	data, e := durable.Read(h, name, 4096)
 	if e == nil {
 		if json.Unmarshal(data, &r, json.RejectUnknownMembers(true)) != nil || !digest.MatchString(r.Before.Identity) {
 			return pending
@@ -169,7 +173,7 @@ func operate(ctx context.Context, h *lock.Handle, t target, mode, token string, 
 			return refused
 		}
 		r = record{Before: before}
-		if save(h, r) != nil || t.restart(ctx) != nil {
+		if save(h, name, r) != nil || t.restart(ctx) != nil {
 			return pending
 		}
 	}
@@ -186,17 +190,17 @@ func operate(ctx context.Context, h *lock.Handle, t target, mode, token string, 
 		return pending
 	}
 	r.Complete = true
-	if save(h, r) != nil {
+	if save(h, name, r) != nil {
 		return pending
 	}
 	_, e = fmt.Fprintf(out, "observed restart %s healthy, database volume and CA retained\n", token)
 	return e
 }
 
-func save(h *lock.Handle, r record) error {
+func save(h *lock.Handle, name string, r record) error {
 	data, e := json.Marshal(r)
 	if e != nil {
 		return e
 	}
-	return durable.ReplaceLocked(h, journal, data)
+	return durable.ReplaceLocked(h, name, data)
 }

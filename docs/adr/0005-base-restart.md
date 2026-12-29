@@ -162,3 +162,25 @@ Go receipts without the original snapshot remain blocked. Never reconstruct
 that snapshot from current resources. Only installations without any Go
 init or startup records retain the legacy applied recipe path. Their first
 preview binds current identities without establishing startup continuity.
+
+## Addendum · retained startup under #123
+
+[Installed retained up](../operations/local-installation.md#installed-retained-up-candidate)
+uses the same locks and exclusive custody as first up. Record individual
+resource IDs and volume metadata in new startup snapshots. Preserve the
+old digest format when absent. Existing completed snapshots still support
+restart and down, but cannot establish individual ID freshness for reuse.
+Older completed results also lack the new snapshot fields for up recovery
+and CA export. Preserve them for manual review without reconstructing IDs.
+
+After observing down, bind the original records, restart journal when
+present, removal intent and exported CA in a create-once result. Chain
+each new plan to that result. Keep separate numbered recipes, intents,
+observations and restart journals under the instance lock. Bound history
+to 16 startups including first up. Reject gaps, excess entries and partial
+state. No automatic compaction, migration or cleanup.
+
+Require the exported CA before reuse and verify HTTPS after startup.
+Volume metadata cannot prove data integrity. Docker provides no atomic
+reservation between inspection and Compose. Keep the existing live,
+second-operator and caller retirement gates.

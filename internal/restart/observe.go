@@ -132,7 +132,7 @@ func (s *site) inspectBase(ctx context.Context, p selection, postgresID string, 
 			}
 			identity = append(identity, r.ID, r.CreatedAt, r.Mountpoint)
 			if kind == "volume" {
-				snap.volumes += volumeProof(r)
+				snap.Volumes += volumeProof(r)
 			}
 		}
 	}
@@ -225,6 +225,7 @@ func (s *site) inspectBase(ctx context.Context, p selection, postgresID string, 
 	snap.Identity = sum(raw)
 	snap.Target = fmt.Sprintf("%s context=%s daemon=%s https://localhost:%d applied=%s ca=%s", project, o.Context, sum([]byte(o.Daemon)), p.Config.Port, sum(raw), sum(p.CA))
 	if mode != restarting {
+		snap.Resources = [5]string{serviceIDs["postgres"], serviceIDs["backend"], serviceIDs["edge"], networks[project+"_application"], networks[project+"_database"]}
 		snap.Target = project
 		snap.edgeID = serviceIDs["edge"]
 	}

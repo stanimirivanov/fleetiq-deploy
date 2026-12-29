@@ -97,7 +97,7 @@ func build(ctx context.Context, args []string, out io.Writer) error {
 		return buildRefused
 	}
 	instances := dir + "/instances"
-	entries, e := os.ReadDir(instances)
+	entries, e := limitedEntries(instances, 128)
 	if e != nil && !os.IsNotExist(e) {
 		return buildRefused
 	}
@@ -116,6 +116,9 @@ func build(ctx context.Context, args []string, out io.Writer) error {
 			return buildRefused
 		}
 		defer l.Close()
+		if _, e := os.Lstat(instances + "/" + entry.Name() + "/" + cycleFile(1, upIntent)); !os.IsNotExist(e) {
+			return buildRefused
+		}
 		if _, e := os.Lstat(instances + "/" + entry.Name() + "/" + journal); !os.IsNotExist(e) {
 			return buildRefused
 		}

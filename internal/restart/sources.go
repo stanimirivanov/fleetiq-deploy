@@ -228,7 +228,7 @@ func (g sourceGit) observeSources(ctx context.Context, p sourcePlan) (sourceRece
 		return r, sourceInterrupted
 	}
 	defer l.Close()
-	if entries, e := os.ReadDir(stage); e != nil || len(entries) != 1 {
+	if entries, e := limitedEntries(stage, 1); e != nil || len(entries) != 1 {
 		return r, sourceInterrupted
 	}
 	b, e := durable.Read(l, "receipt", 8192)

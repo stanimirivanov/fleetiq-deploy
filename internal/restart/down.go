@@ -27,14 +27,14 @@ type appliedBase struct {
 	Original snapshot
 }
 
-func (u startup) saveApplied(p startupPlan, s snapshot) bool {
+func (u startup) verifyApplied(p startupPlan, s snapshot, create bool) bool {
 	raw, e := json.Marshal(appliedBase{p, s}, json.Deterministic(true))
 	if e != nil || len(raw) > 8<<20 {
 		return false
 	}
-	prior, e := durable.Read(u.instanceLock, appliedState, 8<<20)
-	if errors.Is(e, os.ErrNotExist) {
-		return durable.CreateOnce(u.instanceLock, appliedState, raw) == nil
+	prior, e := durable.Read(u.instanceLock, u.file(appliedState), 8<<20)
+	if create && errors.Is(e, os.ErrNotExist) {
+		return durable.CreateOnce(u.instanceLock, u.file(appliedState), raw) == nil
 	}
 	return e == nil && bytes.Equal(prior, raw)
 }
@@ -49,7 +49,7 @@ const (
 
 func (u startup) appliedBase(ctx context.Context, use evidenceUse) (appliedBase, error) {
 	var a appliedBase
-	raw, e := durable.Read(u.instanceLock, appliedState, 8<<20)
+	raw, e := durable.Read(u.instanceLock, u.file(appliedState), 8<<20)
 	if e != nil || json.Unmarshal(raw, &a, json.RejectUnknownMembers(true)) != nil {
 		return a, downRefused
 	}
@@ -57,23 +57,23 @@ func (u startup) appliedBase(ctx context.Context, use evidenceUse) (appliedBase,
 	token := p.Token
 	p.Token = ""
 	data, e := json.Marshal(p, json.Deterministic(true))
-	if e != nil || sum(data) != token {
+	if e != nil || sum(data) != token || p.Previous != u.previous {
 		return a, downRefused
 	}
 	p.Token = token
-	result, e := durable.Read(u.instanceLock, upResult, 128)
+	result, e := durable.Read(u.instanceLock, u.file(upResult), 128)
 	if e != nil || string(result) != token+a.Original.token() {
 		return a, downRefused
 	}
-	extra := []string{caFile, journal}
+	extra := []string{caFile, u.file(journal)}
 	if use == forDownRecovery {
-		extra = append(extra, downIntent)
+		extra = append(extra, u.file(downIntent), u.file(downResult))
 	}
 	if !u.state(p, true, extra...) {
 		return a, downRefused
 	}
 	// Restart validates the journal in operate, including its pending recovery path.
-	if raw, e := durable.Read(u.instanceLock, journal, 4096); use != forRestart && !errors.Is(e, os.ErrNotExist) {
+	if raw, e := durable.Read(u.instanceLock, u.file(journal), 4096); use != forRestart && !errors.Is(e, os.ErrNotExist) {
 		var r record
 		if e != nil || json.Unmarshal(raw, &r, json.RejectUnknownMembers(true)) != nil || !r.Complete || !digest.MatchString(r.Before.Identity) {
 			return a, downRefused
@@ -100,8 +100,17 @@ func volumeProof(r object) string {
 }
 
 type removal struct {
+	CA                                          string `json:",omitzero"`
 	Startup, Original, Observed, Volumes, Owner string
 	Target                                      dockerIdentity
+}
+
+func (u startup) exportDigest() (string, error) {
+	data, e := durable.Read(u.instanceLock, caFile, 64<<10)
+	if errors.Is(e, os.ErrNotExist) {
+		return "", nil
+	}
+	return sum(data), e
 }
 
 func (u startup) removal(ctx context.Context) (removal, error) {
@@ -114,12 +123,16 @@ func (u startup) removal(ctx context.Context) (removal, error) {
 	if e != nil || s.Identity != a.Original.Identity || s.Target != a.Original.Target {
 		return removal{}, downRefused
 	}
-	return removal{p.Token, a.Original.token(), s.token(), s.volumes, p.Owner.ID, p.Target}, nil
+	ca, err := u.exportDigest()
+	if err != nil {
+		return removal{}, downRefused
+	}
+	return removal{ca, p.Token, a.Original.token(), s.token(), s.Volumes, p.Owner.ID, p.Target}, nil
 }
 
 func (u startup) down(ctx context.Context, mode, token string, out io.Writer) error {
 	if mode != "--recover" {
-		if _, err := os.Lstat(u.dir + "/" + downIntent); !errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(u.dir + "/" + u.file(downIntent)); !errors.Is(err, os.ErrNotExist) {
 			return downPending
 		}
 		r, e := u.removal(ctx)
@@ -141,7 +154,7 @@ func (u startup) down(ctx context.Context, mode, token string, out io.Writer) er
 		if e != nil || again != r || ctx.Err() != nil {
 			return downRefused
 		}
-		if durable.CreateOnce(u.instanceLock, downIntent, raw) != nil {
+		if durable.CreateOnce(u.instanceLock, u.file(downIntent), raw) != nil {
 			return downPending
 		}
 		if _, e = u.base(ctx, "down"); e != nil {
@@ -152,9 +165,13 @@ func (u startup) down(ctx context.Context, mode, token string, out io.Writer) er
 	if e != nil {
 		return downPending
 	}
-	raw, e := durable.Read(u.instanceLock, downIntent, 4096)
+	raw, e := durable.Read(u.instanceLock, u.file(downIntent), 4096)
 	var r removal
 	if e != nil || sum(raw) != token || json.Unmarshal(raw, &r, json.RejectUnknownMembers(true)) != nil || r.Startup != a.Plan.Token || r.Original != a.Original.token() || !u.retained(ctx, a.Plan, r.Volumes) || ctx.Err() != nil {
+		return downPending
+	}
+	ca, err := u.exportDigest()
+	if err != nil || a.Original.Volumes != "" && ca != r.CA || !u.finishDown() {
 		return downPending
 	}
 	_, e = fmt.Fprintln(out, "observed base removal with database and certificates volumes retained", token)

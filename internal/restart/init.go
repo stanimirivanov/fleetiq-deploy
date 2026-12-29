@@ -71,6 +71,9 @@ func (s *site) parents(create bool) error {
 // Check both labelled leftovers and collisions without Compose labels.
 // A failed inventory is never equivalent to an empty one.
 func (s *site) emptyProject(ctx context.Context, host string) bool {
+	return s.freeNames(ctx, host, false)
+}
+func (s *site) freeNames(ctx context.Context, host string, retained bool) bool {
 	project := "fleetiq-dev-" + s.name
 	for _, kind := range []string{"container", "network", "volume"} {
 		args := []string{"--host", host, kind, "ls"}
@@ -79,15 +82,20 @@ func (s *site) emptyProject(ctx context.Context, host string) bool {
 			args = append(args, "--all")
 			format = "{{.Names}}"
 		}
-		b, e := s.call(ctx, s.docker, nil, append(args, "--filter", "label="+prefix+"project="+project, "--quiet")...)
-		if e != nil || len(bytes.TrimSpace(b)) != 0 {
-			return false
+		if !retained {
+			b, e := s.call(ctx, s.docker, nil, append(args, "--filter", "label="+prefix+"project="+project, "--quiet")...)
+			if e != nil || len(bytes.TrimSpace(b)) != 0 {
+				return false
+			}
 		}
-		b, e = s.call(ctx, s.docker, nil, append(args, "--format", format)...)
+		b, e := s.call(ctx, s.docker, nil, append(args, "--format", format)...)
 		if e != nil {
 			return false
 		}
 		for _, name := range strings.Fields(string(b)) {
+			if retained && kind == "volume" && (name == project+"_database" || name == project+"_certificates") {
+				continue
+			}
 			if name == project || strings.HasPrefix(name, project+"_") || strings.HasPrefix(name, project+"-") {
 				return false
 			}
@@ -247,7 +255,7 @@ func (s *site) recoverInit(ctx context.Context, plan string) error {
 
 // Refuse any additional state, including unresolved restart records.
 func intact(h *lock.Handle, dir, plan string) bool {
-	entries, e := os.ReadDir(dir)
+	entries, e := limitedEntries(dir, 5)
 	if e != nil || len(entries) != 5 {
 		return false
 	}

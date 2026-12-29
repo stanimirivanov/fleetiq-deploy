@@ -10,6 +10,15 @@ import (
 )
 
 func main() {
+	starts, _ := os.ReadFile("started")
+	generation = len(starts)/2 - 1
+	if generation > 0 {
+		for i := range ids {
+			if i != 0 || !exists("old-service") {
+				ids[i] = strings.Repeat(fmt.Sprint(3*generation+i+1), 64)
+			}
+		}
+	}
 	a := os.Args[1:]
 	if a[0] == "--project-name" {
 		compose(a)
@@ -100,6 +109,7 @@ func exists(path string) bool { _, e := os.Stat(path); return e == nil }
 const project = "fleetiq-dev-fresh"
 const prefix = "com.docker.compose."
 
+var generation int
 var ids = []string{strings.Repeat("1", 64), strings.Repeat("2", 64), strings.Repeat("3", 64)}
 
 func output(v any) { b, e := json.Marshal(v); must(e); fmt.Println(string(b)) }
@@ -155,6 +165,12 @@ func lifecycle(a []string) bool {
 		return true
 	}
 	if a[1] == "ls" {
+		if exists("stopped") && !slices.Contains(a, "--filter") && exists("collision-"+a[0]) {
+			fmt.Println(project + "-other")
+		}
+		if a[0] == "container" {
+			return true
+		}
 		if exists("stopped") && a[0] == "network" && !exists("leftover") {
 			return true
 		}
@@ -221,6 +237,9 @@ func lifecycle(a []string) bool {
 		start := "2026-01-02T03:04:05Z"
 		if exists("restarted") {
 			start = "2026-01-03T03:04:05Z"
+			if calls, _ := os.ReadFile("restarted"); len(calls) > 2 {
+				start = "2026-01-06T03:04:05Z"
+			}
 			if calls, _ := os.ReadFile("restarted"); string(calls) == "rr" {
 				start = "2026-01-05T03:04:05Z"
 			}
@@ -286,7 +305,12 @@ func lifecycle(a []string) bool {
 	output([]any{o})
 	return true
 }
-func network(role string) string { return strings.Repeat(role[:1], 64) }
+func network(role string) string {
+	if generation > 0 && !(role == "database" && exists("old-network")) {
+		return strings.Repeat(role[:1], 63) + fmt.Sprint(generation)
+	}
+	return strings.Repeat(role[:1], 64)
+}
 func compose(a []string) {
 	if a[1] != project || os.Getenv("DOCKER_HOST") != "unix:///fixture.sock" {
 		os.Exit(1)
@@ -324,6 +348,9 @@ func compose(a []string) {
 	case "config --hash *":
 		fmt.Println("postgres", ids[0], "backend", ids[1], "edge", ids[2])
 	case "up --detach --wait --wait-timeout 180 --no-build --pull never --no-recreate postgres backend edge":
+		if exists("stopped") {
+			must(os.Remove("stopped"))
+		}
 		if !exists(".local/instances/fresh/applied-compose.json") {
 			os.Exit(1)
 		}
