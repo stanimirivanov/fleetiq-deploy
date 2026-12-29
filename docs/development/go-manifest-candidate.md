@@ -22,16 +22,17 @@ An explicit `--tools-dir ABSOLUTE_PATH` chooses a different staged cache. The
 verification route does not acquire remote assets or activate resources. It uses
 D1's all-or-nothing verified snapshots, with a 256 MiB per-binary, 16 MiB per-schema
 and 1 GiB aggregate cap. The selected Linux amd64 declaration contains four tools
-and twenty schemas. The D1 adapter must validate cache-root custody and reverify
+and twenty schemas. The D1 adapter validates cache-root custody and reverifies
 every selected member on every invocation, regardless of earlier success.
 
 After verification, `OpenToolset` copies snapshots to private absolute execution
 paths and checks schema references before any version probe. Version arguments
-are pinned. D2 must enforce each invocation's 120-second and 16 MiB output caps,
+are pinned. D2 enforces each invocation's 120-second and 16 MiB output caps,
 process-group cleanup, cancellation, strict JSON decoding and redacted errors.
 A parent deadline covers the complete operation. No ambient credentials, PATH
-fallback, plugin search or remote schema location is supplied. D1 and D2 must be
-reviewed together at the same immutable module revision as the other consumers.
+fallback, plugin search or remote schema location is supplied. D1 and D2 were
+reviewed together in SDK PR #41. The module uses commit
+`10c86200e4caa3615b39563f412339d7c0f9a387`.
 
 The preview renderer stages the two existing charts and exact local compositions,
 requests real Helm lint/template, Kustomize and Kubeconform operations, and
@@ -44,6 +45,23 @@ establish full manifest qualification.
 The preview policy counts whole millicores and MiB, checks both worker roles
 and reads the Alertmanager image from the existing product lock. It refuses
 external chart references before rendering and ambiguous JSON before use.
+
+## Offline qualification
+
+Download the public URLs from `tools/manifests/tools.lock.json` into a separate
+source directory. Name archives after the tool key and schema sources after
+`file`, including both unmodified CRD YAML sources. Stage to a new directory
+under a trusted parent. The staging command verifies archive and executable
+digests and both CRD and extracted schema digests.
+
+```sh
+export GOWORK=off GOPROXY=off GOTOOLCHAIN=local
+go run ./cmd/stage-manifests "$SOURCES" "$CACHE"
+FLEETIQ_MANIFEST_TOOLS="$CACHE" go test -tags=native -count=1 -v ./internal/manifests
+```
+
+Use absolute paths. The native tests require the staged cache and mutate
+only private copies. The candidate reports partial progress on stderr.
 
 ## Gate migration
 
@@ -61,7 +79,7 @@ frozen implementations remain migration evidence during this hold. For cutover:
   candidate. The current preview data bundle excludes the scripted projection-reader template and its
   recovery executable and refuses nonempty projection selections. The chart's projection-specific render must be ported
   before claiming that fixture's coverage.
-- Connect the reviewed D1 and D2 adapters at the `CheckCandidate` entry point.
+- Retain the D1 and D2 adapters at the `CheckCandidate` entry point.
   Add native valid and refusal fixtures from the existing inventory, including
   warm alterations, links, schema references, no missed render, version mismatch,
   no redacted diagnostic leakage, and temporary cleanup. Repeat with the installed
@@ -93,7 +111,7 @@ conditions. Only the manifest sensor is in #217's scope.
 | acceptance | All checks enumerated by the existing acceptance catalogue, with complete unchanged-source evidence |
 
 The existing pull-request workflow triggers legacy interpreter tooling even for
-this Go-only change. The required-check transition is an owner decision. Keep
+this Go-only change. Preserve the required checks. Keep
 the PR unopened until the equivalent checks and their invocation path are
 reviewed. A draft PR would also trigger that workflow. Missing native inputs or
 unrun cases remain incomplete qualification. Do not publish, deploy, activate

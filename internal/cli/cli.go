@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/stanimirivanov/fleetiq-deploy/internal/manifests"
 )
@@ -14,11 +15,11 @@ import (
 const help = `Usage: fleetiq-deploy verify manifests [--tools-dir ABSOLUTE_PATH]
 
 Offline manifest qualification candidate. Full verification is unavailable
-until shared input custody, bounded execution and every product gate are qualified.
+until every product gate is qualified.
 `
 
 // Run adapts the installed entry point to the manifest qualification gate. Until
-// the shared integration and remaining product checks are complete, the command
+// the remaining product checks are complete, the command
 // refuses rather than producing a misleading successful receipt.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	switch {
@@ -47,9 +48,18 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			cache = filepath.Join(filepath.Dir(executable), "manifest-tools")
 		}
 	}
-	_, err := manifests.CheckCandidate(ctx, cache, nil, nil)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	evidence, err := manifests.CheckCandidate(ctx, cache, manifests.AcquireNative, manifests.ExecuteNative)
+	if len(evidence.States) > 0 {
+		fmt.Fprintf(stderr, "offline previews checked: %d, bootstrap resources: %d, activation: %s\n", len(evidence.States), evidence.Bootstrap.Resources, evidence.Activation)
+	}
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		if err == manifests.ErrIncomplete {
+			fmt.Fprintln(stderr, err)
+		} else {
+			fmt.Fprintln(stderr, "manifest verification incomplete", err)
+		}
 		return 1
 	}
 	fmt.Fprintln(stderr, "manifest verification incomplete: full gate unavailable")

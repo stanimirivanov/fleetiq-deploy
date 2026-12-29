@@ -100,5 +100,5 @@ func CheckCandidate(ctx context.Context, cache string, acquire AcquireInputs, ex
 		}
 		result.States = append(result.States, PreviewMeasurement{PreviewState: state, Resources: len(resources), Schemas: count})
 	}
-	return result, errors.Join(ErrIncomplete, errors.New("remaining product manifest policy and qualification cases pending"))
+	return result, ErrIncomplete
 }
