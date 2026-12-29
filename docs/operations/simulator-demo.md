@@ -24,8 +24,9 @@ Compare the displayed project, context, socket, daemon fingerprint, reviewed
 reference and local image ID. Substitute the first output's digest for SHA256.
 Both calls only inspect. Neither creates identity, pulls images nor grants
 execution. A mismatch exits 1. Restore the original selection and repeat the
-check. Investigate existing state without deleting it. A replacement file
-requires a new preview even with identical bytes.
+check. Investigate existing state without deleting it. Preview again after
+any replacement. A changed inode invalidates the digest. A filesystem can
+reuse an inode, so identical bytes at that path can still match.
 
 Keep exclusive control of the checkout, engine, configuration and inputs.
 Use a canonical external path to a single-link 0600 file owned by the caller.
