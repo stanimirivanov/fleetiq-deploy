@@ -23,23 +23,67 @@ func installedArchive(t *testing.T, root string, run func(int, string, ...string
 	const action = "archive-prepare"
 	const settings = `{"endpoint":"https://storage.example/","tenantId":"synthetic-private","bucket":"archive","region":"eu"}`
 	put(dir+"archive.json", settings)
+	run(1, action)
 	for _, key := range []string{"archive-access-key", "archive-secret-key"} {
 		put(dir+key, "synthetic-private")
+		must(os.Chmod(dir+key, 0666))
+		run(1, action)
 		must(os.Chmod(dir+key, 0644))
 	}
+	for _, bad := range []string{"http://storage.example/", "https://user@storage.example", "https://storage.example/sub", "https://storage.example/?q"} {
+		put(dir+"archive.json", strings.Replace(settings, "https://storage.example/", bad, 1))
+		run(1, action)
+	}
+	put(dir+"archive.json", settings)
 	preview := run(0, action)
 	fields := strings.Fields(preview)
 	token := fields[len(fields)-1]
+	put(dir+"archive.json", strings.Replace(settings, "archive", "another", 1))
+	run(1, action, "--execute", token)
+	put(dir+"archive.json", settings)
+	for _, fault := range []string{"replaced", "foreign", "oidc", "changed", "overlay", "consumer", "unhealthy", "endpoint"} {
+		put(root+"/"+fault, "")
+		run(1, action, "--execute", token)
+		must(os.Remove(root + "/" + fault))
+	}
+	if run(0, action) != preview {
+		t.Fatal("preview not restored")
+	}
+	put(dir+"archive-access-key", "synthetic-private-rotated")
+	run(1, action, "--execute", token)
+	journal := dir + "archive-state.json"
+	for _, file := range []string{journal, root + "/archive"} {
+		if _, e := os.Lstat(file); !os.IsNotExist(e) {
+			t.Fatal("premature dispatch")
+		}
+	}
+	fields = strings.Fields(run(0, action))
+	token = fields[len(fields)-1]
 	put(root+"/lost", "")
 	run(1, action, "--execute", token)
 	run(1, action, "--execute", token)
+	for _, other := range []string{"restart", "down", "up", "bootstrap", "analytics-up", "pipeline-up"} {
+		run(1, other)
+	}
+	for _, fault := range []string{"archive-mount", "archive-env", "archive-hash", "archive-start", "archive-peer", "replaced", "oidc", "unhealthy", "endpoint", "foreign", "consumer", "partial"} {
+		put(root+"/"+fault, "")
+		run(1, action, "--recover", token)
+		must(os.Remove(root + "/" + fault))
+	}
 	run(0, action, "--recover", token)
+	put(root+"/archive-swap", "")
+	run(1, action, "--recover", token)
+	must(os.Remove(root + "/archive-swap"))
 	run(0, action, "--recover", token)
-	journal := dir + "archive-state.json"
 	if read(root+"/archive") != "u" || strings.Contains(read(journal), "synthetic-private") {
 		t.Fatal("archive replay or disclosure")
 	}
 	for _, file := range []string{root + "/lost", root + "/archive", journal} {
 		must(os.Remove(file))
 	}
+	// Reset the synthetic project between the lost and clean reply cases.
+	run(0, action, "--execute", token)
+	run(0, action, "--recover", token)
+	must(os.Remove(root + "/archive"))
+	must(os.Remove(journal))
 }

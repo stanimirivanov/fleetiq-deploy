@@ -38,7 +38,11 @@ type archiveConfig struct {
 
 func (c archiveConfig) valid() bool {
 	v, e := url.Parse(c.Endpoint)
-	return e == nil && v.Scheme == "https" && v.Hostname() != "" && v.User == nil && validIssuerPort(v) && (v.EscapedPath() == "" || v.EscapedPath() == "/") && len(c.Endpoint) <= 2048 && !strings.ContainsAny(c.Endpoint, "?#") && !strings.ContainsFunc(c.Endpoint, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) && id.MatchString(c.Tenant) && bucketName.MatchString(c.Bucket) && regionName.MatchString(c.Region)
+	return e == nil && v.Scheme == "https" && v.Hostname() != "" && v.User == nil &&
+		validIssuerPort(v) && (v.EscapedPath() == "" || v.EscapedPath() == "/") &&
+		len(c.Endpoint) <= 2048 && !strings.ContainsAny(c.Endpoint, "?#") &&
+		!strings.ContainsFunc(c.Endpoint, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) &&
+		id.MatchString(c.Tenant) && bucketName.MatchString(c.Bucket) && regionName.MatchString(c.Region)
 }
 
 type archiveInspection struct {
@@ -87,7 +91,8 @@ func (u startup) inspectArchive(ctx context.Context, applied bool) (archivePlan,
 	var p archivePlan
 	u.overlayScope = &overlayInspection{group: archiveGroup}
 	a, e := u.appliedBase(ctx, forDown)
-	if e != nil || a.Original.Resources[1] == "" || !u.continuity(a.Plan.Target) || !u.freeOverlayNames(ctx, a.Plan.Target.Host, archiveGroup) {
+	if e != nil || a.Original.Resources[1] == "" || !u.initialized(a.Plan.Target) ||
+		!u.continuity(a.Plan.Target) || !u.freeOverlayNames(ctx, a.Plan.Target.Host, archiveGroup) {
 		return p, "", overlayRefused
 	}
 	if _, e = u.reviewed(archiveRecipe); e != nil {
@@ -100,16 +105,16 @@ func (u startup) inspectArchive(ctx context.Context, applied bool) (archivePlan,
 		return p, "", overlayRefused
 	}
 	u.startupEvidence = &a
-	u.archive = &archiveInspection{tenant: c.Tenant, applied: applied, storage: []string{"FLEETIQ_ARCHIVE_ENDPOINT=" + c.Endpoint, "FLEETIQ_ARCHIVE_BUCKET=" + c.Bucket, "FLEETIQ_ARCHIVE_REGION=" + c.Region}}
-	sel, e := u.load()
-	if e != nil {
+	u.archive = &archiveInspection{tenant: c.Tenant, applied: applied, storage: []string{
+		"FLEETIQ_ARCHIVE_ENDPOINT=" + c.Endpoint,
+		"FLEETIQ_ARCHIVE_BUCKET=" + c.Bucket,
+		"FLEETIQ_ARCHIVE_REGION=" + c.Region,
+	}}
+	snap, e := u.observe(ctx)
+	if e != nil || ctx.Err() != nil {
 		return p, "", overlayRefused
 	}
-	snap, e := u.inspectBase(ctx, sel, a.Plan.PostgresID, restarting)
-	if e != nil || !u.ready(ctx, fmt.Sprint(sel.Config.Port), sel.CA) || ctx.Err() != nil {
-		return p, "", overlayRefused
-	}
-	p = archivePlan{a.Plan.Token, sum([]byte(sum(raw) + access + secret)), u.archive.hash, u.archive.worker, snap}
+	p = archivePlan{a.Plan.Token, sum([]byte(sum(raw) + access + secret + u.operator + u.originalApproval)), u.archive.hash, u.archive.worker, snap}
 	return p, u.archive.backend, nil
 }
 
@@ -161,7 +166,7 @@ func (u startup) prepareArchive(ctx context.Context, mode, token string, out io.
 	after, backend, e := u.inspectArchive(ctx, true)
 	start := after.Before.Starts[1]
 	after.Before.Starts[1] = r.Plan.Before.Starts[1]
-	if e != nil || after != r.Plan || !start.After(r.Plan.Before.Starts[1]) || backend == "" {
+	if e != nil || after.token() != r.Plan.token() || !start.After(r.Plan.Before.Starts[1]) || backend == "" {
 		return overlayPending
 	}
 	if r.Backend == "" {

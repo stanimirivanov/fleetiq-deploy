@@ -31,6 +31,9 @@ func main() {
 	baseBackend = ids[1]
 	if exists("archive") {
 		ids[1] = strings.Repeat("0", 64)
+		if exists("archive-swap") {
+			ids[1] = strings.Repeat("e", 64)
+		}
 	}
 	a := os.Args[1:]
 	if a[0] == "--project-name" {
@@ -326,6 +329,15 @@ func lifecycle(a []string) bool {
 		if i == 1 && exists("archive") {
 			start = "2026-01-08T03:04:05Z"
 			l[prefix+"config-hash"] = archiveHash
+			if exists("archive-hash") {
+				l[prefix+"config-hash"] = baseBackend
+			}
+			if exists("archive-start") {
+				start = "2026-01-02T03:04:05Z"
+			}
+		}
+		if i == 0 && exists("archive-peer") {
+			start = "2026-01-08T03:04:05Z"
 		}
 		o["State"] = map[string]any{"Running": true, "StartedAt": start, "Health": map[string]string{"Status": health}}
 		ref := vars["FLEETIQ_"+strings.ToUpper(name)+"_IMAGE"]
@@ -368,6 +380,12 @@ func lifecycle(a []string) bool {
 				env = append(env, "FLEETIQ_ARCHIVE_ENDPOINT=https://storage.example/", "FLEETIQ_ARCHIVE_BUCKET=archive", "FLEETIQ_ARCHIVE_REGION=eu")
 				bind(root+"/.local/instances/fresh/archive-access-key", "/run/secrets/archive_access_key")
 				bind(root+"/.local/instances/fresh/archive-secret-key", "/run/secrets/archive_secret_key")
+				if exists("archive-mount") {
+					mounts = mounts[:len(mounts)-1]
+				}
+				if exists("archive-env") {
+					env[len(env)-1] = "FLEETIQ_ARCHIVE_REGION=other"
+				}
 			}
 			if exists("oidc") {
 				env = env[:4]
