@@ -41,7 +41,13 @@ type sourcePlan struct {
 var roles = [2]string{"platform", "ui"}
 var sourceCommit = regexp.MustCompile("^[0-9a-f]{40}$")
 
-func (p sourcePlan) token() string { b, _ := json.Marshal(p); return sum(b) }
+func (p sourcePlan) token() string {
+	b, err := json.Marshal(p)
+	if err != nil || len(b) > 4096 {
+		return ""
+	}
+	return sum(b)
+}
 
 type sourceGit struct{ exe *os.File }
 
@@ -240,6 +246,9 @@ func sources(ctx context.Context, args []string, out io.Writer) error {
 	}
 	cache := root + "/.local/sources"
 	stage := cache + "/.prepare"
+	if p.token() == "" {
+		return sourceRefused
+	}
 	if len(args) > 0 && args[0] == "--recover" {
 		l, e := lock.Acquire(ctx, lock.Scope{Directory: stage})
 		if e != nil {
