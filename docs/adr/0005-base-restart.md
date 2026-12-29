@@ -131,3 +131,20 @@ it under the instance lock and repeats authenticated readiness against the
 same startup. This assumes exclusive custody and covers lost replies.
 It grants no host trust, browser or login evidence. Preserve both callers
 and the existing live acceptance gate.
+
+## Addendum · offline retained down under #123
+
+[Installed down](../operations/local-installation.md#installed-retained-down-candidate)
+uses first up's locks and saves the private selection and original observation
+at successful startup. Verify them against both existing digests and the
+applied recipe. Never infer missing evidence from current settings. Use
+only the reviewed Compose file with the applied environment. Health and
+later starts can change after startup. Require the original identities,
+exclusive membership and unchanged starts between preview and execution.
+
+Record intent before plain Compose down. Retain the fence even after
+observing removal. Recovery checks project absence and unused owned volume
+metadata under the same exclusive custody. It cannot prove volume contents,
+causation or atomicity. A crash before submission may need investigation.
+A subsequent retained up needs its own contract. Keep both callers and
+the live parity gate.

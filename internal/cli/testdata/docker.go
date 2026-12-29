@@ -122,6 +122,15 @@ func lifecycle(a []string) bool {
 		return false
 	}
 	if a[0] == "ps" {
+		if exists("stopped") {
+			if exists("list-error") {
+				os.Exit(1)
+			}
+			if exists("consumer") {
+				fmt.Println(ids[0])
+			}
+			return true
+		}
 		if strings.HasPrefix(a[len(a)-1], "volume=") {
 			switch a[len(a)-1] {
 			case "volume=" + project + "_database":
@@ -146,6 +155,9 @@ func lifecycle(a []string) bool {
 		return true
 	}
 	if a[1] == "ls" {
+		if exists("stopped") && a[0] == "network" && !exists("leftover") {
+			return true
+		}
 		if a[0] == "volume" {
 			fmt.Println(project + "_certificates")
 		} else {
@@ -274,6 +286,24 @@ func compose(a []string) {
 		os.Exit(1)
 	}
 	switch strings.Join(a[6:], " ") {
+	case "down":
+		var applied map[string]string
+		data, err := os.ReadFile("vars")
+		must(err)
+		must(json.Unmarshal(data, &applied))
+		for key, val := range applied {
+			if os.Getenv(key) != val {
+				os.Exit(1)
+			}
+		}
+		f, e := os.OpenFile("stopped", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+		must(e)
+		_, e = f.WriteString("down")
+		must(e)
+		must(f.Close())
+		if exists("lost") {
+			os.Exit(1)
+		}
 	case "restart --no-deps postgres backend edge":
 		must(os.WriteFile("restarted", nil, 0600))
 	case "config --format json":

@@ -61,6 +61,9 @@ func (s *site) observe(ctx context.Context) (snapshot, error) {
 // First up pins the local PostgreSQL ID before dispatch. Restart also
 // requires HTTPS readiness using the independently exported CA.
 func (s *site) observeBase(ctx context.Context, p selection, postgresID string) (snapshot, error) {
+	return s.inspectBase(ctx, p, postgresID, false)
+}
+func (s *site) inspectBase(ctx context.Context, p selection, postgresID string, stopping bool) (snapshot, error) {
 	var snap snapshot
 	o := p.Owner
 	target, e := s.dockerTarget(ctx, o.Context)
@@ -114,6 +117,9 @@ func (s *site) observeBase(ctx context.Context, p selection, postgresID string) 
 				return snap, refused
 			}
 			identity = append(identity, r.ID, r.CreatedAt, r.Mountpoint)
+			if kind == "volume" {
+				snap.volumes += volumeProof(r)
+			}
 		}
 	}
 	ids := strings.Fields(run("ps", "--all", "--quiet", "--no-trunc", "--filter", filter))
@@ -143,10 +149,10 @@ func (s *site) observeBase(ctx context.Context, p selection, postgresID string) 
 			r.State.StartedAt.IsZero() {
 			return snap, refused
 		}
-		if r.State.Health.Status == "starting" {
+		if !stopping && r.State.Health.Status == "starting" {
 			return snap, starting
 		}
-		if r.State.Health.Status != "healthy" {
+		if !stopping && r.State.Health.Status != "healthy" {
 			return snap, refused
 		}
 		snap.Starts[i] = r.State.StartedAt

@@ -198,6 +198,34 @@ execution, clear intent or switch callers. Preview adds one step to the
 dispatcher path, with an additional observation on interruption. FleetIQ
 #123 and #125 retain both callers pending live parity and operator trials.
 
+### Installed retained down candidate
+
+Use the same synthetic check and exclusive control as first up. Live use
+requires separate authorization. Start from a completed first up with
+private `up-applied.json` evidence. Earlier receipts alone cannot authorize
+removal. All three original containers must still run, even if unhealthy.
+Broken current settings and OIDC secret contents do not block stopping.
+Keep the original owner, database password, reviewed Compose file, local
+images, daemon, base networks and volumes intact. Resolve pending restart
+first. Stop on partial inventory, foreign consumers or overlay state.
+
+```bash
+fleetiq-deploy local down development
+fleetiq-deploy local down development --execute DIGEST
+```
+
+Compare project, owner, context, socket, daemon and applied startup.
+Use the final preview field only after reviewing removal of postgres,
+backend, edge and both networks. Expect `observed base removal` with
+database and certificates volumes retained. Keep all private records.
+
+On lost reply use `fleetiq-deploy local down development --recover DIGEST`
+with the same digest. This observes only. Preserve unresolved state for
+FleetIQ maintainers. Never retry execution, clear intent or switch callers.
+Preview adds one step and interruption adds one observation. Retained
+startup and volume disposal remain separate. FleetIQ #123 and #125 retain
+the dispatcher and qualification caller pending live and operator trials.
+
 ### Installed public CA export candidate
 
 Use the same synthetic check and live authorization boundary as first up.
