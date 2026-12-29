@@ -11,11 +11,13 @@ import (
 	"time"
 
 	"github.com/stanimirivanov/fleetiq-deploy/internal/manifests"
+	"github.com/stanimirivanov/fleetiq-deploy/internal/release"
 )
 
 const help = `Usage: fleetiq-deploy verify manifests [--tools-dir ABSOLUTE_PATH]
+       fleetiq-deploy verify candidate ABSOLUTE_DIRECTORY REVIEW_SHA256
 
-Verify reviewed manifests offline. No activation is performed.
+Verify reviewed manifests or retained candidate evidence offline. No activation is performed.
 `
 
 // Run emits the complete offline receipt only after verification and cleanup.
@@ -23,6 +25,26 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	switch {
 	case len(args) == 0 || len(args) == 1 && args[0] == "--help":
 		fmt.Fprint(stdout, help)
+		return 0
+	case len(args) >= 2 && args[0] == "verify" && args[1] == "candidate":
+		if len(args) == 3 && args[2] == "--help" {
+			fmt.Fprint(stdout, help)
+			return 0
+		}
+		if len(args) != 4 || !filepath.IsAbs(args[2]) || filepath.Clean(args[2]) != args[2] {
+			fmt.Fprint(stderr, help)
+			return 2
+		}
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		defer cancel()
+		raw, e := release.Verify(ctx, args[2], args[3])
+		if e != nil {
+			fmt.Fprintln(stderr, "candidate verification incomplete", e)
+			return 1
+		}
+		if n, e := stdout.Write(append(raw, 10)); e != nil || n != len(raw)+1 {
+			return 1
+		}
 		return 0
 	case len(args) < 2 || args[0] != "verify" || args[1] != "manifests":
 		fmt.Fprintln(stderr, "usage: fleetiq-deploy verify manifests [--tools-dir ABSOLUTE_PATH]")
