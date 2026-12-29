@@ -316,6 +316,24 @@ func compose(a []string) {
 		os.Exit(1)
 	}
 	switch strings.Join(a[6:], " ") {
+	case "run --rm --no-deps --pull never -T -e FLEETIQ_BOOTSTRAP_ACTOR_ID -e FLEETIQ_BOOTSTRAP_AUTHORITY_ID -e FLEETIQ_BOOTSTRAP_EXTERNAL_SUBJECT backend bootstrap-platform-operator":
+		if os.Getenv("FLEETIQ_BOOTSTRAP_ACTOR_ID") != "synthetic-private-actor" || os.Getenv("FLEETIQ_BOOTSTRAP_AUTHORITY_ID") != "development-oidc" || os.Getenv("FLEETIQ_BOOTSTRAP_EXTERNAL_SUBJECT") != "synthetic-private-sub" {
+			os.Exit(1)
+		}
+		f, e := os.OpenFile("bootstrapped", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+		must(e)
+		_, e = f.WriteString("b")
+		must(e)
+		must(f.Close())
+		fmt.Fprintln(os.Stderr, "synthetic-private")
+		if exists("already") {
+			fmt.Println("platform operator was already bootstrapped")
+			return
+		}
+		fmt.Println("platform operator bootstrapped")
+		if exists("lost") {
+			os.Exit(1)
+		}
 	case "down":
 		var applied map[string]string
 		data, err := os.ReadFile("vars")
