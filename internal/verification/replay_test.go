@@ -10,6 +10,9 @@ import (
 //go:embed testdata/manifest.json
 var manifest string
 
+//go:embed testdata/qualification.json
+var ordered string
+
 const qualification = "dea32695db5ff48ecd81ed663b43cb6e6767abff8ca9ac3e4810be260f6d46d7"
 
 func source() v.Source {
@@ -99,7 +102,11 @@ func TestRecordedVerdict(t *testing.T) {
 	for _, group := range []string{"structural", "packages", "docker", "product", "simulator", "development"} {
 		calls, sources := recording(group, v.Groups()[group])
 		r := v.Replay(group, head, sources, calls)
-		jobs[group] = v.Job{Images: images(), Status: "success", Upload: "success", Report: r}
+		job := recordedJob(r)
+		if group == "structural" || group == "packages" {
+			job.Images = v.Images{}
+		}
+		jobs[group] = job
 		if group != "structural" && group != "packages" {
 			evidence.Receipts[group] = evidence.Image
 		}
@@ -111,6 +118,27 @@ func TestRecordedVerdict(t *testing.T) {
 		}
 	}
 	check(true)
+	evidence.Receipts["extra"] = "456"
+	check(false)
+	delete(evidence.Receipts, "extra")
+	check(true)
+	for _, tc := range []struct{ group, old, new string }{
+		{"structural", ordered, manifest}, {"structural", "not-performed", "performed"},
+		{"packages", qualification, strings.Repeat("a", 64)},
+		{"packages", "sha256:" + qualification, qualification},
+		{"packages", `"renderCompared":true`, `"renderCompared":false`},
+		{"packages", "127.0.0.1", "example.org"},
+		{"packages", "runtime", "other"},
+		{"packages", "digestPreserved", "missing"},
+	} {
+		saved := jobs[tc.group]
+		bad := saved
+		bad.Verifier = strings.Replace(bad.Verifier, tc.old, tc.new, 1)
+		jobs[tc.group] = bad
+		check(false)
+		jobs[tc.group] = saved
+		check(true)
+	}
 	original := jobs["product"]
 	changed := original
 	changed.Images.ArtifactID = "123"
@@ -122,6 +150,18 @@ func TestRecordedVerdict(t *testing.T) {
 		delete(jobs, group)
 		check(false)
 		for _, breakJob := range []func(*v.Job){
+			func(j *v.Job) { j.Verifier = "" },
+			func(j *v.Job) { j.Summary = "" },
+			func(j *v.Job) { j.Verifier = strings.Replace(j.Verifier, head, strings.Repeat("b", 40), 1) },
+			func(j *v.Job) { j.Summary = strings.Replace(j.Summary, "success", "failure", 1) },
+			func(j *v.Job) { j.Summary = strings.Replace(j.Summary, "{", `{"outcome":"failed",`, 1) },
+			func(j *v.Job) { j.Verifier = strings.Replace(j.Verifier, "toolchain", "unknown", 1) },
+			func(j *v.Job) { j.Verifier = strings.Replace(j.Verifier, "01.000Z", "03.000Z", 1) },
+			func(j *v.Job) {
+				j.Report.SourceBefore = strings.Repeat("f", 64)
+				j.Report.SourceAfter = j.Report.SourceBefore
+				j.Verifier = recordedJob(j.Report).Verifier
+			},
 			func(j *v.Job) { j.Status = "cancelled" },
 			func(j *v.Job) { j.Upload = "failure" },
 			func(j *v.Job) { j.Report.SchemaVersion++ },
@@ -160,5 +200,97 @@ func TestFingerprint(t *testing.T) {
 	delete(s.Files, "b")
 	if s.Fingerprint() != "" {
 		t.Fatal("missing file accepted")
+	}
+}
+
+// Synthetic verify.mjs and ci-evidence.mjs wire records from one job.
+func recordedJob(r v.Report) v.Job {
+	var checks []string
+	for _, c := range r.Checks {
+		measurement := ""
+		switch c.Name {
+		case "manifests":
+			measurement = `,"measurements":` + ordered
+		case "oci-packages":
+			measurement = packageMeasurement()
+		}
+		checks = append(checks, `{"name":"`+c.Name+`","outcome":"passed"`+measurement+`}`)
+	}
+	return v.Job{Images: images(), Status: "success", Upload: "success", Report: r,
+		Verifier: `{"schemaVersion":1,"group":"` + r.Group + `","started":"2026-12-29T08:00:00.000Z","finished":"2026-12-29T08:00:01.000Z","outcome":"passed","head":"` + head + `","sourceBefore":"` + r.SourceBefore + `","sourceAfter":"` + r.SourceAfter + `","checks":[` + strings.Join(checks, ",") + `]}`,
+		Summary:  `{"schemaVersion":1,"group":"ci-` + r.Group + `","finished":"2026-12-29T08:00:02.000Z","jobStatus":"success","verification":"passed","outcome":"passed"}`}
+}
+
+func packageMeasurement() string {
+	var artifacts []string
+	var envelope string
+	for i, role := range []string{"runtime", "data", "envelope"} {
+		envelope = "sha256:" + strings.Repeat(string("abc"[i]), 64)
+		archive := "sha256:" + strings.Repeat(string("def"[i]), 64)
+		artifacts = append(artifacts, `"`+role+`":{"archive":"`+archive+`","oci":"`+envelope+`"}`)
+	}
+	return `,"measurements":{"qualificationDigest":"sha256:` + qualification + `","activation":"not-performed","charts":2,
+ "package":"127.0.0.1:12345/fleetiq-deploy/fleetiq-release@` + envelope + `","artifacts":{` + strings.Join(artifacts, ",") + `},
+ "renderCompared":true,"missingRejected":true,"overwriteRejected":true,"retagObserved":true,"digestPreserved":true}`
+}
+
+func TestRetainedPRVerdict(t *testing.T) {
+	base, tip := strings.Repeat("b", 40), strings.Repeat("c", 40)
+	event := v.Event{Name: "pull_request", SHA: head, Base: base, Tip: tip}
+	for _, tc := range []struct {
+		path     string
+		selected []string
+	}{
+		{"README.md", nil}, {"local/demo/dev.yaml", []string{"development"}}, {"go.mod", []string{"docker", "product", "simulator", "development"}},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			git := func(args ...string) (string, error) {
+				switch args[0] {
+				case "rev-parse":
+					return head, nil
+				case "rev-list":
+					return head + " " + base + " " + tip, nil
+				case "diff":
+					return "M\x00" + tc.path + "\x00", nil
+				}
+				t.Fatalf("unexpected request %v", args)
+				return "", nil
+			}
+			results := v.Evidence{Plan: "success", Harness: "success", Packages: "success", Build: "skipped", Qualification: "skipped", Receipts: map[string]string{}}
+			jobs := map[string]v.Job{}
+			for _, group := range append([]string{"structural", "packages"}, tc.selected...) {
+				calls, sources := recording(group, v.Groups()[group])
+				job := recordedJob(v.Replay(group, head, sources, calls))
+				if group == "structural" || group == "packages" {
+					job.Images = v.Images{}
+				} else {
+					results.Build, results.Qualification, results.Image = "success", "success", "456"
+					results.Receipts[group] = results.Image
+				}
+				jobs[group] = job
+			}
+			check := func(want bool) {
+				t.Helper()
+				if event.Accepts(git, results, jobs) != want {
+					t.Fatal("wrong PR verdict")
+				}
+			}
+			check(true)
+			if len(tc.selected) == 0 {
+				results.Image = "456"
+				check(false)
+				results.Image = ""
+				check(true)
+			} else {
+				delete(results.Receipts, "development")
+				check(false)
+				results.Receipts["development"] = "456"
+				check(true)
+			}
+			results.Receipts["unselected"] = "456"
+			check(false)
+			delete(results.Receipts, "unselected")
+			check(true)
+		})
 	}
 }

@@ -118,6 +118,17 @@ source including the staged index, receipt ownership, job and evidence
 upload results, and matrix artifact identity. Recorded image projections
 check both reviewed IDs, tag resolutions, source labels, packaging and
 archive digests. The caller must supply independently trusted observations.
+The recorded verdict requires the exact selected matrix outputs and a common
+source fingerprint across jobs. Each replay must match a verifier JSON record
+and its CI summary, including ordered checks and completion times. The Harness
+manifest measurement must compact to the reviewed declaration order. Package
+measurements must report the matching prefixed qualification digest, two
+charts, three artifact roles, a loopback envelope reference and successful
+round-trip controls. Other sensor measurements remain opaque. The summary
+lacks a revision and run ID. Before cutover, the receiver must independently
+bind each pair to the same trusted run, attempt and job and verify the actual
+artifacts. Never use a matching summary alone to authorize a PR or transfer.
+
 No CI receipt is written. These tests establish caller decisions only.
 They cannot qualify the underlying commands, filesystem custody, archive
 transfer, source provenance, OCI round trips or installed workloads.

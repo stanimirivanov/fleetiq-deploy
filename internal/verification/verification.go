@@ -104,16 +104,20 @@ func (r Report) Completed(group, head string) bool {
 
 // Job captures the verifier and its always-run evidence upload separately.
 type Job struct {
-	Images         Images
-	Status, Upload string
-	Report         Report
+	Images            Images
+	Verifier, Summary string
+	Status, Upload    string
+	Report            Report
 }
 
 // Accepts joins the recorded routing, job evidence and matrix receipts. A
 // successful step alone cannot replace the matching complete group report.
 func (e Event) Accepts(git Git, results Evidence, jobs map[string]Job) bool {
 	plan, err := e.Select(git)
-	if err != nil || !results.Passes(plan.Route) {
+	if err != nil || !results.Passes(plan.Route) || len(results.Receipts) != len(plan.Qualifiers) {
+		return false
+	}
+	if plan.Route == "offline" && results.Image != "" {
 		return false
 	}
 	required := append([]string{"structural", "packages"}, plan.Qualifiers...)
@@ -122,10 +126,14 @@ func (e Event) Accepts(git Git, results Evidence, jobs map[string]Job) bool {
 	}
 	for _, group := range required {
 		j := jobs[group]
-		if group != "structural" && group != "packages" && (j.Images.ArtifactID != results.Image || !j.Images.Verified(e.SHA) || j.Images != jobs["development"].Images) {
+		if group == "structural" || group == "packages" {
+			if j.Images != (Images{}) {
+				return false
+			}
+		} else if j.Images.ArtifactID != results.Image || !j.Images.Verified(e.SHA) || j.Images != jobs["development"].Images {
 			return false
 		}
-		if j.Status != "success" || j.Upload != "success" || !j.Report.Completed(group, e.SHA) {
+		if j.Status != "success" || j.Upload != "success" || !j.Report.Completed(group, e.SHA) || j.Report.SourceBefore != jobs["structural"].Report.SourceBefore || !j.corroborated() {
 			return false
 		}
 	}
