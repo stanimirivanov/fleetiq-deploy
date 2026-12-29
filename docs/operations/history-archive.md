@@ -1,5 +1,9 @@
 # Local archive worker
 
+**TL;DR** Keep keys in private files. The installed Go candidate separates
+backend preparation from worker actions. Use synthetic fixtures only.
+Keep the current caller for authorized qualification.
+
 Use the reviewed backend producer that includes `fleetiq-server archive-worker`.
 The local source lock and its verified build provenance select the application
 image. Upgrade the backend and migrate the database before enabling the worker.
@@ -82,3 +86,30 @@ Even after success, base actions and other overlays remain fenced.
 FleetIQ #123 retains the existing lifecycle caller and #125 retains
 qualification through worker parity, authorized live storage and retained
 data checks, and independent operator acceptance.
+
+## Installed worker candidate
+
+Start from completed preparation on the same exclusive synthetic target.
+Preview each action separately and check the target, CA and selection.
+Keep the digest for that action until its result is confirmed.
+
+```sh
+fleetiq-deploy local archive-up development
+fleetiq-deploy local archive-up development --execute UP_DIGEST
+fleetiq-deploy local archive-stop development
+fleetiq-deploy local archive-stop development --execute STOP_DIGEST
+fleetiq-deploy local archive-restart development
+fleetiq-deploy local archive-restart development --execute RESTART_DIGEST
+```
+
+Up creates or starts only the worker. Stop retains its container and
+egress bridge. Restart starts the stopped worker or interrupts a running
+worker. A fresh up or stop preview can report observation only when the
+recorded state already matches. Keep both private files unchanged, even
+while stopped. Every action requires the healthy prepared backend.
+
+After interruption use the same action with `--recover` and its original
+digest. Recovery only observes. Preserve the journal and matching binary
+for investigation if any identity, start or mount differs or the effect
+is missing. Once a worker intent exists, preparation recovery is closed.
+Storage, lease recovery and retained payloads still require live evidence.

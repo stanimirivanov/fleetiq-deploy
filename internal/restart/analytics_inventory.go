@@ -107,22 +107,32 @@ func (a *overlayInspection) matches(s *site, r object, i int) bool {
 				return false
 			}
 		}
-		wantURL := a.group.services[i] == notificationService
-		for _, v := range r.Config.Env {
-			if wantURL && v == "FLEETIQ_ALERTMANAGER_URL=http://alertmanager:9093/api/v2/alerts" {
-				wantURL = false
-				continue
-			}
-			if strings.HasPrefix(v, "FLEETIQ_") || strings.HasPrefix(v, "DATABASE_URL=") {
+		if a.group.journal == archiveJournal {
+			if !s.archive.workerMatches(r) {
 				return false
 			}
-		}
-		if wantURL {
-			return false
+		} else {
+			wantURL := a.group.services[i] == notificationService
+			for _, v := range r.Config.Env {
+				if wantURL && v == "FLEETIQ_ALERTMANAGER_URL=http://alertmanager:9093/api/v2/alerts" {
+					wantURL = false
+					continue
+				}
+				if strings.HasPrefix(v, "FLEETIQ_") || strings.HasPrefix(v, "DATABASE_URL=") {
+					return false
+				}
+			}
+			if wantURL {
+				return false
+			}
 		}
 	}
 	binds := map[string]string{"/run/secrets/database_password": filepath.Join(s.dir, "database-password"), "/opt/fleetiq/backend-entrypoint.sh": filepath.Join(s.root, "local/backend-entrypoint.sh")}
 	tmp := "/tmp"
+	if a.group.journal == archiveJournal {
+		binds["/run/secrets/archive_access_key"] = filepath.Join(s.dir, accessFile)
+		binds["/run/secrets/archive_secret_key"] = filepath.Join(s.dir, secretFile)
+	}
 	if a.group.services[i] == routerService {
 		if r.Config.Image != a.Router || r.Image != a.RouterID {
 			return false

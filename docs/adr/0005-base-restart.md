@@ -268,3 +268,19 @@ both peer starts, volume metadata, networks, CA and original startup records.
 One scoped Compose up may interrupt the backend. A lost reply permits
 observation only. Retain exclusive custody and investigate partial changes.
 Keep the worker, live qualification and caller retirement separate.
+
+## Addendum · archive worker under #123
+
+The [worker candidate](../operations/history-archive.md#installed-worker-candidate)
+extends the preparation record in place. Omit the worker field until
+first intent. Keep the replacement backend ID and start in every record.
+Bind the previous journal digest to each approval. Use the actual backend
+ID to separate worker membership before comparing the startup digest.
+
+Compose up targets only the worker without recreation. Docker stop and
+restart target the inspected ID. Require the same egress bridge and
+container across transitions, an unchanged start on stop and a later
+start on restart or resume. Observe pending effects without replay.
+Preserve the extended journal and matching binary on rollback. Older
+binaries reject the extra field. Caller retirement and live evidence stay
+with FleetIQ #123, #147 and #125.

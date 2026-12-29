@@ -12,7 +12,7 @@ import (
 )
 
 func TestInitialize(t *testing.T) {
-	root, e := os.MkdirTemp("/tmp", "init-")
+	root, e := os.MkdirTemp("/var/tmp", "init-")
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -25,7 +25,7 @@ const (
 	archiveRecipe  = "archive/compose.yaml"
 )
 
-var archiveGroup = overlayGroup{archiveJournal, []string{archiveRecipe}, []string{"archive-worker"}, []string{"archive-egress"}}
+var archiveGroup = overlayGroup{archiveJournal, []string{archiveRecipe}, []string{archiveService}, []string{"archive-egress"}}
 var bucketName = regexp.MustCompile("^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
 var regionName = regexp.MustCompile("^[a-zA-Z0-9-]{1,64}$")
 
@@ -85,9 +85,10 @@ type archiveRecord struct {
 	Plan    archivePlan
 	Backend string
 	Start   time.Time
+	Worker  *workerRecord `json:",omitzero"`
 }
 
-func (u startup) inspectArchive(ctx context.Context, applied bool) (archivePlan, string, error) {
+func (u startup) inspectArchive(ctx context.Context, applied bool, worker *archiveRecord) (archivePlan, string, error) {
 	var p archivePlan
 	// SDK locks exclude other writers. Archive keys also require private traversal.
 	info, err := os.Lstat(u.dir)
@@ -97,7 +98,7 @@ func (u startup) inspectArchive(ctx context.Context, applied bool) (archivePlan,
 	u.overlayScope = &overlayInspection{group: archiveGroup}
 	a, e := u.appliedBase(ctx, forDown)
 	if e != nil || a.Original.Resources[1] == "" || !u.initialized(a.Plan.Target) ||
-		!u.continuity(a.Plan.Target) || !u.freeOverlayNames(ctx, a.Plan.Target.Host, archiveGroup) {
+		!u.continuity(a.Plan.Target) || worker == nil && !u.freeOverlayNames(ctx, a.Plan.Target.Host, archiveGroup) {
 		return p, "", overlayRefused
 	}
 	if _, e = u.reviewed(archiveRecipe); e != nil {
@@ -110,6 +111,15 @@ func (u startup) inspectArchive(ctx context.Context, applied bool) (archivePlan,
 		return p, "", overlayRefused
 	}
 	u.startupEvidence = &a
+	if worker != nil {
+		scope := u.overlayScope
+		scope.applied = true
+		scope.base = a.Original.Resources
+		scope.base[1] = worker.Backend
+		scope.Backend = a.Plan.Images.Backend
+		scope.Hashes = []string{worker.Plan.WorkerHash}
+		scope.membership = emptyMembership(1)
+	}
 	u.archive = &archiveInspection{tenant: c.Tenant, applied: applied, storage: []string{
 		"FLEETIQ_ARCHIVE_ENDPOINT=" + c.Endpoint,
 		"FLEETIQ_ARCHIVE_BUCKET=" + c.Bucket,
@@ -138,14 +148,14 @@ func (u startup) prepareArchive(ctx context.Context, mode, token string, out io.
 		if e != nil || len(data) <= 64 || string(data[:64]) != sum(data[64:]) || json.Unmarshal(data[64:], &r, json.RejectUnknownMembers(true)) != nil {
 			return overlayPending
 		}
-		if mode != "--recover" || token != r.Plan.token() {
+		if r.Worker != nil || mode != "--recover" || token != r.Plan.token() {
 			return overlayPending
 		}
 	} else {
 		if mode == "--recover" {
 			return overlayRefused
 		}
-		p, _, e := u.inspectArchive(ctx, false)
+		p, _, e := u.inspectArchive(ctx, false, nil)
 		if e != nil {
 			return e
 		}
@@ -156,7 +166,7 @@ func (u startup) prepareArchive(ctx context.Context, mode, token string, out io.
 		if token != p.token() {
 			return overlayRefused
 		}
-		again, _, e := u.inspectArchive(ctx, false)
+		again, _, e := u.inspectArchive(ctx, false, nil)
 		if e != nil || again != p || ctx.Err() != nil {
 			return overlayRefused
 		}
@@ -168,7 +178,19 @@ func (u startup) prepareArchive(ctx context.Context, mode, token string, out io.
 			return overlayPending
 		}
 	}
-	after, backend, e := u.inspectArchive(ctx, true)
+	if u.checkPrepared(ctx, &r, false) != nil {
+		return overlayPending
+	}
+	_, e = fmt.Fprintln(out, "Observed archive backend and trusted HTTPS. Worker and storage unverified.")
+	return e
+}
+
+func (u startup) checkPrepared(ctx context.Context, r *archiveRecord, withWorker bool) error {
+	var worker *archiveRecord
+	if withWorker {
+		worker = r
+	}
+	after, backend, e := u.inspectArchive(ctx, true, worker)
 	start := after.Before.Starts[1]
 	after.Before.Starts[1] = r.Plan.Before.Starts[1]
 	if e != nil || after.token() != r.Plan.token() || !start.After(r.Plan.Before.Starts[1]) || backend == "" {
@@ -176,12 +198,11 @@ func (u startup) prepareArchive(ctx context.Context, mode, token string, out io.
 	}
 	if r.Backend == "" {
 		r.Backend, r.Start = backend, start
-		if u.saveArchive(r) != nil {
+		if u.saveArchive(*r) != nil {
 			return overlayPending
 		}
 	} else if r.Backend != backend || !r.Start.Equal(start) {
 		return overlayPending
 	}
-	_, e = fmt.Fprintln(out, "Observed archive backend and trusted HTTPS. Worker and storage unverified.")
-	return e
+	return nil
 }

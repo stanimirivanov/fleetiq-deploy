@@ -18,6 +18,7 @@ type overlayGroup struct {
 }
 
 var serviceNetworks = map[string][]string{
+	archiveService:     {"database", "archive-egress"},
 	"analytics-worker": {"database"}, notificationService: {"database", "notifications"}, routerService: {"notifications", "receiver-egress"},
 	"projection-worker": {"database"}, "replay-worker": {"database"}, "semantic-worker": {"database"}, listenerService: {"database", "device-ingress"},
 }
@@ -95,5 +96,5 @@ func (g overlayGroup) expand(old overlayGroup, m membership) membership {
 // IsOverlay reports whether the installed action selects a local overlay.
 func IsOverlay(action string) bool {
 	_, ok := overlayActions[action]
-	return ok || action == archivePrepare
+	return ok || action == archivePrepare || archiveAction(action)
 }

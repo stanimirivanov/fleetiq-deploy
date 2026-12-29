@@ -18,7 +18,7 @@ import (
 
 const help = `Usage: fleetiq-deploy verify manifests [--tools-dir ABSOLUTE_PATH]
        fleetiq-deploy local sources|build [--execute SHA256 | --recover SHA256]
-       fleetiq-deploy local init|up|trust|bootstrap|archive-prepare|pipeline-analytics-up|pipeline-up|pipeline-stop|analytics-up|analytics-stop|restart|down INSTANCE [--execute SHA256 | --recover SHA256]
+       fleetiq-deploy local init|up|trust|bootstrap|archive-prepare|archive-up|archive-stop|archive-restart|pipeline-analytics-up|pipeline-up|pipeline-stop|analytics-up|analytics-stop|restart|down INSTANCE [--execute SHA256 | --recover SHA256]
        fleetiq-deploy verify candidate ABSOLUTE_DIRECTORY REVIEW_SHA256
        fleetiq-deploy verify oci-bundle REVISION ABSOLUTE_MANIFEST_RECEIPT
        fleetiq-deploy verify oci-result ABSOLUTE_DIRECTORY REVIEW_SHA256

@@ -29,9 +29,11 @@ type object struct {
 	ID, Name, CreatedAt, Mountpoint, Driver, Image string
 	Labels                                         labels
 	Config                                         struct {
-		Labels labels
-		Image  string
-		Env    []string
+		Labels          labels
+		Image           string
+		Env             []string
+		Cmd, Entrypoint []string
+		User            string
 	}
 	State struct {
 		Running, Paused, Restarting bool
@@ -145,7 +147,7 @@ func (s *site) inspectBase(ctx context.Context, p selection, postgresID string, 
 					return snap, refused
 				}
 				endpoints[name] = r.Containers
-				if name == project+"_notifications" || name == project+"_receiver-egress" || name == project+"_device-ingress" {
+				if name == project+"_archive-egress" || name == project+"_notifications" || name == project+"_receiver-egress" || name == project+"_device-ingress" {
 					continue
 				}
 			} else if r.Driver != "local" || r.Mountpoint == "" || r.CreatedAt == "" {

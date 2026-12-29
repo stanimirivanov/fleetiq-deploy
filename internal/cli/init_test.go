@@ -18,7 +18,7 @@ import (
 // Use the installed Docker CLI with a private synthetic context. No Engine
 // mutation is expected, even when execution loses its reply.
 func TestInstalledInit(t *testing.T) {
-	root, e := os.MkdirTemp("/tmp", "init-cli-")
+	root, e := os.MkdirTemp("/var/tmp", "init-cli-")
 	if e != nil {
 		t.Fatal(e)
 	}
