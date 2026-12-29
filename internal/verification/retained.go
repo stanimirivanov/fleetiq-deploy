@@ -75,7 +75,7 @@ func PackageReceipt(raw []byte, head string, observed time.Time) bool {
 }
 
 func (v verifierRecord) validEvidence(observed time.Time) bool {
-	if v.Started.IsZero() || v.Finished.Before(v.Started) || observed.Before(v.Finished) {
+	if !v.Started.After(time.Time{}) || v.Finished.IsZero() || v.Finished.Before(v.Started) || observed.Before(v.Finished) {
 		return false
 	}
 	for _, c := range v.Checks {

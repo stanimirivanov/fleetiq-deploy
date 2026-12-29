@@ -361,6 +361,10 @@ func rejectedReceipts() map[string][]byte {
 	for key, value := range (obj{"schemaVersion": 2, "head": strings.Repeat("f", 40), "group": "structural", "outcome": "failed", "sourceBefore": strings.Repeat("b", 64), "sourceAfter": nil, "started": nil, "finished": "2025-01-01T00:00:00Z"}) {
 		change(key, good, key, value)
 	}
+	missingFinish := packageReceipt()
+	missingFinish["started"] = "0000-01-01T00:00:00Z"
+	delete(missingFinish, "finished")
+	cases["missing-finish"] = encode(missingFinish)
 	change("future", good, "finished", "9999-01-01T00:00:00Z")
 	change("missing-check", good, "checks", checks[:3])
 	change("order", good, "checks", []obj{checks[1], checks[0], checks[2], checks[3]})
