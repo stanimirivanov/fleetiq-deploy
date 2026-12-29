@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"syscall"
@@ -32,12 +34,18 @@ func (b bundle) open(name string, max int64) (*os.File, error) {
 	if b.ctx.Err() != nil {
 		return nil, refused
 	}
+	// Root.OpenFile resolves internal symlinks. Check the directory entry and
+	// bind the opened descriptor to the same ordinary file.
+	before, err := b.root.Lstat(name)
+	if err != nil || !before.Mode().IsRegular() {
+		return nil, refused
+	}
 	f, e := b.root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if e != nil {
 		return nil, refused
 	}
 	s, e := f.Stat()
-	if e != nil || !s.Mode().IsRegular() || s.Size() <= 0 || s.Size() > max {
+	if e != nil || !os.SameFile(before, s) || !s.Mode().IsRegular() || s.Size() <= 0 || s.Size() > max {
 		f.Close()
 		return nil, refused
 	}
@@ -128,7 +136,7 @@ type release struct {
 // Its digest must be obtained independently of the untrusted bundle.
 type review struct {
 	Product, Profile, Candidate, Commit, Cluster, TargetState string
-	Current                                                   *string
+	Current                                                   jsontext.Value
 	Clean, Reviewed                                           bool
 	MaxLifetimeSeconds                                        int64
 	Observed, ValidUntil                                      time.Time
@@ -142,6 +150,10 @@ var sha = regexp.MustCompile("^[0-9a-f]{40}$")
 
 func (r review) accepts(c candidate, rel release, now time.Time) bool {
 	p := c.Policy
+	var current *string
+	if len(r.Current) == 0 || json.Unmarshal(r.Current, &current) != nil {
+		return false
+	}
 	if r.Product != "fleetiq" ||
 		!r.Clean ||
 		!r.Reviewed ||
@@ -149,7 +161,7 @@ func (r review) accepts(c candidate, rel release, now time.Time) bool {
 		c.Environment != "local" ||
 		c.Cluster != r.Cluster ||
 		c.ID != rel.ID ||
-		!reflect.DeepEqual(r.Current, c.Current) ||
+		!reflect.DeepEqual(current, c.Current) ||
 		!reflect.DeepEqual(r.Phases, c.Phases) {
 		return false
 	}
@@ -200,11 +212,23 @@ func (r review) accepts(c candidate, rel release, now time.Time) bool {
 }
 
 func Verify(ctx context.Context, dir, pin string) ([]byte, error) {
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil || resolved != dir {
+		return nil, refused
+	}
+	before, err := os.Lstat(dir)
+	if err != nil || !before.IsDir() {
+		return nil, refused
+	}
 	root, e := os.OpenRoot(dir)
 	if e != nil {
 		return nil, refused
 	}
 	defer root.Close()
+	opened, err := root.Stat(".")
+	if err != nil || !os.SameFile(before, opened) {
+		return nil, refused
+	}
 	b := bundle{root, ctx}
 	raw := b.read("review.json", 2<<20)
 	var r review

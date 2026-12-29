@@ -84,30 +84,29 @@ func (b bundle) graph(ref, repo, archive string, src source) bool {
 	if archive != "" {
 		return true
 	}
+	var selected document
 	for _, child := range doc.Children {
-		if child.Platform.OS != "linux" || child.Platform.Arch != "amd64" || child.Platform.Variant != "" {
-			continue
-		}
-		var runtime document
-		if json.Unmarshal(b.blob(child.Digest, 4<<20), &runtime) != nil {
+		var m document
+		if json.Unmarshal(b.blob(child.Digest, 4<<20), &m) != nil || len(m.Layers) > 256 {
 			return false
 		}
-		for _, l := range runtime.Layers {
-			if l.Media == "application/vnd.in-toto+json" {
-				return false
-			}
+		if child.Platform.OS == "linux" && child.Platform.Arch == "amd64" && child.Platform.Variant == "" {
+			selected = m
 		}
-		var image struct {
-			Config struct {
-				Labels map[string]string `json:"Labels"`
-			} `json:"config"`
-		}
-		if json.Unmarshal(b.blob(runtime.Config.Digest, 4<<20), &image) != nil {
-			return false
-		}
-		labels := image.Config.Labels
-		return labels["org.opencontainers.image.revision"] == src.Revision &&
-			labels["org.opencontainers.image.source"] == "https://github.com/"+src.Repository
 	}
-	return false
+	for _, l := range selected.Layers {
+		if l.Media == "application/vnd.in-toto+json" {
+			return false
+		}
+	}
+	var image struct {
+		Config struct {
+			Labels map[string]string `json:"Labels"`
+		} `json:"config"`
+	}
+	if json.Unmarshal(b.blob(selected.Config.Digest, 4<<20), &image) != nil {
+		return false
+	}
+	labels := image.Config.Labels
+	return labels["org.opencontainers.image.revision"] == src.Revision && labels["org.opencontainers.image.source"] == "https://github.com/"+src.Repository
 }

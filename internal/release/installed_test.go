@@ -32,6 +32,7 @@ type fixture struct {
 	dir                        string
 	review, release, candidate obj
 	layer                      string
+	excess                     bool
 }
 
 func (f *fixture) write(name string, b []byte) string {
@@ -78,7 +79,7 @@ func (f *fixture) producer(role, repo, prefix string, now time.Time) obj {
 	src := obj{"repository": repo, "revision": revision}
 	q := []byte(`{"outcome":"passed"}`)
 	files := map[string][]byte{"qualification.json": q}
-	record := obj{"format": "fleetiq-image-publication.v1", "source": obj{"revision": revision, "dirty": false}, "authorization": obj{"actor": "owner", "triggeringActor": "owner", "repository": repo, "revision": revision, "run": "19", "attempt": "2"}, "outcome": "published", "qualification": sum(q)}
+	record := obj{"format": "fleetiq-image-publication.v1", "source": obj{"revision": revision, "dirty": false}, "authorization": obj{"actor": "owner", "triggeringActor": "owner", "repository": repo, "revision": revision, "run": 52518610838, "attempt": "2"}, "outcome": "published", "qualification": sum(q)}
 	ref := "ghcr.io/" + repo
 	builder := ".github/workflows/publish-image.yml"
 	if role == "package" {
@@ -91,7 +92,7 @@ func (f *fixture) producer(role, repo, prefix string, now time.Time) obj {
 		}
 		lock, e := data.Release().ReadFile("tools/manifests/tools.lock.json")
 		must(e)
-		version := "0.1.0-r" + revision + ".run19.attempt2"
+		version := "0.1.0-r" + revision + ".run52518610838.attempt2"
 		bom := encode(obj{"format": "fleetiq-release-package.v1", "source": src, "version": version, "qualification": sum(q), "toolchain": sum(lock), "charts": charts})
 		files["package-bom.json"] = bom
 		envelope := f.helm(pack(map[string][]byte{"fleetiq-release/Chart.yaml": []byte("apiVersion: v2\nname: fleetiq-release\ntype: application\nversion: " + version + "\n"), "fleetiq-release/values.yaml": []byte("{}\n"), "fleetiq-release/release.json": bom}))
@@ -104,6 +105,14 @@ func (f *fixture) producer(role, repo, prefix string, now time.Time) obj {
 		layer := f.store("application/vnd.oci.image.layer.v1.tar+gzip", pack(map[string][]byte{"bin/app": []byte(role)}))
 		f.layer = layer["digest"].(string)[7:]
 		m := f.manifest(cfg, layer)
+		if f.excess {
+			layers := []obj{layer}
+			for i := range 256 {
+				layers = append(layers, f.store(layer["mediaType"].(string), []byte(fmt.Sprint(i))))
+			}
+			media := m["mediaType"].(string)
+			m = f.store(media, encode(obj{"schemaVersion": 2, "mediaType": media, "config": cfg, "layers": layers}))
+		}
 		m["platform"] = obj{"os": "linux", "architecture": "amd64"}
 		const media = "application/vnd.oci.image.index.v1+json"
 		idx := f.store(media, encode(obj{"schemaVersion": 2, "mediaType": media, "manifests": []obj{m}}))
@@ -120,7 +129,7 @@ func (f *fixture) producer(role, repo, prefix string, now time.Time) obj {
 	z := zip.NewWriter(&buf)
 	for name, raw := range files {
 		if role == "ux" {
-			name = "19-2/" + name
+			name = "52518610838-2/" + name
 		}
 		w, e := z.Create(name)
 		must(e)
@@ -129,8 +138,8 @@ func (f *fixture) producer(role, repo, prefix string, now time.Time) obj {
 	}
 	must(z.Close())
 	id := f.write(role+".zip", buf.Bytes())
-	f.review["Runs"].(obj)[role] = obj{"Repository": repo, "Revision": revision, "Builder": builder, "Event": "workflow_dispatch", "Branch": "main", "Status": "completed", "Conclusion": "success", "Actor": "owner", "Trigger": "owner", "Merger": "owner", "MergeRevision": revision, "ArtifactName": prefix + "-19-2", "ArtifactDigest": id, "ID": 19, "Attempt": 2, "ArtifactCount": 1, "Maintainers": obj{"owner": "admin"}, "Expires": now.Add(time.Hour)}
-	return obj{"source": src, "reference": ref, "publication": obj{"run": 19, "attempt": 2, "artifactDigest": id, "recordDigest": sum(files["publication.json"])}}
+	f.review["Runs"].(obj)[role] = obj{"Repository": repo, "Revision": revision, "Builder": builder, "Event": "workflow_dispatch", "Branch": "main", "Status": "completed", "Conclusion": "success", "Actor": "owner", "Trigger": "owner", "Merger": "owner", "MergeRevision": revision, "ArtifactName": prefix + "-52518610838-2", "ArtifactDigest": id, "ID": 52518610838, "Attempt": 2, "ArtifactCount": 1, "Maintainers": obj{"owner": "admin"}, "Expires": now.Add(time.Hour)}
+	return obj{"source": src, "reference": ref, "publication": obj{"run": 52518610838, "attempt": 2, "artifactDigest": id, "recordDigest": sum(files["publication.json"])}}
 }
 
 func create(dir, profile string) *fixture {
@@ -239,6 +248,38 @@ func TestInstalledCandidate(t *testing.T) {
 				o[k] = old
 				restored()
 			}
+			invoke("sha256:"+strings.Repeat("0", 64), false)
+			restored()
+			file := filepath.Join(f.dir, "ux.zip")
+			must(os.Rename(file, file+".saved"))
+			must(os.Symlink("ux.zip.saved", file))
+			invoke(pin, false)
+			must(os.Remove(file))
+			must(os.Rename(file+".saved", file))
+			restored()
+			dir := f.dir
+			f.dir = filepath.Join(t.TempDir(), "link")
+			must(os.Symlink(dir, f.dir))
+			invoke(pin, false)
+			f.dir = dir
+			restored()
+			delete(f.review, "Current")
+			invoke(f.seal(), false)
+			f.review["Current"] = nil
+			restored()
+			runs := f.review["Runs"].(obj)
+			images := f.release["images"].(obj)
+			run, image := runs["backend"], images["backend"]
+			originalZIP, e := os.ReadFile(filepath.Join(f.dir, "backend.zip"))
+			must(e)
+			f.excess = true
+			images["backend"] = f.producer("backend", "stanimirivanov/fleetiq-platform", "backend-publication", time.Now())
+			invoke(f.seal(), false)
+			runs["backend"], images["backend"] = run, image
+			f.excess = false
+			f.write("backend.zip", originalZIP)
+			restored()
+			mutate(runs["backend"].(obj), "ID", 52518610839)
 			mutate(f.review, "Product", "perfeng")
 			mutate(f.review, "Reviewed", false)
 			mutate(f.review["After"].(obj), "Tree", strings.Repeat("1", 40))

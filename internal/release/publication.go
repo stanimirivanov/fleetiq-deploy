@@ -3,19 +3,21 @@ package release
 import (
 	"bytes"
 	stdjson "encoding/json"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
-	"go.yaml.in/yaml/v3"
 	"io"
 	"math/big"
 	"path"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/stanimirivanov/deployment-primitives/archive"
 	data "github.com/stanimirivanov/fleetiq-deploy"
+	"go.yaml.in/yaml/v3"
 )
 
 // Normalized GitHub observations are trusted only under the external review pin.
@@ -59,6 +61,14 @@ func (v run) matches(role string, s selection, until time.Time) bool {
 		!v.Expires.Before(until)
 }
 
+func identity(raw jsontext.Value, id int64) bool {
+	if id < 1 || id > 1<<53-1 {
+		return false
+	}
+	n := strconv.FormatInt(id, 10)
+	return string(raw) == n || string(raw) == strconv.Quote(n)
+}
+
 type publication struct {
 	Format        string `json:"format"`
 	Outcome       string `json:"outcome"`
@@ -75,12 +85,12 @@ type publication struct {
 		Dirty    *bool  `json:"dirty"`
 	} `json:"source"`
 	Authorization struct {
-		Repository string `json:"repository"`
-		Revision   string `json:"revision"`
-		Actor      string `json:"actor"`
-		Trigger    string `json:"triggeringActor"`
-		Run        any    `json:"run"`
-		Attempt    any    `json:"attempt"`
+		Repository string         `json:"repository"`
+		Revision   string         `json:"revision"`
+		Actor      string         `json:"actor"`
+		Trigger    string         `json:"triggeringActor"`
+		Run        jsontext.Value `json:"run"`
+		Attempt    jsontext.Value `json:"attempt"`
 	} `json:"authorization"`
 }
 
@@ -122,8 +132,8 @@ func (b bundle) publication(role string, s selection, r review, migrations []any
 		a.Revision != v.Revision ||
 		a.Actor != v.Actor ||
 		a.Trigger != v.Trigger ||
-		fmt.Sprint(a.Run) != fmt.Sprint(v.ID) ||
-		fmt.Sprint(a.Attempt) != fmt.Sprint(v.Attempt) ||
+		!identity(a.Run, v.ID) ||
+		!identity(a.Attempt, v.Attempt) ||
 		rec.Source.Dirty == nil ||
 		*rec.Source.Dirty ||
 		rec.Source.Revision != v.Revision ||
