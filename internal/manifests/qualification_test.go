@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
-	"errors"
 	"io/fs"
 	"maps"
 	"os"
@@ -23,13 +22,13 @@ func TestInstalledInputs(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	evidence, err := manifests.CheckCandidate(ctx, os.Getenv("FLEETIQ_MANIFEST_TOOLS"), manifests.AcquireNative, manifests.ExecuteNative)
-	if !errors.Is(err, manifests.ErrIncomplete) || len(evidence.States) != 9 {
+	if err != nil || len(evidence.States) != 9 {
 		t.Fatalf("native previews incomplete: %v", err)
 	}
 	if !maps.Equal(evidence.FixtureSchemas, map[string]int{"ingestion": 7, "services": 20, "database": 14, "gateway-neutral": 13, "gateway-neutral-candidate": 1, "clock-neutral": 4, "clock-neutral-missing-sample": 4}) {
 		t.Fatalf("missing probe phases %v", evidence.FixtureSchemas)
 	}
-	if evidence.ProjectionSchemas["authorization"] != 38 || evidence.ProjectionSchemas["reader"] != 8 {
+	if evidence.ProjectionSchemas["authorization"] != 50 || evidence.ProjectionSchemas["reader"] != 10 {
 		t.Fatalf("missing reader checks %v", evidence.ProjectionSchemas)
 	}
 	if evidence.NetworkSchemas != 27 || evidence.ArgoSchemas != 2 {
@@ -47,15 +46,45 @@ func TestInstalledInputs(t *testing.T) {
 	if len(evidence.DemoData) != 7 || len(evidence.Workers) != 4 {
 		t.Fatal("missing demo phase evidence")
 	}
-	b, err := json.Marshal(evidence)
+	receipt, err := evidence.Receipt()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(receipt, json.Deterministic(true))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Log(string(b))
+	for _, change := range []func(*manifests.CandidateEvidence){
+		func(e *manifests.CandidateEvidence) {
+			e.ProjectionSchemas = maps.Clone(e.ProjectionSchemas)
+			e.ProjectionSchemas["reader"] = 8
+		},
+		func(e *manifests.CandidateEvidence) {
+			e.ProjectionSchemas = maps.Clone(e.ProjectionSchemas)
+			e.ProjectionSchemas["authorization"] = 38
+		},
+		func(e *manifests.CandidateEvidence) { e.States = e.States[:8] },
+		func(e *manifests.CandidateEvidence) { e.Fingerprints = nil },
+		func(e *manifests.CandidateEvidence) { e.WorkflowCounts = nil },
+		func(e *manifests.CandidateEvidence) { e.Activation = "performed" },
+	} {
+		bad := evidence
+		change(&bad)
+		if got, err := bad.Receipt(); err == nil || got != nil {
+			t.Fatal("issued incomplete receipt")
+		}
+	}
 }
 
 func TestWarmNativeSubstitutionAndRestoration(t *testing.T) {
 	source := os.Getenv("FLEETIQ_MANIFEST_TOOLS")
+	dir := copyCache(t, source)
+	checkWarmInputs(t, dir)
+}
+
+func copyCache(t *testing.T, source string) string {
+	t.Helper()
 	dir := filepath.Join(t.TempDir(), "cache")
 	if err := os.CopyFS(dir, os.DirFS(source)); err != nil {
 		t.Fatal(err)
@@ -73,6 +102,10 @@ func TestWarmNativeSubstitutionAndRestoration(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	return dir
+}
+
+func checkWarmInputs(t *testing.T, dir string) {
 	check := func(valid bool) {
 		t.Helper()
 		calls := 0
@@ -82,7 +115,7 @@ func TestWarmNativeSubstitutionAndRestoration(t *testing.T) {
 		}
 		result, err := manifests.CheckCandidate(t.Context(), dir, manifests.AcquireNative, run)
 		if valid {
-			if !errors.Is(err, manifests.ErrIncomplete) || len(result.States) != 9 || calls == 0 {
+			if err != nil || len(result.States) != 9 || calls == 0 {
 				t.Fatalf("restored preview failed %v", err)
 			}
 		} else if err == nil || calls != 0 || len(result.States) != 0 || result.Activation != "" {

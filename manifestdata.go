@@ -37,9 +37,9 @@ func AlertmanagerImage() string {
 }
 
 // Projection declarations are staged only for the isolated reader contract.
-// No recovery interpreter or program is bundled with the Go command.
+// The pinned historical carrier is inert chart data, never an executable.
 //
-//go:embed charts/fleetiq-runtime/templates/projection-reader.yaml charts/fleetiq-runtime/projection-reader-publication.json
+//go:embed charts/fleetiq-runtime/templates/projection-reader.yaml charts/fleetiq-runtime/projection-reader-publication.json charts/fleetiq-runtime/files/projection-reader-recovery.py
 var projection embed.FS
 
 func Projection() embed.FS { return projection }

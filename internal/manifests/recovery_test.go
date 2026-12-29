@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -15,8 +14,6 @@ import (
 	"github.com/stanimirivanov/fleetiq-deploy/tools/manifests"
 )
 
-// This migration control renders the frozen source declaration as inert chart
-// data. No interpreter or recovery executable is built into the installed CLI.
 func TestRecoveryChartCompatibility(t *testing.T) {
 	ctx := t.Context()
 	cache := os.Getenv("FLEETIQ_MANIFEST_TOOLS")
@@ -59,12 +56,6 @@ func TestRecoveryChartCompatibility(t *testing.T) {
 	b, err := os.ReadFile("../../" + filename)
 	if err != nil || fmt.Sprintf("%x", sha256.Sum256(b)) != "bc9d7d181eac7073a6fadbe53b14cfbd10d81eb11311accd6aeef3c61082e05e" {
 		t.Fatal("unreviewed historical reader")
-	}
-	if err := os.Mkdir(filepath.Join(f.dir, runtimeChart, "files"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(f.dir, filename), b, 0400); err != nil {
-		t.Fatal(err)
 	}
 	selection := Document{"phase": "pod", "attempt": "attempt-01", "audience": readerAudience, "gatewayAddress": "172.18.0.4", "observerServiceAddress": "10.96.40.2", "observerPodAddress": "10.244.1.12", "qualification": "recovery", "readerImage": "registry.invalid/staged-python@sha256:" + strings.Repeat("a", 64)}
 	for _, tenant := range []string{"tenant-recovery-normal", "tenant-recovery-lost-response"} {

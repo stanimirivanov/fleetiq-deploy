@@ -93,6 +93,9 @@ func observerPolicy(docs []Document, ns string) error {
 }
 
 func (f fixtures) projection(ctx context.Context, result *CandidateEvidence) error {
+	if err := verifyCarrier(); err != nil {
+		return err
+	}
 	if err := stage(manifestdata.Projection(), f.dir, runtimeChart); err != nil {
 		return err
 	}
@@ -103,7 +106,15 @@ func (f fixtures) projection(ctx context.Context, result *CandidateEvidence) err
 		if err != nil {
 			return err
 		}
+		if ns == apps {
+			if err := f.observerBaseline(ctx, docs); err != nil {
+				return err
+			}
+		}
 		if err = observerPolicy(docs, ns); err != nil {
+			return err
+		}
+		if err := projectionInventory(ns, docs); err != nil {
 			return err
 		}
 		counts[ns], err = f.ValidateSchemas(ctx, docs)
@@ -166,6 +177,15 @@ func (f fixtures) projection(ctx context.Context, result *CandidateEvidence) err
 	}
 	if _, err = f.observer(ctx, projectionApps, stalled, false, "--set", "gateway.listenerPort=9443"); !errors.Is(err, errRejected) {
 		return errors.New("alternate stalled listener not refused")
+	}
+	if err := f.recovery(ctx, normal, stalled, copied, &readers, &controls); err != nil {
+		return err
+	}
+	if err := projectionInventory("reader", readers); err != nil {
+		return err
+	}
+	if err := projectionInventory("authorization", controls); err != nil {
+		return err
 	}
 	counts["reader"], err = f.ValidateSchemas(ctx, readers)
 	if err != nil {
@@ -300,4 +320,43 @@ func admissionScope(policy Document, admitted bool) bool {
 	}
 	vars := []any{Document{"name": "reviewObject", "expression": "dyn(object)"}, Document{"name": "priorObject", "expression": "dyn(oldObject)"}}
 	return len(policy) == 5 && reflect.DeepEqual(policy["matchConstraints"], Document{"resourceRules": rules}) && reflect.DeepEqual(policy["variables"], vars)
+}
+
+// Bind the complete fixed fixtures in addition to the field checks. These
+// cover sidecars, credential projections, egress, copied labels and grants,
+// including fields that Kubernetes schemas otherwise leave optional.
+func projectionInventory(group string, docs []Document) error {
+	expected := map[string]string{
+		apps:            "0ab33c35c0648a404141688f2ad349ee7343baa154e25d980c8b2865ffd3dc8c",
+		projectionApps:  "6623ea6892480d24bd3e981544766f2c48eb3e5426c7b611830f46c3f6e4a0c6",
+		"reader":        "c55c8c4e80b154d1889bdef049be103efdb031b0dff1b844c165b5903c5e87b2",
+		"authorization": "c28a3bb2428485c98a7a85427104ffbd973fc4663737f191356009399af51df1",
+	}
+	raw, err := json.Marshal(docs, json.Deterministic(true))
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != expected[group] {
+		return fmt.Errorf("unreviewed %s projection inventory", group)
+	}
+	return nil
+}
+
+func (f fixtures) observerBaseline(ctx context.Context, docs []Document) error {
+	baseline, err := f.render(ctx, runtimeChart, "fleetiq", apps, "-f", previewBase+"/runtime.yaml", "-f", providerPreview+"/runtime.yaml", "-f", demo+"/runtime.yaml", "--set", "maintenance=true,network.oidcCidrs={172.18.0.4/32}", "--set-string", "backend.image="+f.image)
+	if err != nil {
+		return err
+	}
+	var unchanged []Document
+	for _, d := range docs {
+		switch object(d["metadata"])["name"] {
+		case observerName, observerName + "-postgres":
+			continue
+		}
+		if d["kind"] == "HTTPRoute" {
+			d = find(baseline, "HTTPRoute", "fleetiq")
+		}
+		unchanged = append(unchanged, d)
+	}
+	if len(docs) != len(baseline)+5 || !reflect.DeepEqual(unchanged, baseline) {
+		return errors.New("observer changed unrelated resources")
+	}
+	return nil
 }

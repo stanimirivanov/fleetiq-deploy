@@ -15,13 +15,10 @@ import (
 
 const help = `Usage: fleetiq-deploy verify manifests [--tools-dir ABSOLUTE_PATH]
 
-Offline manifest qualification candidate. Full verification is unavailable
-until every product gate is qualified.
+Verify reviewed manifests offline. No activation is performed.
 `
 
-// Run adapts the installed entry point to the manifest qualification gate. Until
-// the remaining product checks are complete, the command
-// refuses rather than producing a misleading successful receipt.
+// Run emits the complete offline receipt only after verification and cleanup.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	switch {
 	case len(args) == 0 || len(args) == 1 && args[0] == "--help":
@@ -52,19 +49,23 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	evidence, err := manifests.CheckCandidate(ctx, cache, manifests.AcquireNative, manifests.ExecuteNative)
-	if len(evidence.States) > 0 {
-		if raw, encodeErr := json.Marshal(evidence, json.Deterministic(true)); encodeErr == nil {
-			fmt.Fprintf(stderr, "partial offline measurements %s\n", raw)
-		}
-	}
 	if err != nil {
-		if err == manifests.ErrIncomplete {
-			fmt.Fprintln(stderr, err)
-		} else {
-			fmt.Fprintln(stderr, "manifest verification incomplete", err)
-		}
+		fmt.Fprintln(stderr, "manifest verification incomplete", err)
 		return 1
 	}
-	fmt.Fprintln(stderr, "manifest verification incomplete: full gate unavailable")
-	return 1
+	receipt, err := evidence.Receipt()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	raw, err := json.Marshal(receipt, json.Deterministic(true))
+	if err != nil {
+		fmt.Fprintln(stderr, "manifest receipt encoding failed")
+		return 1
+	}
+	if n, err := stdout.Write(append(raw, '\n')); err != nil || n != len(raw)+1 {
+		fmt.Fprintln(stderr, "manifest receipt write failed")
+		return 1
+	}
+	return 0
 }

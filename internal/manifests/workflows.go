@@ -30,6 +30,7 @@ var compositions = map[string]string{
 }
 
 func (f fixtures) workflows(ctx context.Context, result *CandidateEvidence) error {
+	result.WorkflowCounts = map[string]int{}
 	for path, digest := range compositions {
 		raw, err := fs.ReadFile(f.data, "operations/"+path+"/kustomization.yaml")
 		if err != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != digest {
@@ -66,7 +67,15 @@ func (f fixtures) workflows(ctx context.Context, result *CandidateEvidence) erro
 				}
 			}
 			inputs := fmt.Sprintf("PGHOST=fleetiq-db-rw.fleetiq-data.svc\n%sFLEETIQ_DATABASE_OID=16401\nFLEETIQ_WORKLOADS=%s\nFLEETIQ_RELEASE_DIGEST=sha256:%s\n", extra, workloads, strings.Repeat(suffix, 64))
-			if os.WriteFile(filepath.Join(dir, env), []byte(inputs), 0600) != nil || os.WriteFile(filepath.Join(dir, "inventory.json"), inventory, 0600) != nil {
+			if err := os.WriteFile(filepath.Join(dir, env), []byte(inputs), 0600); err != nil {
+				return err
+			}
+			if i >= 2 {
+				if _, err := run("build", "."); !errors.Is(err, errRejected) {
+					return errors.New("owner workflow accepted missing inventory")
+				}
+			}
+			if os.WriteFile(filepath.Join(dir, "inventory.json"), inventory, 0600) != nil {
 				return errors.New("cannot stage synthetic workflow inputs")
 			}
 			if _, err := run("edit", "set", "namespace", "fleetiq-releases"); err != nil {
@@ -87,11 +96,20 @@ func (f fixtures) workflows(ctx context.Context, result *CandidateEvidence) erro
 		if err = f.workflowPolicy(docs, phase); err != nil {
 			return fmt.Errorf("workflow %s: %w", phase, err)
 		}
+		if err := workflowInventory(phase, docs); err != nil {
+			return err
+		}
 		count, err := f.ValidateSchemas(ctx, docs)
 		if err != nil {
 			return err
 		}
 		result.WorkflowSchemas += count
+		result.WorkflowCounts[phase] = count
+		if i >= 2 {
+			if err := f.ownerControls(ctx, dir, phase); err != nil {
+				return fmt.Errorf("%s owner controls: %w", phase, err)
+			}
+		}
 	}
 	return nil
 }
@@ -208,6 +226,78 @@ func (f fixtures) workflowPolicy(docs []Document, phase string) error {
 				return errors.New("unreviewed SQL command")
 			}
 		}
+	}
+	return nil
+}
+
+// Each overlay is disposable. Apply one independent mutation at a time
+// after the positive render, retaining the reviewed resource graph.
+func (f fixtures) ownerControls(ctx context.Context, dir, phase string) error {
+	path := filepath.Join(dir, "kustomization.yaml")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	overlay, err := Documents(raw)
+	if err != nil || len(overlay) != 1 || len(list(overlay[0]["patches"])) == 0 {
+		return errors.New("missing owner overlay patch")
+	}
+	patch := object(list(overlay[0]["patches"])[0])
+	original := text(patch["patch"])
+	if original == "" {
+		return errors.New("empty owner patch")
+	}
+	for _, control := range []struct {
+		op, path, value, reason string
+		schema                  bool
+	}{
+		{"replace", "/spec/templates/0/container/args/4", "--file=/operation/unselected.sql", "unreviewed owner batch", false},
+		{"replace", "/spec/volumes/1/configMap/items/0/path", "nonexistent-owner-sql-fixture.sql", "unreviewed SQL projection", false},
+		{"add", "/spec/synchronization", "{ mutexes: [{ name: fleetiq-workload-database }] }", "owner workflow controls changed", true},
+		{"add", "/spec/onExit", "execute", "unexpected workflow execution authority", true},
+	} {
+		patch["patch"] = original + fmt.Sprintf("\n- op: %s\n  path: %s\n  value: %s\n", control.op, control.path, control.value)
+		b, err := json.Marshal(overlay[0])
+		if err != nil {
+			return err
+		}
+		if err = os.WriteFile(path, b, 0600); err != nil {
+			return err
+		}
+		rendered, err := f.tools.Run(ctx, "kustomize", []string{"build", "."}, dir)
+		if err != nil {
+			return err
+		}
+		docs, err := Documents(rendered)
+		if err != nil {
+			return err
+		}
+		if control.schema {
+			if _, err := f.ValidateSchemas(ctx, docs); err != nil {
+				return err
+			}
+		}
+		if err := f.workflowPolicy(docs, phase); err == nil || err.Error() != control.reason {
+			return fmt.Errorf("missing owner refusal for %s", control.path)
+		}
+	}
+	return nil
+}
+
+// These are the six closed synthetic compositions. Include SQL, arguments,
+// metadata, environment and every mount in the canonical comparison.
+func workflowInventory(phase string, docs []Document) error {
+	expected := map[string]string{
+		"example":     "73fff0badb59dc922351a8d29db423c0e6db0fa2bf6d7c09790c844949d6e460",
+		"demo":        "591e8bbcb38329ef37bf9dcf96680d0b548a147230a410906d67ea491d12e220",
+		"grant":       "98e4b76ad045de273974c3ee96665b9423b93555b43a8bb5a6fe03996e1db114",
+		"withdraw":    "4597434ed2e535a26a0c74e6c58c7318e366722dad8a4882168dc46f143b3241",
+		"grant-v2":    "f48dc21af1f53c335da2187f25636bf3ad838d1fb4ae3dd120bf22ff6d0e9ef7",
+		"withdraw-v2": "fc7f7e81e7df0541799b063ebe097949a01c7e344bfa3f9921a2206b30b9f8d6",
+	}
+	raw, err := json.Marshal(docs, json.Deterministic(true))
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != expected[phase] {
+		return fmt.Errorf("unreviewed %s workflow inventory", phase)
 	}
 	return nil
 }

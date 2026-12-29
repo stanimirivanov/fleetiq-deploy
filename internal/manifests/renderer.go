@@ -42,8 +42,8 @@ func Documents(raw []byte) ([]Document, error) {
 type PreviewState struct {
 	Maintenance   bool `json:"maintenance"`
 	Nonlocal      bool `json:"nonlocal"`
-	ProviderLocal bool `json:"providerLocal,omitempty"`
-	Analytics     bool `json:"analytics,omitempty"`
+	ProviderLocal bool `json:"providerLocal,omitzero"`
+	Analytics     bool `json:"analytics,omitzero"`
 }
 
 func PreviewStates() []PreviewState {

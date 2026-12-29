@@ -29,9 +29,10 @@ type PreviewMeasurement struct {
 	Schemas   int `json:"schemas"`
 }
 
-// CandidateEvidence records only the ported offline sensors. It cannot be used
-// as the complete manifest-gate receipt while product checks remain pending.
+// CandidateEvidence records native observations before mapping to the public receipt.
 type CandidateEvidence struct {
+	Fingerprints      map[string]string
+	WorkflowCounts    map[string]int
 	Tools             map[string]string    `json:"tools"`
 	FixtureSchemas    map[string]int       `json:"fixtureSchemas"`
 	ProjectionSchemas map[string]int       `json:"projectionSchemas"`
@@ -48,9 +49,7 @@ type CandidateEvidence struct {
 	Activation        string               `json:"activation"`
 }
 
-// CheckCandidate runs the available Go qualification path. Missing shared
-// adapters and missing owner-policy coverage are hard failures. The same call
-// graph will own the full gate once all of its checks have been ported.
+// CheckCandidate returns evidence only after every offline sensor succeeds.
 func CheckCandidate(ctx context.Context, cache string, acquire AcquireInputs, execute Executor) (evidence CandidateEvidence, err error) {
 	lock, err := ParseLock([]byte(manifestlock.Reviewed()))
 	if err != nil {
@@ -117,5 +116,11 @@ func CheckCandidate(ctx context.Context, cache string, acquire AcquireInputs, ex
 	if err := renderer.checkSpecialists(ctx, &result); err != nil {
 		return evidence, err
 	}
-	return result, ErrIncomplete
+	if err := result.complete(); err != nil {
+		return evidence, err
+	}
+	if err := ctx.Err(); err != nil {
+		return evidence, err
+	}
+	return result, nil
 }

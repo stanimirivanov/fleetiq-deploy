@@ -1,11 +1,15 @@
 package manifests
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"github.com/stanimirivanov/fleetiq-deploy/internal/orderedjson"
+	"go.yaml.in/yaml/v3"
+	"io"
 	"io/fs"
 	"os"
 	"reflect"
@@ -76,6 +80,9 @@ func (r *Renderer) checkSpecialists(ctx context.Context, result *CandidateEviden
 }
 
 func (f fixtures) render(ctx context.Context, chart, release, namespace string, flags ...string) ([]Document, error) {
+	return f.renderOrdered(ctx, nil, chart, release, namespace, flags...)
+}
+func (f fixtures) renderOrdered(ctx context.Context, fingerprint *string, chart, release, namespace string, flags ...string) ([]Document, error) {
 	args := []string{"template", release, chart, "--namespace", namespace, "--kube-version", f.kubernetes}
 	raw, err := f.tools.Run(ctx, "helm", append(args, flags...), f.dir)
 	if err != nil {
@@ -88,6 +95,12 @@ func (f fixtures) render(ctx context.Context, chart, release, namespace string, 
 	for _, d := range docs {
 		if _, ok := object(object(d["metadata"])["annotations"])["helm.sh/hook"]; ok {
 			return nil, errors.New("fixture hook refused")
+		}
+	}
+	if fingerprint != nil {
+		*fingerprint, err = phaseFingerprint(raw, len(docs))
+		if err != nil {
+			return nil, err
 		}
 	}
 	return docs, nil
@@ -105,6 +118,7 @@ type databasePhase struct {
 
 func (f fixtures) dataPhases(ctx context.Context, result *CandidateEvidence) error {
 	result.DemoData = map[string]int{}
+	result.Fingerprints = map[string]string{}
 	for _, phase := range []databasePhase{
 		{name: "migration", migration: true}, {name: "bootstrap", bootstrap: true}, {name: "runtime", workloads: commands},
 		{name: "rebuild-current-owner", migration: true, rebuild: true}, {name: "rebuild-current", rebuild: true},
@@ -112,7 +126,8 @@ func (f fixtures) dataPhases(ctx context.Context, result *CandidateEvidence) err
 	} {
 		phase.maintenance = phase.name != "runtime"
 		phase.retire = true
-		docs, err := f.render(ctx, dataChart, "fleetiq", "fleetiq-data", "-f", demo+"/data.yaml", "-f", demo+"/"+phase.name+".yaml")
+		var digest string
+		docs, err := f.renderOrdered(ctx, &digest, dataChart, "fleetiq", "fleetiq-data", "-f", demo+"/data.yaml", "-f", demo+"/"+phase.name+".yaml")
 		if err != nil {
 			return fmt.Errorf("demo %s: %w", phase.name, err)
 		}
@@ -124,6 +139,7 @@ func (f fixtures) dataPhases(ctx context.Context, result *CandidateEvidence) err
 			return err
 		}
 		result.DemoData[phase.name] = count
+		result.Fingerprints[phase.name] = digest
 	}
 	return nil
 }
@@ -277,4 +293,31 @@ func (f fixtures) workerPhases(ctx context.Context, result *CandidateEvidence) e
 		}
 	}
 	return nil
+}
+
+// The original phase identity is SHA256(JSON.stringify(rendered)). Go maps
+// discard insertion order, so encode the same validated document stream in
+// source order for this one wire-level identity.
+func phaseFingerprint(raw []byte, count int) (string, error) {
+	decoder := yaml.NewDecoder(bytes.NewReader(raw))
+	seq := yaml.Node{Kind: yaml.SequenceNode}
+	for {
+		var n yaml.Node
+		err := decoder.Decode(&n)
+		if err == io.EOF {
+			break
+		}
+		if err != nil || len(n.Content) != 1 || n.Content[0].Kind != yaml.MappingNode {
+			return "", errors.New("invalid data phase YAML")
+		}
+		seq.Content = append(seq.Content, n.Content[0])
+	}
+	if len(seq.Content) != count {
+		return "", errors.New("data phase fingerprint inventory changed")
+	}
+	var b bytes.Buffer
+	if err := orderedjson.Write(&b, &seq); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(b.Bytes())), nil
 }

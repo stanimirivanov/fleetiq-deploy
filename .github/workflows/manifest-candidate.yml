@@ -26,14 +26,18 @@ jobs:
           go mod download
           go mod verify
           go run ./cmd/stage-manifests --download "$RUNNER_TEMP/manifest-tools"
-      - name: Run offline Go checks and native controls
+      - name: Run offline Go checks
         env:
           GOPROXY: 'off'
-          FLEETIQ_MANIFEST_TOOLS: ${{ runner.temp }}/manifest-tools
         run: |
           go test -count=1 ./...
           go vet ./...
           go build ./...
           go test -race -count=1 ./...
+      - name: Verify installed CLI, complete receipt, refusals and restoration
+        env:
+          GOPROXY: 'off'
+          FLEETIQ_MANIFEST_TOOLS: ${{ runner.temp }}/manifest-tools
+        run: |
           go test -tags=native -count=1 -v ./internal/manifests
           git diff --exit-code -- go.mod go.sum
