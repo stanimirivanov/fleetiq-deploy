@@ -99,3 +99,20 @@ digest and independent Docker inspection by ID. Keep intent, result hash
 and create-once inventory separate so a lost reply can be observed without
 loading again. No atomic Docker transaction, power-loss guarantee, private
 acquisition, live builder parity or caller retirement is claimed.
+
+## Addendum · offline first base startup under #123
+
+[Installed first up](../operations/local-installation.md#installed-first-up-candidate)
+takes the checkout, local and selected instance locks in build order.
+Init now also binds the original owner and database password independently
+of later OIDC edits. Earlier receipts support unchanged init recovery only.
+Never upgrade an earlier receipt by adopting current files.
+
+Recheck installed build recovery, local PostgreSQL ID, pinned render and
+empty project before dispatch. Keep intent and the rendered recipe for
+future down even on failure. Compose cannot atomically reserve the project.
+Require exclusive custody throughout. A lost reply permits observation of
+the exact healthy inventory under that assumption. It cannot establish
+causation. A completed receipt also binds resource identities and starts.
+Keep restart blocked during uncertainty. No pull, rebuild, recreation,
+CA export, trust change, live qualification or retirement follows.

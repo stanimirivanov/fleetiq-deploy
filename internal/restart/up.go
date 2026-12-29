@@ -1,0 +1,204 @@
+package restart
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"time"
+
+	"github.com/stanimirivanov/deployment-primitives/durable"
+	"github.com/stanimirivanov/deployment-primitives/lock"
+	"github.com/stanimirivanov/fleetiq-deploy/local"
+)
+
+const (
+	upIntent = "up-intent"
+	recipe   = "applied-compose.json"
+	upResult = "up-result"
+)
+
+var upPending = errors.New("up unresolved: preserve the instance and recipe, observe with --recover and the original digest, investigate partial state without replay")
+var upRefused = errors.New("first up refused: check init, configured OIDC, reviewed build, pinned local images, empty project and original target")
+
+type startup struct {
+	builder
+	instanceLock, localLock *lock.Handle
+}
+type startupPlan struct {
+	selection
+	Target                   dockerIdentity
+	Build, PostgresID, Token string
+	Recipe                   []byte
+}
+
+func up(ctx context.Context, root, dir, name, mode, token string, out io.Writer) error {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
+	defer cancel()
+	var locks []*lock.Handle
+	for _, path := range []string{root, root + "/.local", dir} {
+		h, e := lock.Acquire(ctx, lock.Scope{Directory: path})
+		if e != nil {
+			return upRefused
+		}
+		defer h.Close()
+		locks = append(locks, h)
+	}
+	s, e := openSite(root, dir, name)
+	if e != nil {
+		return upRefused
+	}
+	defer s.close()
+	git, e := os.Open("/usr/bin/git")
+	if e != nil {
+		return upRefused
+	}
+	defer git.Close()
+	u := startup{builder{s, sourceGit{git}}, locks[2], locks[1]}
+	return u.start(ctx, mode, token, out)
+}
+
+// The init receipt retains a second proof over only the immutable inputs.
+// The original full proof remains necessary for recovery of unconfigured init.
+func (u startup) initialized(target dockerIdentity) bool {
+	root, e := directoryID(u.root)
+	template, err := local.LocalBase().ReadFile("config.example.json")
+	if e != nil || err != nil || u.parents(false) != nil {
+		return false
+	}
+	_, plan, e := u.initIdentity(target, root, template)
+	if e != nil {
+		return false
+	}
+	receipt, err := durable.Read(u.instanceLock, initReceipt, 128)
+	if err != nil || len(receipt) != 128 || !digest.Match(receipt[:64]) {
+		return false
+	}
+	proof, e := fileProof(u.dir, plan+string(receipt[:64]), "owner.json", "database-password")
+	if e != nil || !bytes.Equal(proof, receipt[64:]) {
+		return false
+	}
+	for _, name := range []string{"database-password", "oidc-client-secret"} {
+		info, e := os.Lstat(u.dir + "/" + name)
+		if e != nil || info.Mode().Perm() != 0644 {
+			return false
+		}
+	}
+	return true
+}
+
+func (u startup) selectBase(ctx context.Context) (startupPlan, error) {
+	var p startupPlan
+	b, e := u.plan(ctx)
+	if e != nil || !u.initialized(b.Target) || u.recoverBuild(ctx, u.localLock, b, io.Discard) != nil {
+		return p, upRefused
+	}
+	p.Target, p.Build = b.Target, b.token()
+	p.selection, e = u.inputs()
+	if e != nil || p.Owner.Context != p.Target.Context || p.Owner.Daemon != p.Target.Daemon {
+		return p, upRefused
+	}
+	var pg []object
+	if !decode([]byte(u.dock(ctx, "--host", p.Target.Host, "image", "inspect", p.Lock.Images.Postgres)), &pg) || len(pg) != 1 || !imageID.MatchString(pg[0].ID) {
+		return p, upRefused
+	}
+	p.PostgresID = pg[0].ID
+	p.Applied, e = u.model(ctx, p.selection, p.Target.Host)
+	if e != nil {
+		return p, upRefused
+	}
+	p.Recipe, e = json.Marshal(p.Applied, json.Deterministic(true))
+	if e != nil {
+		return p, upRefused
+	}
+	data, e := json.Marshal(p, json.Deterministic(true))
+	if e != nil || ctx.Err() != nil {
+		return p, upRefused
+	}
+	p.Token = sum(data)
+	return p, nil
+}
+
+func (u startup) state(p startupPlan, recovery bool) bool {
+	entries, e := os.ReadDir(u.dir)
+	if e != nil {
+		return false
+	}
+	expected := map[string]bool{"owner.json": true, "database-password": true, "config.json": true, "oidc-client-secret": true, initReceipt: true}
+	if recovery {
+		for name, want := range map[string][]byte{upIntent: []byte(p.Token), recipe: p.Recipe} {
+			actual, e := durable.Read(u.instanceLock, name, 2<<20)
+			if e != nil || !bytes.Equal(actual, want) {
+				return false
+			}
+			expected[name] = true
+		}
+		expected[upResult] = true
+	}
+	for _, entry := range entries {
+		if !expected[entry.Name()] {
+			return false
+		}
+	}
+	return true
+}
+
+func (u startup) start(ctx context.Context, mode, token string, out io.Writer) error {
+	recoverOnly := mode == "--recover"
+	p, e := u.selectBase(ctx)
+	if e != nil || mode != "preview" && p.Token != token || !u.state(p, recoverOnly) {
+		return upRefused
+	}
+	if !recoverOnly {
+		if !u.emptyProject(ctx, p.Target.Host) {
+			return upRefused
+		}
+		if mode == "preview" {
+			_, e = fmt.Fprintf(out, "Create fleetiq-dev-%s owner %s on %s %q daemon %s\npostgres %s %s backend %s edge %s\napplication and internal database networks, database and certificates volumes, edge 127.0.0.1:%d OIDC issuer %q client %q authority %q\nSave applied recipe and wait for Docker health without pull, build or CA trust\npreview %s\n", u.name, p.Owner.ID, p.Target.Context, p.Target.Host, p.Target.Daemon, p.Lock.Images.Postgres, p.PostgresID, p.Images.Backend, p.Images.Edge, p.Config.Port, p.Config.OIDC.Issuer, p.Config.OIDC.Client, p.Config.OIDC.Authority, p.Token)
+			return e
+		}
+		if durable.CreateOnce(u.instanceLock, upIntent, []byte(token)) != nil || durable.CreateOnce(u.instanceLock, recipe, p.Recipe) != nil {
+			return upPending
+		}
+		again, e := u.selectBase(ctx)
+		if e != nil || again.Token != token || !u.state(p, true) || !u.emptyProject(ctx, p.Target.Host) || ctx.Err() != nil {
+			return upPending
+		}
+		if _, e = u.base(ctx, "up", "--detach", "--wait", "--wait-timeout", "180", "--no-build", "--pull", "never", "--no-recreate", "postgres", "backend", "edge"); e != nil {
+			return upPending
+		}
+	}
+	snap, e := u.observeBase(ctx, p.selection, p.PostgresID)
+	if e != nil {
+		return upPending
+	}
+	again, e := u.selectBase(ctx)
+	if e != nil || again.Token != token || !u.state(p, true) {
+		return upPending
+	}
+	result := []byte(token + snap.token())
+	previous, e := durable.Read(u.instanceLock, upResult, 128)
+	if errors.Is(e, os.ErrNotExist) {
+		e = durable.CreateOnce(u.instanceLock, upResult, result)
+	} else if !bytes.Equal(previous, result) {
+		return upPending
+	}
+	if e != nil {
+		return upPending
+	}
+	_, e = fmt.Fprintln(out, "observed healthy base containers", snap.Target, token, "CA export and HTTPS verification pending")
+	return e
+}
+
+func upResolved(h *lock.Handle, dir string) bool {
+	intent, e := durable.Read(h, upIntent, 64)
+	if errors.Is(e, os.ErrNotExist) {
+		_, e = os.Lstat(dir + "/" + upResult)
+		return os.IsNotExist(e)
+	}
+	result, err := durable.Read(h, upResult, 128)
+	return e == nil && err == nil && digest.Match(intent) && len(result) == 128 && bytes.Equal(intent, result[:64]) && digest.Match(result[64:])
+}

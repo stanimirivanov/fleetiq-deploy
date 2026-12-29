@@ -2,7 +2,9 @@ package cli_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json/v2"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -90,6 +92,14 @@ func TestInstalledSources(t *testing.T) {
 	if b, e := exec.Command("go", "build", "-o", base+"/docker", "testdata/docker.go").CombinedOutput(); e != nil {
 		t.Fatal(string(b))
 	}
+	fake := read(base + "/docker")
+	pin := fmt.Sprintf("%x", sha256.Sum256(fake))
+	source := read(base + "/site.go")
+	start := bytes.Index(source, []byte(`const composeSHA = "`)) + len(`const composeSHA = "`)
+	copy(source[start:], pin)
+	write(base+"/site.go", source)
+	must(os.MkdirAll(base+"/.docker/cli-plugins", 0700))
+	must(os.Symlink(base+"/docker", base+"/.docker/cli-plugins/docker-compose"))
 	overlay, e := json.Marshal(map[string]any{"Replace": map[string]string{original: root + "/local/artifacts.lock.json", site: base + "/site.go"}})
 	must(e)
 	write(base+"/overlay.json", overlay)

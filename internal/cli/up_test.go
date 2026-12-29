@@ -1,0 +1,119 @@
+package cli_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func installedUp(t *testing.T, root, bin string) {
+	t.Helper()
+	run := func(code int, action string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(bin, append([]string{"local", action, "fresh"}, args...)...)
+		cmd.Dir = root
+		cmd.Env = []string{"HOME=" + filepath.Dir(root), "PATH=/missing"}
+		out, _ := cmd.CombinedOutput()
+		if cmd.ProcessState.ExitCode() != code || strings.Contains(string(out), "synthetic-private") {
+			t.Fatalf("%v got %d %s", args, cmd.ProcessState.ExitCode(), out)
+		}
+		return string(out)
+	}
+	run(1, "up")
+	must := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	write := func(name, value string) { must(os.WriteFile(root+"/"+name, []byte(value), 0600)) }
+	read := func(name string) string { b, e := os.ReadFile(root + "/" + name); must(e); return string(b) }
+	for _, name := range []string{"config.example.json", "compose.yaml", "backend-entrypoint.sh", "healthcheck.sh", "Caddyfile"} {
+		data, e := os.ReadFile("../../local/" + name)
+		must(e)
+		write("local/"+name, string(data))
+	}
+	token := func(output string) string { f := strings.Fields(output); return f[len(f)-1] }
+	initToken := token(run(0, "init"))
+	run(0, "init", "--execute", initToken)
+	const dir = ".local/instances/fresh/"
+	receipt := read(dir + "init-state.json")
+	write(dir+"init-state.json", receipt[:64])
+	run(0, "init", "--recover", initToken)
+	run(1, "up")
+	config := strings.Replace(read("local/config.example.json"), "example.invalid", "example.org", 1)
+	write(dir+"config.json", config)
+	run(1, "up")
+	write(dir+"oidc-client-secret", "synthetic-private")
+	run(1, "up")
+	write(dir+"init-state.json", receipt)
+	for _, port := range []string{":90000", ":0", ":"} {
+		write(dir+"config.json", strings.Replace(config, "example.org", "example.org"+port, 1))
+		run(1, "up")
+	}
+	write(dir+"config.json", config)
+	preview := run(0, "up")
+	if !strings.Contains(preview, "127.0.0.1:58443") {
+		t.Fatal(preview)
+	}
+	plan := token(preview)
+	for _, file := range []string{"changed", "wrong-id", "foreign", dir + "restart-state.json", dir + "overlay.json"} {
+		write(file, "bad")
+		run(1, "up", "--execute", plan)
+		must(os.Remove(root + "/" + file))
+	}
+	for _, file := range []string{".local/build-result", ".local/images.json", dir + "init-state.json", "local/Caddyfile"} {
+		original := read(file)
+		write(file, "bad")
+		run(1, "up", "--execute", plan)
+		write(file, original)
+	}
+	write(dir+"config.json", strings.Replace(config, "58443", "58444", 1))
+	run(1, "up", "--execute", plan)
+	write(dir+"config.json", config)
+	for _, name := range []string{"started", dir + "up-intent", dir + "applied-compose.json"} {
+		if _, e := os.Lstat(root + "/" + name); !os.IsNotExist(e) {
+			t.Fatal(name)
+		}
+	}
+	write("lost", "")
+	run(1, "up", "--execute", plan)
+	if strings.Contains(read(dir+"applied-compose.json"), "synthetic-private") {
+		t.Fatal("secret in recipe")
+	}
+	run(1, "up", "--execute", plan)
+	if !strings.Contains(run(1, "restart"), "up unresolved") {
+		t.Fatal("restart not fenced")
+	}
+	for _, fault := range []string{"endpoint", "missing", "consumer", "partial", "unhealthy", "external", "alternate", "overlay", "exposed", "foreign", "oidc"} {
+		write(fault, "")
+		run(1, "up", "--recover", plan)
+		must(os.Remove(root + "/" + fault))
+	}
+	run(0, "up", "--recover", plan)
+	write("replaced", "")
+	run(1, "up", "--recover", plan)
+	must(os.Remove(root + "/replaced"))
+	run(0, "up", "--recover", plan)
+	if read("started") != "up" || read(".local/instances/.init-123456/canary") != "retained" {
+		t.Fatal("replay or changed staging")
+	}
+	// Preserve the interrupted fixture and exercise a separate clean start.
+	must(os.Rename(root+"/"+dir, root+"/previous"))
+	must(os.Rename(root+"/started", root+"/previous/started"))
+	must(os.Remove(root + "/lost"))
+	run(0, "init", "--execute", token(run(0, "init")))
+	write(dir+"config.json", config)
+	write(dir+"oidc-client-secret", "synthetic-private")
+	fresh := token(run(0, "up"))
+	run(1, "up", "--execute", plan)
+	run(0, "up", "--execute", fresh)
+	run(0, "up", "--recover", fresh)
+	write(dir+"database-password", strings.Repeat("a", 64))
+	run(1, "up", "--recover", fresh)
+	if read("started") != "up" {
+		t.Fatal("unexpected clean dispatch count")
+	}
+}

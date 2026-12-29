@@ -90,6 +90,9 @@ func Run(ctx context.Context, action string, args []string, out io.Writer) error
 		defer site.close()
 		return site.initialize(ctx, mode, token, out)
 	}
+	if action == "up" {
+		return up(ctx, root, dir, args[0], mode, token, out)
+	}
 	if action != "restart" {
 		return ErrUsage
 	}
@@ -109,6 +112,9 @@ func Run(ctx context.Context, action string, args []string, out io.Writer) error
 		return refused
 	}
 	defer site.close()
+	if !upResolved(h, dir) {
+		return upPending
+	}
 	return operate(ctx, h, site, mode, token, out)
 }
 

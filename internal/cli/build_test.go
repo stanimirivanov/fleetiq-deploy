@@ -172,4 +172,5 @@ func installedBuild(t *testing.T, root, bin string) {
 			t.Fatal(calls[i])
 		}
 	}
+	installedUp(t, root, bin)
 }

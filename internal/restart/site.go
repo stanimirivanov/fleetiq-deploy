@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -76,6 +77,9 @@ func (s *site) run(ctx context.Context, exe *os.File, env []string, args ...stri
 	spec := process.Spec{Executable: exe, MaxStdout: 4 << 20, MaxStderr: 1 << 20, Timeout: 15 * time.Second, Cleanup: 2 * time.Second}
 	if exe == s.compose && len(args) > 6 && args[6] == "restart" {
 		spec.Timeout = 2 * time.Minute
+	}
+	if exe == s.compose && len(args) > 6 && args[6] == "up" {
+		spec.Timeout = 4 * time.Minute
 	}
 	argv := append([]string{exe.Name()}, args...)
 	result, e := process.Run(ctx, spec.WithInvocation(argv, s.root, append([]string{"HOME=" + s.home, "PATH=/usr/bin:/bin", "COMPOSE_DISABLE_ENV_FILE=1"}, env...), nil))
@@ -182,6 +186,22 @@ func (s *site) packaging(dst any) (string, error) {
 }
 
 func (s *site) load() (selection, error) {
+	p, e := s.inputs()
+	if e != nil {
+		return p, e
+	}
+	raw, _ := read(filepath.Join(s.dir, "applied-compose.json"))
+	if json.Unmarshal(raw, &p.Applied) != nil || p.Applied == nil {
+		return p, refused
+	}
+	p.CA, _ = read(filepath.Join(s.dir, "root-ca.crt"))
+	if len(p.CA) == 0 {
+		return p, refused
+	}
+	return p, nil
+}
+
+func (s *site) inputs() (selection, error) {
 	var p selection
 	packaging, e := s.packaging(&p.Lock)
 	if e != nil {
@@ -192,7 +212,7 @@ func (s *site) load() (selection, error) {
 			return p, e
 		}
 	}
-	for path, dst := range map[string]any{"owner.json": &p.Owner, "config.json": &p.Config, "applied-compose.json": &p.Applied, "../../images.json": &p.Images} {
+	for path, dst := range map[string]any{"owner.json": &p.Owner, "config.json": &p.Config, "../../images.json": &p.Images} {
 		raw, _ := read(filepath.Join(s.dir, path))
 		if json.Unmarshal(raw, dst, json.RejectUnknownMembers(true)) != nil {
 			return p, refused
@@ -214,6 +234,7 @@ func (s *site) load() (selection, error) {
 	if e != nil ||
 		u.Scheme != "https" ||
 		u.Hostname() == "" ||
+		!validIssuerPort(u) ||
 		u.User != nil ||
 		strings.ContainsAny(c.OIDC.Issuer, "?#\r\n") ||
 		strings.Contains(strings.ToLower(u.Hostname()), ".invalid") ||
@@ -230,11 +251,15 @@ func (s *site) load() (selection, error) {
 		return p, refused
 	}
 	p.Files = a + b
-	p.CA, _ = read(filepath.Join(s.dir, "root-ca.crt"))
-	if len(p.CA) == 0 {
-		return p, refused
-	}
 	return p, nil
+}
+
+func validIssuerPort(u *url.URL) bool {
+	if u.Port() == "" {
+		return !strings.HasSuffix(u.Host, ":")
+	}
+	port, e := strconv.ParseUint(u.Port(), 10, 16)
+	return e == nil && port > 0
 }
 
 func healthy(ctx context.Context, port string, ca []byte) bool {
@@ -267,6 +292,14 @@ func healthy(ctx context.Context, port string, ca []byte) bool {
 }
 
 func (s *site) render(ctx context.Context, p selection, host string) (map[string]string, error) {
+	model, e := s.model(ctx, p, host)
+	if e != nil || !reflect.DeepEqual(model, p.Applied) {
+		return nil, refused
+	}
+	return s.hashes(ctx)
+}
+
+func (s *site) model(ctx context.Context, p selection, host string) (any, error) {
 	c := p.Config
 	port := fmt.Sprint(c.Port)
 	s.env = []string{
@@ -285,10 +318,14 @@ func (s *site) render(ctx context.Context, p selection, host string) (map[string
 	}
 	raw, e := s.base(ctx, "config", "--format", "json")
 	var model any
-	if e != nil || json.Unmarshal(raw, &model) != nil || !reflect.DeepEqual(model, p.Applied) {
+	if e != nil || json.Unmarshal(raw, &model) != nil || model == nil {
 		return nil, refused
 	}
-	raw, e = s.base(ctx, "config", "--hash", "*")
+	return model, nil
+}
+
+func (s *site) hashes(ctx context.Context) (map[string]string, error) {
+	raw, e := s.base(ctx, "config", "--hash", "*")
 	fields := strings.Fields(string(raw))
 	if e != nil || len(fields) != 6 {
 		return nil, refused
