@@ -18,7 +18,7 @@ import (
 
 const help = `Usage: fleetiq-deploy verify manifests [--tools-dir ABSOLUTE_PATH]
        fleetiq-deploy local sources|build [--execute SHA256 | --recover SHA256]
-       fleetiq-deploy local init|up|trust|bootstrap|restart|down INSTANCE [--execute SHA256 | --recover SHA256]
+       fleetiq-deploy local init|up|trust|bootstrap|analytics-up|analytics-stop|restart|down INSTANCE [--execute SHA256 | --recover SHA256]
        fleetiq-deploy verify candidate ABSOLUTE_DIRECTORY REVIEW_SHA256
        fleetiq-deploy verify oci-bundle REVISION ABSOLUTE_MANIFEST_RECEIPT
        fleetiq-deploy verify oci-result ABSOLUTE_DIRECTORY REVIEW_SHA256
@@ -29,7 +29,7 @@ Verification is offline. Local commands preview unless explicitly authorized.
 // Run dispatches the installed commands.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	switch {
-	case len(args) >= 2 && args[0] == "local" && (args[1] == "restart" || args[1] == "init" || args[1] == "sources" || args[1] == "build" || args[1] == "up" || args[1] == "trust" || args[1] == "bootstrap" || args[1] == "down"):
+	case len(args) >= 2 && args[0] == "local" && (args[1] == "restart" || args[1] == "init" || args[1] == "sources" || args[1] == "build" || args[1] == "up" || args[1] == "trust" || args[1] == "bootstrap" || args[1] == "analytics-up" || args[1] == "analytics-stop" || args[1] == "down"):
 		err := restart.Run(ctx, args[1], args[2:], stdout)
 		if errors.Is(err, restart.ErrUsage) {
 			fmt.Fprint(stderr, help)

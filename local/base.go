@@ -3,7 +3,7 @@ package local
 
 import "embed"
 
-//go:embed config.example.json artifacts.lock.json images/backend.Dockerfile* images/edge.Dockerfile* compose.yaml Caddyfile backend-entrypoint.sh healthcheck.sh
+//go:embed config.example.json artifacts.lock.json images/backend.Dockerfile* images/edge.Dockerfile* compose.yaml analytics/compose.yaml Caddyfile backend-entrypoint.sh healthcheck.sh
 var base embed.FS
 
 func LocalBase() embed.FS { return base }

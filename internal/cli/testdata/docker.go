@@ -114,6 +114,14 @@ var ids = []string{strings.Repeat("1", 64), strings.Repeat("2", 64), strings.Rep
 
 func output(v any) { b, e := json.Marshal(v); must(e); fmt.Println(string(b)) }
 func lifecycle(a []string) bool {
+	if a[0] == "stop" && slices.Equal(a[1:], workers) {
+		analyticsCall("s")
+		return true
+	}
+	if a[0] == "image" && strings.HasPrefix(a[2], "prom/alertmanager:") {
+		fmt.Printf(`[{"Id":"sha256:%s"}]`, strings.Repeat("e", 64))
+		return true
+	}
 	if a[1] == "ls" && !exists("started") {
 		if exists("foreign") {
 			fmt.Println(project + "_database")
@@ -156,6 +164,15 @@ func lifecycle(a []string) bool {
 			return true
 		}
 		fmt.Println(ids[0], ids[1])
+		if exists("analytics") {
+			if !slices.Contains(a, "--all") {
+				os.Exit(1)
+			}
+			fmt.Println(workers[0], workers[1])
+			if !exists("partial-workers") {
+				fmt.Println(workers[2])
+			}
+		}
 		if !exists("partial") {
 			fmt.Println(ids[2])
 		}
@@ -165,6 +182,9 @@ func lifecycle(a []string) bool {
 		return true
 	}
 	if a[1] == "ls" {
+		if !slices.Contains(a, "--filter") && exists("router-collision") {
+			fmt.Println(project + "_notifications")
+		}
 		if exists("stopped") && !slices.Contains(a, "--filter") && exists("collision-"+a[0]) {
 			fmt.Println(project + "-other")
 		}
@@ -178,6 +198,9 @@ func lifecycle(a []string) bool {
 			fmt.Println(project + "_certificates")
 		} else {
 			fmt.Println(project + "_application")
+			if exists("analytics") {
+				fmt.Println(project+"_notifications", project+"_receiver-egress")
+			}
 		}
 		fmt.Println(project + "_database")
 		return true
@@ -207,6 +230,16 @@ func lifecycle(a []string) bool {
 				peer = ids[2]
 			}
 			members := map[string]struct{}{ids[1]: {}, peer: {}}
+			if role == "notifications" || role == "receiver-egress" {
+				members = map[string]struct{}{}
+			}
+			if active() {
+				for i, roles := range workerRoles {
+					if slices.Contains(roles, role) {
+						members[workers[i]] = struct{}{}
+					}
+				}
+			}
 			if exists("endpoint") {
 				members[strings.Repeat("9", 64)] = struct{}{}
 			}
@@ -214,7 +247,7 @@ func lifecycle(a []string) bool {
 				delete(members, peer)
 			}
 			o["Containers"] = members
-			o["Internal"] = role == "database" && !exists("external")
+			o["Internal"] = role == "notifications" || role == "database" && !exists("external")
 		} else {
 			o["Driver"] = "local"
 			o["CreatedAt"] = "original"
@@ -225,6 +258,10 @@ func lifecycle(a []string) bool {
 		}
 	case "container":
 		i := slices.Index(ids, key)
+		if i < 0 {
+			worker(key, l, vars)
+			return true
+		}
 		name := []string{"postgres", "backend", "edge"}[i]
 		l[prefix+"service"] = name
 		l[prefix+"oneoff"] = "False"
@@ -306,6 +343,12 @@ func lifecycle(a []string) bool {
 	return true
 }
 func network(role string) string {
+	if role == "notifications" {
+		return strings.Repeat("e", 64)
+	}
+	if role == "receiver-egress" {
+		return strings.Repeat("f", 64)
+	}
 	if generation > 0 && !(role == "database" && exists("old-network")) {
 		return strings.Repeat(role[:1], 63) + fmt.Sprint(generation)
 	}
@@ -314,6 +357,17 @@ func network(role string) string {
 func compose(a []string) {
 	if a[1] != project || os.Getenv("DOCKER_HOST") != "unix:///fixture.sock" {
 		os.Exit(1)
+	}
+	if a[6] == "--file" && strings.HasSuffix(a[7], "/local/analytics/compose.yaml") && strings.HasPrefix(os.Getenv("FLEETIQ_ALERTMANAGER_IMAGE"), "prom/alertmanager:") && strings.HasSuffix(os.Getenv("FLEETIQ_ALERTMANAGER_CONFIG_FILE"), "/fresh/alertmanager.yml") {
+		if strings.Join(a[8:], " ") == "up --detach --wait --wait-timeout 180 --no-deps --no-build --pull never --no-recreate analytics-worker notification-worker alertmanager" {
+			must(os.WriteFile("router", []byte(os.Getenv("FLEETIQ_ALERTMANAGER_IMAGE")), 0600))
+			analyticsCall("u")
+			return
+		}
+		if strings.Join(a[8:], " ") == "config --hash *" {
+			fmt.Println("postgres", ids[0], "backend", ids[1], "edge", ids[2], "analytics-worker", strings.Repeat("a", 64), "notification-worker", strings.Repeat("b", 64), "alertmanager", strings.Repeat("c", 64))
+			return
+		}
 	}
 	switch strings.Join(a[6:], " ") {
 	case "run --rm --no-deps --pull never -T -e FLEETIQ_BOOTSTRAP_ACTOR_ID -e FLEETIQ_BOOTSTRAP_AUTHORITY_ID -e FLEETIQ_BOOTSTRAP_EXTERNAL_SUBJECT backend bootstrap-platform-operator":
@@ -393,4 +447,73 @@ func compose(a []string) {
 	default:
 		os.Exit(1)
 	}
+}
+
+var workers = []string{strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)}
+var workerRoles = [][]string{{"database"}, {"database", "notifications"}, {"notifications", "receiver-egress"}}
+
+func analyticsCall(effect string) {
+	f, e := os.OpenFile("analytics", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	must(e)
+	_, e = f.WriteString(effect)
+	must(e)
+	must(f.Close())
+	if exists("lost") {
+		os.Exit(1)
+	}
+}
+func active() bool { b, _ := os.ReadFile("analytics"); return strings.HasSuffix(string(b), "u") }
+func worker(key string, l, vars map[string]string) {
+	i := slices.Index(workers, key)
+	l[prefix+"service"] = []string{"analytics-worker", "notification-worker", "alertmanager"}[i]
+	l[prefix+"oneoff"] = "False"
+	l[prefix+"config-hash"] = key
+	if exists("wrong-worker") {
+		l[prefix+"config-hash"] = "wrong"
+	}
+	nets := map[string]any{}
+	for _, role := range workerRoles[i] {
+		id := ""
+		if active() {
+			id = network(role)
+		}
+		nets[project+"_"+role] = map[string]string{"NetworkID": id}
+	}
+	status := "exited"
+	if active() {
+		status = "running"
+	}
+	health := "healthy"
+	if exists("router-unhealthy") {
+		health = "unhealthy"
+	}
+	ref := vars["FLEETIQ_BACKEND_IMAGE"]
+	image := ref
+	var env []string
+	if i == 1 {
+		env = []string{"FLEETIQ_ALERTMANAGER_URL=http://alertmanager:9093/api/v2/alerts"}
+	}
+	cwd, e := os.Getwd()
+	must(e)
+	bind := func(src, dst string) map[string]string {
+		return map[string]string{"Type": "bind", "Source": src, "Destination": dst}
+	}
+	mounts := []map[string]string{bind(vars["FLEETIQ_DATABASE_PASSWORD_FILE"], "/run/secrets/database_password"), bind(cwd+"/local/backend-entrypoint.sh", "/opt/fleetiq/backend-entrypoint.sh")}
+	if i == 2 {
+		b, e := os.ReadFile("router")
+		must(e)
+		ref = string(b)
+		image = "sha256:" + strings.Repeat("e", 64)
+		mounts = []map[string]string{bind(cwd+"/.local/instances/fresh/alertmanager.yml", "/etc/alertmanager/alertmanager.yml")}
+	}
+	if exists("worker-mount") {
+		mounts = nil
+	}
+	calls, e := os.ReadFile("analytics")
+	must(e)
+	start := "2026-01-07T03:04:05Z"
+	if len(calls) > 2 {
+		start = "2026-01-08T03:04:05Z"
+	}
+	output([]any{map[string]any{"Id": key, "Image": image, "Mounts": mounts, "Config": map[string]any{"Labels": l, "Image": ref, "Env": env}, "State": map[string]any{"Running": active(), "Status": status, "StartedAt": start, "Health": map[string]string{"Status": health}}, "NetworkSettings": map[string]any{"Networks": nets}}})
 }

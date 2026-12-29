@@ -201,3 +201,24 @@ identity without invoking Compose run. This records the exact successful
 first reply from the reviewed caller contract. An already-present reply
 alone cannot identify the operator. Leave that and all ambiguous outcomes
 fenced. No audit, login, live idempotence or retirement claim.
+
+## Addendum · offline analytics under #123
+
+The [analytics candidate](../operations/analytics-notifications.md#installed-analytics-candidate)
+treats the private router file as selection only. An applied group includes
+stopped containers. Under startup locks, project inspection subtracts only
+the three verified members and their exact network endpoints before checking
+the original base. The base receipt format and verifier remain unchanged.
+
+Compose creates or starts that group without dependencies or recreation.
+Docker stops the recorded IDs so invalid current settings cannot redirect
+stop. Bind the private file by metadata only. Require exclusive custody
+throughout, including the interval between inspection and submission.
+The journal checksum detects accidental damage under that assumption.
+Keep the latest intent and result together using locked replacement.
+A pending action permits observation only. Neither Docker nor Compose
+provides atomic attribution. A partial result can require investigation.
+
+Keep base actions fenced while the group remains applied. Switching
+overlays, removal, live delivery, queue persistence and retirement require
+separate evidence. FleetIQ #123 and #125 retain their existing callers.

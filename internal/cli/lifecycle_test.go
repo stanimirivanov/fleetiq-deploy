@@ -7,6 +7,7 @@ import (
 )
 
 var orphanRecords = []string{
+	"analytics-state.json",
 	"cycle-02-restart-state.json", "cycle-02-up-intent", "cycle-01-restart-state.json",
 	"cycle-01-bootstrap-intent", "down-result", "cycle-00-up-result",
 	"cycle-16-down-intent", "cycle-x", "cycle-01-unknown",

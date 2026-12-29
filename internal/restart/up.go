@@ -68,6 +68,9 @@ func withStartup(ctx context.Context, action, root, dir, name, mode, token strin
 	if action == "trust" && u.cycle > 0 {
 		return trustRefused
 	}
+	if action == "analytics-up" || action == "analytics-stop" {
+		return u.analytics(ctx, action, mode, token, out)
+	}
 	if action == "down" {
 		return u.down(ctx, mode, token, out)
 	}
@@ -157,6 +160,10 @@ func (u startup) state(p startupPlan, recovery bool, additional ...string) bool 
 	}
 	expected := map[string]bool{"owner.json": true, "database-password": true, "config.json": true, "oidc-client-secret": true, initReceipt: true}
 	expected[bootstrapInput] = true
+	expected[routerFile] = true
+	if u.analyticsScope != nil {
+		expected[analyticsJournal] = true
+	}
 	if u.operator != "" || u.submitting {
 		expected[u.file(bootstrapIntent)] = true
 	}

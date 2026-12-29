@@ -215,7 +215,7 @@ func classifyLifecycle(dir string) (lifecycle, error) {
 			state.initialized = true
 		case journal:
 			state.restart = true
-		case upIntent, upResult, appliedState, downIntent, downResult, bootstrapIntent, bootstrapResult:
+		case analyticsJournal, upIntent, upResult, appliedState, downIntent, downResult, bootstrapIntent, bootstrapResult:
 			state.startup = true
 		default:
 			if strings.HasPrefix(name, "cycle-") {

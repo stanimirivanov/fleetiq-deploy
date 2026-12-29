@@ -19,7 +19,7 @@ func installedUp(t *testing.T, root, bin string) {
 		cmd.Env = []string{"HOME=" + filepath.Dir(root), "PATH=/missing"}
 		out, _ := cmd.CombinedOutput()
 		if cmd.ProcessState.ExitCode() != code || strings.Contains(string(out), "synthetic-private") {
-			t.Fatalf("%v got %d %s", args, cmd.ProcessState.ExitCode(), out)
+			t.Fatalf("%s %v got %d %s", action, args, cmd.ProcessState.ExitCode(), out)
 		}
 		return string(out)
 	}
@@ -208,6 +208,7 @@ func installedUp(t *testing.T, root, bin string) {
 	if read("started") != "upupup" {
 		t.Fatal("unexpected clean dispatch count")
 	}
+	installedAnalytics(t, root, run)
 }
 
 func installedDown(t *testing.T, root string, run func(int, string, ...string) string, lost bool) {

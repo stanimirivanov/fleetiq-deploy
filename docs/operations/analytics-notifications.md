@@ -176,3 +176,37 @@ Neither proves Helm ingestion/projection parity or live Gateway enforcement.
 See the [completed PR16 plan](../exec-plans/completed/m05-analytics-packaging.md)
 for historical receipt references and the initial qualification gap.
 A missing Docker daemon/socket permission is incomplete qualification, never a pass.
+
+## Installed analytics candidate
+
+Offline scope for #123 story 18. Keep the existing qualification and
+operator routes until live acceptance. Use only a synthetic installation
+with a completed Go startup recording individual IDs, exported public CA,
+working OIDC settings and reviewed local images including the pinned router.
+Use the private file above, nonempty, singly linked, owned by the operator
+and protected against group and other writes. Under the 0700 parent use
+0644 for a different container UID. Keep exclusive control of the checkout,
+engine, project, binaries and inputs. No other applied overlay is permitted.
+
+```text
+fleetiq-deploy local analytics-up development
+fleetiq-deploy local analytics-up development --execute UP_DIGEST
+fleetiq-deploy local analytics-stop development
+fleetiq-deploy local analytics-stop development --execute STOP_DIGEST
+```
+
+Check the project, target fingerprint and three services before using each
+preview digest. Start leaves dependencies running. Stop targets the original
+worker and router IDs even with invalid current settings. Neither command
+removes containers, networks or volumes. Stopped membership still blocks
+base actions. An unchanged selection can start again. A fresh preview of
+the requested state observes without dispatch. Changed router metadata
+requires investigation before reuse.
+
+On interruption use the same command with `--recover` and its original
+execution digest. Expect an unchanged base and all three services in the
+requested state. On refusal preserve `analytics-state.json` and the complete
+instance. Investigate partial effects or identity drift without retrying
+submission or switching callers. Only the latest submission is recoverable.
+Process state and router health cannot establish queue progress, retained
+data or receiver delivery.
