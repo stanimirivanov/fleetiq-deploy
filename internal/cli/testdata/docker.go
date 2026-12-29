@@ -42,6 +42,13 @@ func main() {
 		}
 	}
 	a := os.Args[1:]
+	if exists("simulator") && strings.Join(a, " ") == "--project-name fleetiq-dev-offline --project-directory /offline/local --file /proc/self/fd/3 --file /proc/self/fd/4 --file /proc/self/fd/5 --profile demo-send config --format json" {
+		b, e := os.ReadFile("demo-model")
+		must(e)
+		_, e = os.Stdout.Write(b)
+		must(e)
+		return
+	}
 	if exists("simulator") && !(a[0] == "context" || len(a) > 3 && a[0] == "--host" && a[1] == "unix:///fixture.sock" && (a[2] == "info" || a[3] == "ls" || a[2] == "image" && a[3] == "inspect")) {
 		must(os.WriteFile("unexpected-demo", nil, 0600))
 		os.Exit(1)

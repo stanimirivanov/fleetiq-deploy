@@ -40,8 +40,16 @@ Compare `compose-base`, `compose-pipeline` and `compose-demo` with SHA-256
 of `local/compose.yaml`, `local/pipeline/compose.yaml` and
 `local/demo/compose.yaml`, respectively. Both calls check the exact files
 in that order against the installed copies. Even comment changes require
-restoring the matching files. Partial restoration still fails. This checks
-source bytes only. It does not render or start a Compose project.
+restoring the matching files. Partial restoration still fails.
+
+Both calls run pinned Compose `config` with the demo-send profile on sealed
+in-memory copies of those files. Compare `model` with the SHA-256 of the
+[reviewed JSON](../../internal/cli/testdata/demo.json). The complete output
+must match, including all nine services, simulator and issuer commands,
+read-only binds, isolation and loopback publications on 58443 and 59443.
+The render uses the reviewed simulator digest and fixed synthetic project,
+paths, user, application images and identity selections. It cannot establish
+that an actual installation works. No Compose project is started.
 
 Use the value after `--check` for SHA256. Refresh older previews.
 Both calls only inspect. Neither creates identity, pulls images nor grants

@@ -60,12 +60,34 @@ func demoInputs(t *testing.T, root, bin string) {
 		write(name, string(data))
 	}
 	calls := read("calls")
+	model, err := os.ReadFile("testdata/demo.json")
+	must(err)
+	write("demo-model", string(model))
 	first := run(0, private)
 	_, token, ok := strings.Cut(strings.TrimSpace(first), "--check ")
 	if !ok || len(token) != 64 {
 		t.Fatal(first)
 	}
 	check := func(code int) { t.Helper(); run(code, private, "--check", token) }
+	for _, edit := range [][2]string{
+		{`"simulator"`, `"extra"`}, {simulatorRef, "foreign"}, {"demo-send", "default"},
+		{"createDemoIssuer", "private-canary"}, {"https://issuer.fleetiq.test:59443", "https://foreign.test"},
+		{"127.0.0.1", "0.0.0.0"}, {"/offline/demo-inputs", "/"}, {"no-new-privileges:true", "no-new-privileges:false"},
+		{"device-ingress", "host"}, {`"read_only": true`, `"read_only": false`},
+	} {
+		changed := strings.Replace(string(model), edit[0], edit[1], 1)
+		if changed == string(model) {
+			t.Fatal(edit[0])
+		}
+		write("demo-model", changed)
+		run(1, private)
+		check(1)
+	}
+	write("demo-model", string(model))
+	if run(0, private) != first {
+		t.Fatal("model restoration changed preview")
+	}
+	check(0)
 	files := []string{"local/compose.yaml", "local/pipeline/compose.yaml", "local/demo/compose.yaml"}
 	originals := make(map[string]string)
 	for _, name := range files {
@@ -103,7 +125,7 @@ func demoInputs(t *testing.T, root, bin string) {
 		"identity b3a85794b29266e1014eb596e02971c1d1bd5c5fd89a1000b581831c0bb62d12 caddy 01b640c7c4fd1717e756f5f72650ac1cdbb81485afd96aeeb98a967ee28639fe " +
 		"compose-base 444ca7ab715f5126854637181462ddf36180b7cb098357932bab1a4ee7179fbc " +
 		"compose-pipeline 8eb123885bc5b1a4fa7316f31bccb76b6d37f901ccf399621ccf15a09d0df20a " +
-		"compose-demo 91a318879e99b4f19d332380ee53f69a06931594b446a444125039ba67745c69 --check "
+		"compose-demo 91a318879e99b4f19d332380ee53f69a06931594b446a444125039ba67745c69 model aac4d591272f810f7a8875a50160550da1ab8719eaf6f8432575d3c864c061f5 --check "
 	if !strings.Contains(first, public+token) {
 		t.Fatal(first)
 	}

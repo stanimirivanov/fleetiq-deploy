@@ -128,6 +128,22 @@ func pinnedDemo(t *testing.T, s *site) {
 	}
 	write(t, s.root+"/local/demo/compose.yaml", data)
 	const image = "ghcr.io/stanimirivanov/fleetiq-simulator@sha256:bdb77b9c6e63ea282c0f3cd8fa37213c71f7413fcda37726ea3501ee73a9b977"
+	files := demoFiles{demo: data}
+
+	files.base, err = os.ReadFile("../../local/compose.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files.pipeline, err = os.ReadFile("../../local/pipeline/compose.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.verifyDemoModel(t.Context(), files, strings.Replace(image, "bdb7", "aaaa", 1)); err == nil {
+		t.Fatal("different simulator accepted")
+	}
+	if err = s.verifyDemoModel(t.Context(), files, image); err != nil {
+		t.Fatal(err)
+	}
 	for i, entry := range s.env {
 		key, _, _ := strings.Cut(entry, "=")
 		switch key {
