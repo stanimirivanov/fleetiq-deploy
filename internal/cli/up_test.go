@@ -1,6 +1,8 @@
 package cli_test
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -133,6 +135,24 @@ func installedUp(t *testing.T, root, bin string) {
 	remove("unhealthy")
 	ca, original := read(dir+"root-ca.crt"), read(dir+"up-applied.json")
 	retained := token(run(0, "up"))
+	// A replacement with matching labels and a coherent build receipt still
+	// does not belong to the stopped installation.
+	pair, result := read(".local/images.json"), read(".local/build-result")
+	for _, digit := range []string{"a", "b"} {
+		old, newID := "sha256:"+strings.Repeat(digit, 64), "sha256:"+strings.Repeat("7", 64)
+		write(newID, read(old))
+		changed := strings.Replace(pair, old, newID, 1)
+		write(".local/images.json", changed)
+		write(".local/build-result", fmt.Sprintf("%x", sha256.Sum256([]byte(read(".local/build-intent")+changed))))
+		run(1, "up")
+		run(1, "up", "--execute", retained)
+		write(".local/images.json", pair)
+		write(".local/build-result", result)
+		remove(newID)
+		if token(run(0, "up")) != retained {
+			t.Fatal("image restoration")
+		}
+	}
 	for _, key := range []string{"down-result", "down-intent", "up-applied.json", "root-ca.crt", "restart-state.json"} {
 		saved := read(dir + key)
 		write(dir+key, "invalid")

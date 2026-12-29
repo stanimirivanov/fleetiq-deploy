@@ -170,6 +170,8 @@ uses the same locks and exclusive custody as first up. Record individual
 resource IDs and volume metadata in new startup snapshots. Preserve the
 old digest format when absent. Existing completed snapshots still support
 restart and down, but cannot establish individual ID freshness for reuse.
+Older completed results also lack the new snapshot fields for up recovery
+and CA export. Preserve them for manual review without reconstructing IDs.
 
 After observing down, bind the original records, restart journal when
 present, removal intent and exported CA in a create-once result. Chain

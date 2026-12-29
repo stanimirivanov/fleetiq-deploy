@@ -40,6 +40,8 @@ type history struct {
 	archived                     map[string]bool
 	used                         map[string]bool
 	last                         removal
+	images                       inventory
+	build                        string
 }
 
 func cycleFile(n int, name string) string {
@@ -141,6 +143,7 @@ func (u startup) advance() bool {
 	}
 	u.previous, u.last, u.caHash = seal, r, sum(ca)
 	u.postgresID = a.Plan.PostgresID
+	u.images, u.build = a.Plan.Images, a.Plan.Build
 	u.cycle++
 	return true
 }

@@ -125,7 +125,7 @@ func (u startup) selectBase(ctx context.Context) (startupPlan, error) {
 		return p, upRefused
 	}
 	p.PostgresID = pg[0].ID
-	if u.cycle > 0 && u.postgresID != p.PostgresID {
+	if u.cycle > 0 && (u.postgresID != p.PostgresID || u.images != p.Images || u.history.build != p.Build) {
 		return p, upRefused
 	}
 	p.Applied, e = u.model(ctx, p.selection, p.Target.Host)
