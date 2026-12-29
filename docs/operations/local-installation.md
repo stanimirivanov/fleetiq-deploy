@@ -69,7 +69,10 @@ and second-operator acceptance under #123 and #125.
 Use the installed sources candidate first. Retain the bundles, receipts,
 detached checkouts and matching packaging unchanged. This first build needs
 a vacant `.local/images.json`, no previous build intent or result and no
-restart journal in any instance. It never replaces existing builds.
+restart journal or startup, bootstrap or down records in any instance.
+The entire `cycle-` prefix is reserved, including incomplete or malformed
+names. Preserve unexpected records for investigation. Interrupted private
+init staging without these records may remain. Build never replaces existing builds.
 Use trusted Linux amd64 Git, `/usr/bin/docker`, system Buildx with metadata
 support and a local Linux Unix socket. Keep exclusive control of the
 checkout, account, Docker configuration, builder, cache and daemon.

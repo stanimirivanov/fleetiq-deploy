@@ -122,18 +122,20 @@ func Run(ctx context.Context, action string, args []string, out io.Writer) error
 	if _, err := os.Lstat(dir + "/" + site.file(downIntent)); !errors.Is(err, os.ErrNotExist) {
 		return downPending
 	}
-	// Only pre-Go installations lack all lifecycle evidence. Never adopt
-	// current resources as a substitute for an incomplete startup.
-	for _, name := range []string{initReceipt, upIntent, upResult, appliedState} {
-		if _, err := os.Lstat(filepath.Join(dir, name)); errors.Is(err, os.ErrNotExist) {
-			continue
-		}
+	state, err := classifyLifecycle(dir)
+	if err != nil {
+		return refused
+	}
+	// Only the unnumbered restart journal is valid on both paths.
+	if state.initialized || state.startup {
 		a, err := u.appliedBase(ctx, forRestart)
 		if err != nil {
 			return upPending
 		}
 		site.startupEvidence = &a
-		break
+	} else if state.full && !state.restart {
+		// Creating the first legacy journal must not put recovery over the limit.
+		return refused
 	}
 	return operate(ctx, h, site, site.file(journal), mode, token, out)
 }
