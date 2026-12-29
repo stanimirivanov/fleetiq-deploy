@@ -26,6 +26,8 @@ jobs:
       - name: Acquire reviewed module and native inputs
         run: |
           go mod download
+          # go mod tidy also loads the JSON Schema validator test dependencies.
+          go mod download github.com/dlclark/regexp2
           go mod verify
           go run ./cmd/stage-manifests --download "$RUNNER_TEMP/manifest-tools"
       - name: Verify ten recorded groups, workflow integrity and offline Go tests

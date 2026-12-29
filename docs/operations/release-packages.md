@@ -195,6 +195,9 @@ Do not change global Docker credentials merely to run artifact verification.
 
 ## Candidate and promotion admission
 
+For offline review use the [installed Go candidate verifier](../development/go-candidate-readback.md).
+Its report cannot replace live readback.
+
 During candidate preparation, use `pnpm releases:verify-artifacts` for the
 reviewed release BOM and
 [protected-source readback](argo-source-graphs.md#prepare-and-verify-a-source)

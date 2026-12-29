@@ -36,3 +36,11 @@ func TestInstalledHelpAdvertisesOnlyVerifiedScope(t *testing.T) {
 		}
 	}
 }
+
+func TestCandidateRequiresReviewedBytes(t *testing.T) {
+	var out, diagnostics bytes.Buffer
+	code := cli.Run(context.Background(), []string{"verify", "candidate", t.TempDir(), "sha256:" + strings.Repeat("a", 64)}, &out, &diagnostics)
+	if code != 1 || out.Len() != 0 || !strings.Contains(diagnostics.String(), "candidate verification incomplete") {
+		t.Fatalf("missing evidence: %d %q %q", code, out.String(), diagnostics.String())
+	}
+}
