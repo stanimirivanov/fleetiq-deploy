@@ -15,7 +15,7 @@ import (
 	"github.com/stanimirivanov/fleetiq-deploy/internal/qualification"
 )
 
-const verifierPin = "sha256:fca56b19bcbb7edc6032c20e02a1fc33895902f3d028a5216e96b70d33c4451f"
+const verifierPin = "sha256:b127da27ac9b7d316ed392b33ff4e3bc446bd35e509ee43ff37a21095fce52f6"
 
 var uid = regexp.MustCompile("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$")
 var fingerprint = regexp.MustCompile("^[a-f0-9]{64}$")
