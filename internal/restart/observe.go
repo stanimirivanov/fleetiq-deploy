@@ -35,6 +35,7 @@ type object struct {
 	}
 	State struct {
 		Running, Paused, Restarting bool
+		Status                      string
 		StartedAt                   time.Time
 		Health                      struct{ Status string }
 	}
@@ -110,6 +111,9 @@ func (s *site) inspectBase(ctx context.Context, p selection, postgresID string, 
 		if kind == "network" {
 			expected[0] = project + "_application"
 		}
+		if kind == "network" && s.analyticsScope != nil && s.analyticsScope.applied {
+			expected = append(expected, project+"_notifications", project+"_receiver-egress")
+		}
 		if !slices.Equal(names, expected) {
 			return snap, refused
 		}
@@ -119,14 +123,17 @@ func (s *site) inspectBase(ctx context.Context, p selection, postgresID string, 
 				return snap, refused
 			}
 			if kind == "network" {
-				if !digest.MatchString(r.ID) || r.Internal != (name == project+"_database") {
+				if !digest.MatchString(r.ID) || r.Internal != (name == project+"_database" || name == project+"_notifications") {
 					return snap, refused
 				}
 				networks[name] = r.ID
-				if r.Driver != "bridge" || len(r.Containers) != 2 {
+				if r.Driver != "bridge" {
 					return snap, refused
 				}
 				endpoints[name] = r.Containers
+				if name == project+"_notifications" || name == project+"_receiver-egress" {
+					continue
+				}
 			} else if r.Driver != "local" || r.Mountpoint == "" || r.CreatedAt == "" {
 				return snap, refused
 			}
@@ -137,6 +144,15 @@ func (s *site) inspectBase(ctx context.Context, p selection, postgresID string, 
 		}
 	}
 	ids := strings.Fields(run("ps", "--all", "--quiet", "--no-trunc", "--filter", filter))
+	if a := s.analyticsScope; a != nil && a.applied {
+		if len(ids) != 6 {
+			return snap, refused
+		}
+		ids, e = a.partition(s, ids, project, o.ID, networks, endpoints, inspect)
+		if e != nil {
+			return snap, e
+		}
+	}
 	if len(ids) != 3 {
 		return snap, refused
 	}
@@ -190,6 +206,9 @@ func (s *site) inspectBase(ctx context.Context, p selection, postgresID string, 
 	// Project filters cannot see unrelated containers attached to owned resources.
 	for role, peer := range map[string]string{"application": "edge", "database": "postgres"} {
 		members := endpoints[project+"_"+role]
+		if len(members) != 2 {
+			return snap, refused
+		}
 		for _, service := range []string{"backend", peer} {
 			if _, ok := members[serviceIDs[service]]; !ok {
 				return snap, refused

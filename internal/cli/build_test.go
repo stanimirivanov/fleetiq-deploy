@@ -81,7 +81,7 @@ func installedBuild(t *testing.T, root, bin string) {
 	orphan := ".local/instances/.init-123456"
 	must(os.Mkdir(root+"/"+orphan, 0700))
 	write(orphan+"/canary", "retained")
-	clearPadding := padInstance(t, root+"/"+orphan, 122)
+	clearPadding := padInstance(t, root+"/"+orphan, instanceLimit+1)
 	run(1)
 	run(1, "--execute", token)
 	clearPadding()

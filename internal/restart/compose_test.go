@@ -39,7 +39,7 @@ func TestPinnedRender(t *testing.T) {
 	}
 	host := "unix://" + home + "/absent.sock"
 	s.call = func(ctx context.Context, exe *os.File, env []string, args ...string) ([]byte, error) {
-		if exe != s.compose || args[6] != "config" {
+		if exe != s.compose || (args[6] != "config" && (args[6] != "--file" || args[8] != "config")) {
 			t.Fatal("unexpected operation")
 		}
 		b, e := s.run(ctx, exe, env, args...)
@@ -60,6 +60,21 @@ func TestPinnedRender(t *testing.T) {
 	}
 	hashes, e := s.render(t.Context(), p, host)
 	if e != nil || len(hashes) != 3 {
+		t.Fatal(e)
+	}
+	if e := os.Mkdir(f.root+"/local/analytics", 0700); e != nil {
+		t.Fatal(e)
+	}
+	data, e := os.ReadFile("../../local/analytics/compose.yaml")
+	if e != nil {
+		t.Fatal(e)
+	}
+	write(t, f.root+"/local/analytics/compose.yaml", data)
+	var lock struct{ Images struct{ Alertmanager string } }
+	if _, e := s.packaging(&lock); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := s.overlayHashes(t.Context(), lock.Images.Alertmanager); e != nil {
 		t.Fatal(e)
 	}
 }

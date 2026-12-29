@@ -30,6 +30,7 @@ const composeSHA = "db1889184726840f75c4f9c001048430d4f25b3be3cb084d3ddd762bc0ae
 type site struct {
 	history
 	startupEvidence       *appliedBase
+	analyticsScope        *analyticsInspection
 	root, dir, name, home string
 	docker, compose       *os.File
 	call                  func(context.Context, *os.File, []string, ...string) ([]byte, error)
@@ -80,8 +81,11 @@ func (s *site) run(ctx context.Context, exe *os.File, env []string, args ...stri
 	if exe == s.compose && len(args) > 6 && (args[6] == "restart" || args[6] == "down" || args[6] == "run") {
 		spec.Timeout = 2 * time.Minute
 	}
-	if exe == s.compose && len(args) > 6 && args[6] == "up" {
+	if exe == s.compose && ((len(args) > 6 && args[6] == "up") || (len(args) > 8 && args[8] == "up")) {
 		spec.Timeout = 4 * time.Minute
+	}
+	if exe == s.docker && len(args) > 2 && args[2] == "stop" {
+		spec.Timeout = 2 * time.Minute
 	}
 	argv := append([]string{exe.Name()}, args...)
 	result, e := process.Run(ctx, spec.WithInvocation(argv, s.root, append([]string{"HOME=" + s.home, "PATH=/usr/bin:/bin", "COMPOSE_DISABLE_ENV_FILE=1"}, env...), nil))

@@ -6,7 +6,10 @@ import (
 	"testing"
 )
 
+const instanceLimit = 122
+
 var orphanRecords = []string{
+	"analytics-state.json",
 	"cycle-02-restart-state.json", "cycle-02-up-intent", "cycle-01-restart-state.json",
 	"cycle-01-bootstrap-intent", "down-result", "cycle-00-up-result",
 	"cycle-16-down-intent", "cycle-x", "cycle-01-unknown",
@@ -39,8 +42,8 @@ func legacyRestart(t *testing.T, root string, run func(int, string, ...string) s
 		}
 		must(os.Remove(dir + name))
 	}
-	// Reserve the last of 121 entries for the journal before dispatch.
-	clearPadding := padInstance(t, dir, 120)
+	// Reserve the last of 122 entries for the journal before dispatch.
+	clearPadding := padInstance(t, dir, instanceLimit-1)
 	must(os.WriteFile(dir+"last", nil, 0600))
 	run(1, "restart")
 	run(1, "restart", "--execute", plan)
@@ -57,7 +60,7 @@ func legacyRestart(t *testing.T, root string, run func(int, string, ...string) s
 		run(1, "restart", "--recover", plan)
 		must(os.Remove(dir + name))
 	}
-	clearPadding = padInstance(t, dir, 121)
+	clearPadding = padInstance(t, dir, instanceLimit)
 	run(0, "restart", "--recover", plan)
 	run(0, "restart", "--execute", preview())
 	if calls, err := os.ReadFile(root + "/restarted"); err != nil || string(calls) != "rr" {
