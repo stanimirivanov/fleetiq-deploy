@@ -34,6 +34,31 @@ func (f fixtures) scoped(ctx context.Context, result *CandidateEvidence) error {
 		}
 		result.ScopedSchemas = append(result.ScopedSchemas, n)
 		if state.Analytics {
+			for _, doc := range docs {
+				var target Document
+				var field string
+				switch doc["kind"] {
+				case "Cluster":
+					target = object(doc["spec"])
+					field = "imageName"
+				case "DatabaseRole":
+					target = object(doc["metadata"])
+					field = "labels"
+				default:
+					continue
+				}
+				original, exists := target[field]
+				target[field] = "unreviewed"
+				refused := phase.scopedPolicy(docs, state) != nil
+				if exists {
+					target[field] = original
+				} else {
+					delete(target, field)
+				}
+				if !refused || phase.scopedPolicy(docs, state) != nil {
+					return errors.New("scoped database policy control failed")
+				}
+			}
 			for _, d := range docs {
 				spec := object(d["spec"])
 				if d["kind"] == "DatabaseRole" && spec["name"] == "fleetiq_replay_worker" {

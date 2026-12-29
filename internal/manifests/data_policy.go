@@ -20,25 +20,7 @@ func BaseDataPolicy(cluster Document, state PreviewState) error {
 		return errors.New("retained database cannot be auto-pruned")
 	}
 	spec := object(cluster["spec"])
-	image := text(spec["imageName"])
-	if !digestImage.MatchString(image) || !postgresTag.MatchString(image) {
-		return errors.New("CNPG requires a version tag and immutable digest")
-	}
-	count, strategy := 1, "unsupervised"
-	if state.Nonlocal {
-		count, strategy = 3, "supervised"
-	}
-	if spec["instances"] != count || spec["enableSuperuserAccess"] != false || spec["primaryUpdateStrategy"] != strategy {
-		return errors.New("unreviewed database instance or update policy")
-	}
-	storage := object(spec["storage"])
-	if text(storage["storageClass"]) == "" || !storageQuantity.MatchString(text(storage["size"])) {
-		return errors.New("unreviewed database storage")
-	}
-	if state.ProviderLocal && (storage["storageClass"] != "local-retained" || !localStorageQuantity.MatchString(text(storage["size"]))) {
-		return errors.New("local provider permits whole 1-4Gi retained claims")
-	}
-	if err := ResourcePolicy(object(spec["resources"])); err != nil {
+	if err := clusterPolicy(spec, state); err != nil {
 		return err
 	}
 	bootstrap := object(spec["bootstrap"])
@@ -64,8 +46,38 @@ func BaseDataPolicy(cluster Document, state PreviewState) error {
 		}
 	}
 	expected := Document{"parameters": Document{"password_encryption": "scram-sha-256"}, "pg_hba": []any{"hostssl all all all scram-sha-256"}}
-	if !reflect.DeepEqual(spec["postgresql"], expected) || spec["externalClusters"] != nil || spec["backup"] != nil {
+	if !reflect.DeepEqual(spec["postgresql"], expected) {
 		return errors.New("unreviewed authentication or recovery configuration")
+	}
+	return nil
+}
+
+func clusterPolicy(spec Document, state PreviewState) error {
+	for _, key := range []string{"externalClusters", "backup"} {
+		if _, ok := spec[key]; ok {
+			return errors.New("unreviewed database recovery configuration")
+		}
+	}
+	image := text(spec["imageName"])
+	if !digestImage.MatchString(image) || !postgresTag.MatchString(image) {
+		return errors.New("CNPG requires a version tag and immutable digest")
+	}
+	count, strategy := 1, "unsupervised"
+	if state.Nonlocal {
+		count, strategy = 3, "supervised"
+	}
+	if spec["instances"] != count || spec["enableSuperuserAccess"] != false || spec["primaryUpdateStrategy"] != strategy {
+		return errors.New("unreviewed database instance or update policy")
+	}
+	storage := object(spec["storage"])
+	if text(storage["storageClass"]) == "" || !storageQuantity.MatchString(text(storage["size"])) {
+		return errors.New("unreviewed database storage")
+	}
+	if state.ProviderLocal && (storage["storageClass"] != "local-retained" || !localStorageQuantity.MatchString(text(storage["size"]))) {
+		return errors.New("local provider permits whole 1-4Gi retained claims")
+	}
+	if err := ResourcePolicy(object(spec["resources"])); err != nil {
+		return err
 	}
 	return nil
 }

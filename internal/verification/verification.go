@@ -24,7 +24,7 @@ func Groups() map[string][]string {
 	}
 }
 
-var offline = regexp.MustCompile(`^(?:(?:charts|environments|gitops|operations|harness/manifests|tools/manifests)/|book/minimal-demo/index\.html$|(?:docs/(?:.+/)?)?[\w.-]+\.md$)`)
+var offline = regexp.MustCompile(`^(?:(?:charts|environments|gitops|operations|harness/manifests|tools/manifests)/|book/minimal-demo/index\.html$|(?:docs/(?:[^\r\n\x{2028}\x{2029}]+/)?)?[\w.-]+\.md$)`)
 
 func impact(path string) string {
 	switch path {
@@ -85,4 +85,49 @@ func (e Evidence) Passes(route string) bool {
 		return false
 	}
 	return route == "development" || route == "full" && e.Receipts["docker"] == e.Image && e.Receipts["product"] == e.Image && e.Receipts["simulator"] == e.Image
+}
+
+var fingerprint = regexp.MustCompile("^[0-9a-f]{64}$")
+
+func (r Report) Completed(group, head string) bool {
+	names, known := Groups()[group]
+	if !known || r.SchemaVersion != 1 || r.Group != group || r.Outcome != "passed" || !revision.MatchString(head) || r.Head != head || !fingerprint.MatchString(r.SourceBefore) || r.SourceBefore != r.SourceAfter || len(r.Checks) != len(names) {
+		return false
+	}
+	for i, name := range names {
+		if r.Checks[i] != (Check{name, "passed"}) {
+			return false
+		}
+	}
+	return true
+}
+
+// Job captures the verifier and its always-run evidence upload separately.
+type Job struct {
+	Images         Images
+	Status, Upload string
+	Report         Report
+}
+
+// Accepts joins the recorded routing, job evidence and matrix receipts. A
+// successful step alone cannot replace the matching complete group report.
+func (e Event) Accepts(git Git, results Evidence, jobs map[string]Job) bool {
+	plan, err := e.Select(git)
+	if err != nil || !results.Passes(plan.Route) {
+		return false
+	}
+	required := append([]string{"structural", "packages"}, plan.Qualifiers...)
+	if len(jobs) != len(required) {
+		return false
+	}
+	for _, group := range required {
+		j := jobs[group]
+		if group != "structural" && group != "packages" && (j.Images.ArtifactID != results.Image || !j.Images.Verified(e.SHA) || j.Images != jobs["development"].Images) {
+			return false
+		}
+		if j.Status != "success" || j.Upload != "success" || !j.Report.Completed(group, e.SHA) {
+			return false
+		}
+	}
+	return true
 }

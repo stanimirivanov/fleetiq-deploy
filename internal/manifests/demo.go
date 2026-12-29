@@ -126,6 +126,9 @@ func (f fixtures) dataPhases(ctx context.Context, result *CandidateEvidence) err
 	} {
 		phase.maintenance = phase.name != "runtime"
 		phase.retire = true
+		if err := phase.checkValues(f.data); err != nil {
+			return err
+		}
 		var digest string
 		docs, err := f.renderOrdered(ctx, &digest, dataChart, "fleetiq", "fleetiq-data", "-f", demo+"/data.yaml", "-f", demo+"/"+phase.name+".yaml")
 		if err != nil {
@@ -140,6 +143,38 @@ func (f fixtures) dataPhases(ctx context.Context, result *CandidateEvidence) err
 		}
 		result.DemoData[phase.name] = count
 		result.Fingerprints[phase.name] = digest
+	}
+	return nil
+}
+
+func (p databasePhase) checkValues(data fs.FS) error {
+	workloads := make([]any, len(p.workloads))
+	for i, cmd := range p.workloads {
+		workloads[i] = cmd
+	}
+	want := Document{"workloads": workloads}
+	if p.maintenance {
+		want["maintenance"] = true
+	}
+	if p.migration {
+		want["migrationLogin"] = true
+	}
+	if p.bootstrap {
+		want["bootstrapLogin"] = true
+	}
+	if p.rebuild {
+		want["rebuildCurrentLogin"] = !p.migration
+	}
+	if p.observer {
+		want["rebuildCurrentObserverLogin"] = !p.migration
+	}
+	raw, err := fs.ReadFile(data, demo+"/"+p.name+".yaml")
+	if err != nil {
+		return errors.New("missing phase values")
+	}
+	docs, err := Documents(raw)
+	if err != nil || !reflect.DeepEqual(docs, []Document{{"workloadDatabase": want}}) {
+		return errors.New("unexpected phase values")
 	}
 	return nil
 }
@@ -191,12 +226,12 @@ func (p databasePhase) checkRoles(docs []Document, isDemo bool) error {
 		if suffix == "rebuild-current-observer" {
 			want["connectionLimit"] = 10
 		}
-		if !reflect.DeepEqual(doc["spec"], want) {
+		if len(doc) != 4 || len(m) != 3 || !reflect.DeepEqual(doc["spec"], want) {
 			return errors.New("database role privilege or login drift")
 		}
 		delete(selected, suffix)
 	}
-	if len(selected) != 0 || cluster == nil || cluster["instances"] != 1 || cluster["enableSuperuserAccess"] != false || cluster["primaryUpdateStrategy"] != "unsupervised" {
+	if len(selected) != 0 || cluster == nil {
 		return errors.New("missing data inventory")
 	}
 	owner, legacy := "fleet-migration-owner", "fleet-database-runtime"
@@ -248,7 +283,7 @@ func (p databasePhase) checkRoles(docs []Document, isDemo bool) error {
 	if !reflect.DeepEqual(cluster["postgresql"], Document{"parameters": params, "pg_hba": hba}) {
 		return errors.New("unexpected database access rules")
 	}
-	return ResourcePolicy(object(cluster["resources"]))
+	return clusterPolicy(cluster, PreviewState{ProviderLocal: isDemo})
 }
 
 func (f fixtures) workerPhases(ctx context.Context, result *CandidateEvidence) error {

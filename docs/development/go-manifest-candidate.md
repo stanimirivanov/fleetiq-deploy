@@ -109,6 +109,32 @@ frozen implementations remain migration evidence during this hold. For cutover:
   and remains subject to its own authorization and migration. Go code must not
   invoke the former runner as a fallback.
 
+### Recorded protected callers
+
+Run `go test -count=1 -v ./internal/verification` offline. The replay uses
+recorded Git output, file bytes and synthetic sensor and job responses.
+It checks merge parents or exact main dispatch, group order, unchanged
+source including the staged index, receipt ownership, job and evidence
+upload results, and matrix artifact identity. Recorded image projections
+check both reviewed IDs, tag resolutions, source labels, packaging and
+archive digests. The caller must supply independently trusted observations.
+No CI receipt is written. These tests establish caller decisions only.
+They cannot qualify the underlying commands, filesystem custody, archive
+transfer, source provenance, OCI round trips or installed workloads.
+
+The package and acceptance groups require another manifest run inside
+OCI qualification. The Kubernetes pilot rechecks the fingerprint before
+submission. The installed stdout fixture includes LF. The package digest
+uses the separate compact declaration order reconstructed from the frozen
+sensor sources. Replay checks semantic equality and pins both byte streams.
+Validate this reconstruction against approved historical package evidence
+before cutover. Do not substitute a digest of sorted CLI output.
+
+The root Go test checks source coverage for all three rendered charts,
+including the separately staged reader files. Run it before trusting
+a newly built binary. An installation alone cannot detect checkout files
+omitted by embed directives.
+
 The Go catalogue test compares every ordered sensor list to the existing
 declaration. Go tests cover routing and receipt decisions. The issue-branch
 workflow tests the offline candidate only. The existing PR workflow still
