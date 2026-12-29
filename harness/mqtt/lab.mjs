@@ -149,7 +149,7 @@ function issue(lab, address) {
   copyFileSync(`${lab}/ca.crt`, `${lab}/server/ca.crt`);
   for (const name of [
     'server/broker',
-    ...(canrover ? ['CR1-000017'] : ['alpha', 'beta']),
+    ...(canrover ? ['CR1-000017', 'witness'] : ['alpha', 'beta']),
     'probe',
   ]) {
     request(name, '-out', 'request.csr');

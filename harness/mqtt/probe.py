@@ -61,12 +61,12 @@ class Peer(mqtt.Client):
         self.until(lambda: self.result is not None)
         require(self.result == (135 if forbidden and v5 else 0))
 
-    def receive(self, topic, body, duplicate=False, acknowledge=True):
+    def receive(self, topic, body, duplicate=False, acknowledge=True, *, qos=1, retained=False):
         self.until(lambda: self.messages)
         message = self.messages.pop(0)
-        require((message.topic, message.payload, message.qos) == (topic, body, 1))
-        require(message.dup == duplicate and not message.retain)
-        if acknowledge:
+        require((message.topic, message.payload, message.qos) == (topic, body, qos))
+        require(message.dup == duplicate and message.retain == retained)
+        if acknowledge and qos == 1:
             require(self.ack(message.mid, 1) == mqtt.MQTT_ERR_SUCCESS)
 
 

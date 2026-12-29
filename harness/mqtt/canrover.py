@@ -14,6 +14,10 @@ ACK = PREFIX + "ack"
 INPUTS = ("status", "meta", "tlm/live", "tlm/hist", "evt", "alm", "diag", "recover")
 
 
+def foreign_topics(topic):
+    return (topic.replace(DEVICE, "OTHER"), topic.replace("/demo/", "/other/"))
+
+
 def configure():
     config = Path(__file__).with_name("mosquitto.conf").read_text()
     for before, after in (
@@ -29,7 +33,9 @@ def configure():
     policy = dict(defaultACLAccess=dict(publishClientSend=False, publishClientReceive=False,
                                         subscribe=False, unsubscribe=False), clients=[], roles=[])
     topics = [PREFIX + name for name in INPUTS]
-    for user, writes, reads in ((DEVICE, topics, [ACK]), ("probe", [ACK], topics)):
+    controls = foreign_topics(ACK) + foreign_topics(PREFIX + "evt")
+    for user, writes, reads in ((DEVICE, topics, [ACK]), ("probe", [ACK], topics),
+                                ("witness", controls, controls)):
         policy["clients"].append(dict(username=user, clientid=user, roles=[dict(rolename=user)]))
         rights = [dict(acltype=kind, topic=topic, allow=True)
                   for kind, allowed in (("publishClientSend", writes), ("subscribeLiteral", reads),
@@ -59,24 +65,26 @@ def exercise():
     observer = Peer("probe", "probe", clean=True)
     for name in INPUTS:
         observer.listen(PREFIX + name)
+    witness = Peer("witness", "witness", clean=True)
     for client, own, write in ((device, ACK, PREFIX + "evt"), (observer, PREFIX + "evt", ACK)):
         denied(client, PREFIX + "#")
-        denied(client, own.replace(DEVICE, "OTHER"))
-        denied(client, own.replace("/demo/", "/other/"))
+        for topic in foreign_topics(own):
+            denied(client, topic)
         client.send(own, b"forbidden", forbidden=True)
         denied(client, write)
-        client.send(write.replace(DEVICE, "OTHER"), b"forbidden", forbidden=True)
-        client.send(write.replace("/demo/", "/other/"), b"forbidden", forbidden=True)
+        for topic in foreign_topics(write):
+            witness.listen(topic)
+            client.send(topic, b"forbidden", forbidden=True)
+            witness.send(topic, b"control")
+            witness.receive(topic, b"control")
+    require(witness.disconnect() == 0)
 
     for name in ("meta", "status"):
         device.send(PREFIX + name, name.encode(), retain=True)
         observer.receive(PREFIX + name, name.encode())
     live = PREFIX + "tlm/live"
     require(device.publish(live, data["T2-live"], qos=0).rc == 0)
-    observer.until(lambda: observer.messages)
-    copy = observer.messages.pop(0)
-    require((copy.topic, copy.payload, copy.qos, copy.retain, copy.dup) ==
-            (live, data["T2-live"], 0, False, False))
+    observer.receive(live, data["T2-live"], qos=0)
 
     # Each send awaits PUBACK. Withhold the application receipt through a retry.
     for _ in range(2):
@@ -101,11 +109,7 @@ def retained():
     for name in ("meta", "status"):
         topic = PREFIX + name
         observer.listen(topic)
-        observer.until(lambda: observer.messages)
-        message = observer.messages.pop(0)
-        require((message.topic, message.payload, message.qos, message.retain) ==
-                (topic, name.encode(), 1, True))
-        require(observer.ack(message.mid, 1) == 0)
+        observer.receive(topic, name.encode(), retained=True)
     require(observer.disconnect() == 0)
 
 
