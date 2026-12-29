@@ -15,7 +15,6 @@ func installedAnalytics(t *testing.T, root string, run func(int, string, ...stri
 		}
 	}
 	dir := root + "/.local/instances/fresh/"
-	must(os.Mkdir(root+"/local/analytics", 0700))
 	overlay, e := os.ReadFile("../../local/analytics/compose.yaml")
 	must(e)
 	must(os.WriteFile(root+"/local/analytics/compose.yaml", overlay, 0600))
@@ -84,6 +83,16 @@ func installedAnalytics(t *testing.T, root string, run func(int, string, ...stri
 		must(os.Remove(root + "/" + fault))
 	}
 	run(0, "analytics-up", "--execute", resume)
+	const both = "pipeline-analytics-up"
+	oldJournal := read(dir + "analytics-state.json")
+	run(0, both, "--execute", token(both))
+	run(0, "pipeline-stop", "--execute", token("pipeline-stop"))
+	if read(root+"/analytics") != "usu" || read(root+"/pipeline") != "us" || read(dir+"analytics-state.json") == oldJournal {
+		t.Fatal("analytics transition")
+	}
+	// Restore the independent synthetic standalone case.
+	must(os.Remove(root + "/pipeline"))
+	put(dir+"analytics-state.json", oldJournal)
 	must(os.Rename(dir+"alertmanager.yml", root+"/saved-router"))
 	run(0, "analytics-stop", "--execute", token("analytics-stop"))
 	if read(root+"/analytics") != "usus" {

@@ -68,7 +68,7 @@ func withStartup(ctx context.Context, action, root, dir, name, mode, token strin
 	if action == "trust" && u.cycle > 0 {
 		return trustRefused
 	}
-	if action == "pipeline-up" || action == "pipeline-stop" || action == "analytics-up" || action == "analytics-stop" {
+	if IsOverlay(action) {
 		return u.runOverlay(ctx, action, mode, token, out)
 	}
 	if action == "down" {

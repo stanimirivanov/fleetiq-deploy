@@ -382,7 +382,10 @@ func network(role string) string {
 		return strings.Repeat("e", 64)
 	}
 	if role == "receiver-egress" {
-		return strings.Repeat("f", 64)
+		if exists("receiver-swap") {
+			return strings.Repeat("3", 64)
+		}
+		return strings.Repeat("2", 64)
 	}
 	if generation > 0 && !(role == "database" && exists("old-network")) {
 		return strings.Repeat(role[:1], 63) + fmt.Sprint(generation)
@@ -394,6 +397,10 @@ func compose(a []string) {
 		os.Exit(1)
 	}
 	if a[6] == "--file" && strings.HasSuffix(a[7], "/local/pipeline/compose.yaml") {
+		if len(a) > 10 && a[8] == "--file" && strings.HasSuffix(a[9], "/local/analytics/compose.yaml") {
+			combinedCompose(a[10:])
+			return
+		}
 		pipelineCompose(a[8:])
 		return
 	}
@@ -502,6 +509,9 @@ func overlayCall(group, effect string) {
 	}
 }
 func runningGroup(group string) bool {
+	if exists(group + "-exited") {
+		return false
+	}
 	b, _ := os.ReadFile(group)
 	return strings.HasSuffix(string(b), "u")
 }
@@ -565,9 +575,9 @@ func worker(key string, l, vars map[string]string) {
 	}
 	calls, e := os.ReadFile(group)
 	must(e)
-	start := "2026-01-07T03:04:05Z"
-	if len(calls) > 2 {
-		start = "2026-01-08T03:04:05Z"
+	start := fmt.Sprintf("2026-01-%02dT03:04:05Z", 6+strings.Count(string(calls), "u"))
+	if exists(group + "-restart") {
+		start = "2026-01-27T03:04:05Z"
 	}
 
 	var saved, current map[string]any
@@ -621,4 +631,25 @@ func deviceListener() (env []string, saved, current map[string]any) {
 		current = binding(exists("published"))
 	}
 	return
+}
+
+func combinedCompose(args []string) {
+	switch strings.Join(args, " ") {
+	case "config --hash *":
+		fmt.Println("postgres", ids[0], "backend", ids[1], "edge", ids[2], "projection-worker", devices[0], "replay-worker", devices[1], "semantic-worker", devices[2], "tcp-ingestion", devices[3], "analytics-worker", workers[0], "notification-worker", workers[1], "alertmanager", workers[2])
+	case "up --detach --wait --wait-timeout 180 --no-deps --no-build --pull never --no-recreate analytics-worker notification-worker alertmanager projection-worker replay-worker semantic-worker tcp-ingestion":
+		if os.Getenv("FLEETIQ_TCP_PORT") != "55027" || os.Getenv("FLEETIQ_TCP_PACKAGE_ID") != "vendor.a" || !strings.HasSuffix(os.Getenv("FLEETIQ_ALERTMANAGER_CONFIG_FILE"), "/fresh/alertmanager.yml") {
+			os.Exit(1)
+		}
+		must(os.WriteFile("router", []byte(os.Getenv("FLEETIQ_ALERTMANAGER_IMAGE")), 0600))
+		for _, name := range []string{"analytics", "pipeline"} {
+			if !runningGroup(name) {
+				b, _ := os.ReadFile(name)
+				must(os.WriteFile(name, append(b, 'u'), 0600))
+			}
+		}
+		overlayCall("combined", "u")
+	default:
+		os.Exit(1)
+	}
 }

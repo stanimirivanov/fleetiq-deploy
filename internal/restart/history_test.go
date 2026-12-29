@@ -1,6 +1,7 @@
 package restart
 
 import (
+	"os"
 	"testing"
 
 	"github.com/stanimirivanov/deployment-primitives/lock"
@@ -46,5 +47,15 @@ func TestLastDownWithBothSelections(t *testing.T) {
 	write(t, s.dir+"/overflow", []byte("fixture"))
 	if check() {
 		t.Fatal("accepted overflow")
+	}
+	for _, name := range []string{"overflow", u.file(downIntent), u.file(downResult)} {
+		if e := os.Remove(s.dir + "/" + name); e != nil {
+			t.Fatal(e)
+		}
+	}
+	u.overlayScope = &overlayInspection{group: combinedGroup}
+	write(t, s.dir+"/"+pipelineJournal, []byte("fixture"))
+	if !u.state(startupPlan{Token: "fixture", Recipe: []byte("fixture")}, true, u.file(journal)) {
+		t.Fatal("combined journal refused in final cycle")
 	}
 }

@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-var analyticsServices = []string{"analytics-worker", "notification-worker", "alertmanager"}
-
 type overlaySelection struct {
 	Router, RouterID, Backend, File string
 	Hashes                          []string
@@ -18,6 +16,7 @@ type overlaySelection struct {
 type membership struct {
 	IDs      []string
 	Networks [2]string
+	Device   string `json:",omitzero"`
 	Starts   []time.Time
 	Running  []bool
 }
@@ -39,7 +38,11 @@ func (a *overlayInspection) partition(s *site, ids []string, project, owner stri
 		return nil, refused
 	}
 	for i, role := range a.group.networks {
-		a.Networks[i] = nets[project+"_"+role]
+		if role == "device-ingress" && a.group.combined() {
+			a.Device = nets[project+"_"+role]
+		} else {
+			a.Networks[i] = nets[project+"_"+role]
+		}
 	}
 	for _, cid := range ids {
 		if !digest.MatchString(cid) {
@@ -58,11 +61,11 @@ func (a *overlayInspection) partition(s *site, ids []string, project, owner stri
 		if r.State.Running && r.State.Status != "running" || !r.State.Running && r.State.Status != "exited" {
 			return nil, refused
 		}
-		if !a.group.pipeline && i == 2 && r.State.Running && r.State.Health.Status != "healthy" {
+		if a.group.services[i] == routerService && r.State.Running && r.State.Health.Status != "healthy" {
 			a.unready = true
 		}
 		a.IDs[i], a.Starts[i], a.Running[i] = cid, r.State.StartedAt, r.State.Running
-		roles := a.group.roles[i]
+		roles := serviceNetworks[a.group.services[i]]
 		if len(r.NetworkSettings.Networks) != len(roles) {
 			return nil, refused
 		}
@@ -91,10 +94,10 @@ func (a *overlayInspection) partition(s *site, ids []string, project, owner stri
 
 func (a *overlayInspection) matches(s *site, r object, i int) bool {
 	// Stopped containers keep their publication policy even without active ports.
-	if r.HostConfig.PublishAllPorts || (!a.group.pipeline && len(r.HostConfig.PortBindings) != 0) {
+	if r.HostConfig.PublishAllPorts || (!slices.Contains(pipelineGroup.services, a.group.services[i]) && len(r.HostConfig.PortBindings) != 0) {
 		return false
 	}
-	if a.group.pipeline {
+	if slices.Contains(pipelineGroup.services, a.group.services[i]) {
 		if !a.pipelineMatches(r, i) {
 			return false
 		}
@@ -104,7 +107,7 @@ func (a *overlayInspection) matches(s *site, r object, i int) bool {
 				return false
 			}
 		}
-		wantURL := i == 1
+		wantURL := a.group.services[i] == notificationService
 		for _, v := range r.Config.Env {
 			if wantURL && v == "FLEETIQ_ALERTMANAGER_URL=http://alertmanager:9093/api/v2/alerts" {
 				wantURL = false
@@ -120,7 +123,7 @@ func (a *overlayInspection) matches(s *site, r object, i int) bool {
 	}
 	binds := map[string]string{"/run/secrets/database_password": filepath.Join(s.dir, "database-password"), "/opt/fleetiq/backend-entrypoint.sh": filepath.Join(s.root, "local/backend-entrypoint.sh")}
 	tmp := "/tmp"
-	if !a.group.pipeline && i == 2 {
+	if a.group.services[i] == routerService {
 		if r.Config.Image != a.Router || r.Image != a.RouterID {
 			return false
 		}
