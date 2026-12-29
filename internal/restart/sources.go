@@ -43,7 +43,7 @@ var sourceCommit = regexp.MustCompile("^[0-9a-f]{40}$")
 
 func (p sourcePlan) token() string {
 	b, err := json.Marshal(p)
-	if err != nil || len(b) > 4096 {
+	if err != nil {
 		return ""
 	}
 	return sum(b)
@@ -246,7 +246,9 @@ func sources(ctx context.Context, args []string, out io.Writer) error {
 	}
 	cache := root + "/.local/sources"
 	stage := cache + "/.prepare"
-	if p.token() == "" {
+	// Bound only the variable-length root. The remaining fields have fixed
+	// formats and fit in the other half of the 8192-byte receipt budget.
+	if encoded, err := json.Marshal(root); err != nil || len(encoded) > 4096 || p.token() == "" {
 		return sourceRefused
 	}
 	if len(args) > 0 && args[0] == "--recover" {

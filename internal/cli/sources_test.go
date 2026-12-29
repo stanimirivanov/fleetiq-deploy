@@ -162,6 +162,13 @@ func TestInstalledSources(t *testing.T) {
 	write(root+"/.gitignore", []byte("target/\n.local/sources/ui\n.local/sources/platform\n"))
 	run(1)
 	write(root+"/.gitignore", read("../../.gitignore"))
+	// Escaped path near the approval limit. Newly created parent IDs
+	// must not invalidate an otherwise recoverable original plan.
+	nested := base + strings.Repeat("/"+strings.Repeat("\x01", 180), 3) + "/" + strings.Repeat("\x01", 36)
+	must(os.MkdirAll(filepath.Dir(nested), 0700))
+	must(os.Rename(root, nested))
+	root = nested
+	cache = root + "/.local/sources"
 	fresh := strings.Fields(run(0))
 	token = fresh[len(fresh)-1]
 	if _, e := os.Lstat(root + "/.local"); !os.IsNotExist(e) {
