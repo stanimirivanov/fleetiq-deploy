@@ -120,6 +120,9 @@ func installedUp(t *testing.T, root, bin string) {
 	run(0, "init", "--execute", token(run(0, "init")))
 	write(dir+"oidc-client-secret", "synthetic-private")
 	edge := newEdge(t)
+	if edge.port == "55027" { // Reserve the synthetic pipeline port.
+		edge = newEdge(t)
+	}
 	config = strings.Replace(config, "58443", edge.port, 1)
 	write(dir+"config.json", config)
 	fresh := token(run(0, "up"))
@@ -208,7 +211,7 @@ func installedUp(t *testing.T, root, bin string) {
 	if read("started") != "upupup" {
 		t.Fatal("unexpected clean dispatch count")
 	}
-	installedPipeline(t, root, run)
+	installedPipeline(t, root, edge.port, run)
 	installedAnalytics(t, root, run)
 }
 

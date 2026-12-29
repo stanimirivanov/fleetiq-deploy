@@ -3,11 +3,12 @@ package restart
 import (
 	"context"
 	"encoding/json/v2"
-	"github.com/stanimirivanov/deployment-primitives/durable"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/stanimirivanov/deployment-primitives/durable"
 )
 
 const (
@@ -57,9 +58,6 @@ type portBindings = map[string][]struct{ HostIp, HostPort string }
 // publication independently before allowing a stopped listener to resume.
 func (a *overlayInspection) pipelineMatches(r object, i int) bool {
 	listener := a.group.services[i] == "tcp-ingestion"
-	if r.HostConfig.PublishAllPorts {
-		return false
-	}
 	// EXPOSE 8080 in the backend image can produce an empty active entry.
 	valid := func(ports portBindings, want, active bool) bool {
 		found := false

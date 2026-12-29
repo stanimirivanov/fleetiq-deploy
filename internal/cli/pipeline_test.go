@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func installedPipeline(t *testing.T, root string, run func(int, string, ...string) string) {
+func installedPipeline(t *testing.T, root, httpsPort string, run func(int, string, ...string) string) {
 	t.Helper()
 	must := func(e error) {
 		t.Helper()
@@ -24,7 +24,7 @@ func installedPipeline(t *testing.T, root string, run func(int, string, ...strin
 	run(1, "pipeline-up")
 	const config = `{"identityPolicy":"registered-identifiers","port":55027,"tenantId":"synthetic-private","channelId":"tcp","packageId":"vendor.a","packageVersion":"1"}`
 	file := dir + "pipeline.json"
-	for _, bad := range []string{"58443", "1023", "65536"} {
+	for _, bad := range []string{httpsPort, "1023", "65536"} {
 		put(file, strings.Replace(config, "55027", bad, 1))
 		run(1, "pipeline-up")
 	}
@@ -35,6 +35,15 @@ func installedPipeline(t *testing.T, root string, run func(int, string, ...strin
 	run(1, "pipeline-stop")
 	token := func(action string) string { f := strings.Fields(run(0, action)); return f[len(f)-1] }
 	up := token("pipeline-up")
+	alternate := "15027"
+	if alternate == httpsPort {
+		alternate = "15028"
+	}
+	put(file, strings.Replace(config, "55027", alternate, 1))
+	if token("pipeline-up") == up {
+		t.Fatal("port not bound to preview")
+	}
+	run(1, "pipeline-up", "--execute", up)
 	put(file, strings.Replace(config, "vendor.a", "vendor.b", 1))
 	run(1, "pipeline-up", "--execute", up)
 	put(file, config)
@@ -42,7 +51,7 @@ func installedPipeline(t *testing.T, root string, run func(int, string, ...strin
 	run(1, "pipeline-up", "--execute", up)
 	run(1, "pipeline-up", "--execute", up)
 	run(1, "pipeline-stop")
-	for _, fault := range []string{"public", "extra-port", "published", "channel", "endpoint", "partial-device", "replaced", "foreign", "consumer", "unhealthy"} {
+	for _, fault := range []string{"public", "publish-all", "saved-port", "extra-port", "published", "channel", "endpoint", "partial-device", "replaced", "foreign", "consumer", "unhealthy"} {
 		put(root+"/"+fault, "")
 		run(1, "pipeline-up", "--recover", up)
 		must(os.Remove(root + "/" + fault))

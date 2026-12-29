@@ -90,6 +90,10 @@ func (a *overlayInspection) partition(s *site, ids []string, project, owner stri
 }
 
 func (a *overlayInspection) matches(s *site, r object, i int) bool {
+	// Stopped containers keep their publication policy even without active ports.
+	if r.HostConfig.PublishAllPorts || (!a.group.pipeline && len(r.HostConfig.PortBindings) != 0) {
+		return false
+	}
 	if a.group.pipeline {
 		if !a.pipelineMatches(r, i) {
 			return false

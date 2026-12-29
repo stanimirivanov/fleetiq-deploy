@@ -569,7 +569,11 @@ func worker(key string, l, vars map[string]string) {
 	if len(calls) > 2 {
 		start = "2026-01-08T03:04:05Z"
 	}
+
 	var saved, current map[string]any
+	if exists("saved-port") && (group == "pipeline" || i == 2) {
+		saved = map[string]any{"8080/tcp": []map[string]string{{"HostIp": "0.0.0.0", "HostPort": "29000"}}}
+	}
 	if group == "pipeline" && i == 3 {
 		env, saved, current = deviceListener()
 	}
@@ -582,20 +586,17 @@ func worker(key string, l, vars map[string]string) {
 			current["8080/tcp"] = []map[string]string{{"HostIp": "127.0.0.1", "HostPort": "29000"}}
 		}
 	}
-	output([]any{map[string]any{"Id": key, "Image": image, "Mounts": mounts, "Config": map[string]any{"Labels": l, "Image": ref, "Env": env}, "State": map[string]any{"Running": runningGroup(group), "Status": status, "StartedAt": start, "Health": map[string]string{"Status": health}}, "HostConfig": map[string]any{"PortBindings": saved}, "NetworkSettings": map[string]any{"Networks": nets, "Ports": current}}})
+	output([]any{map[string]any{"Id": key, "Image": image, "Mounts": mounts, "Config": map[string]any{"Labels": l, "Image": ref, "Env": env}, "State": map[string]any{"Running": runningGroup(group), "Status": status, "StartedAt": start, "Health": map[string]string{"Status": health}}, "HostConfig": map[string]any{"PortBindings": saved, "PublishAllPorts": exists("publish-all")}, "NetworkSettings": map[string]any{"Networks": nets, "Ports": current}}})
 }
 
 var devices = []string{strings.Repeat("4", 64), strings.Repeat("5", 64), strings.Repeat("6", 64), strings.Repeat("0", 64)}
 
 func pipelineCompose(args []string) {
-	if os.Getenv("FLEETIQ_TCP_PORT") != "55027" {
-		os.Exit(1)
-	}
 	switch strings.Join(args, " ") {
 	case "config --hash *":
 		fmt.Println("postgres", ids[0], "backend", ids[1], "edge", ids[2], "projection-worker", devices[0], "replay-worker", devices[1], "semantic-worker", devices[2], "tcp-ingestion", devices[3])
 	case "up --detach --wait --wait-timeout 180 --no-deps --no-build --pull never --no-recreate projection-worker replay-worker semantic-worker tcp-ingestion":
-		if os.Getenv("FLEETIQ_TCP_TENANT_ID") != "synthetic-private" || os.Getenv("FLEETIQ_TCP_PACKAGE_ID") != "vendor.a" {
+		if os.Getenv("FLEETIQ_TCP_PORT") != "55027" || os.Getenv("FLEETIQ_TCP_TENANT_ID") != "synthetic-private" || os.Getenv("FLEETIQ_TCP_PACKAGE_ID") != "vendor.a" {
 			os.Exit(1)
 		}
 		overlayCall("pipeline", "u")
