@@ -30,7 +30,7 @@ const composeSHA = "db1889184726840f75c4f9c001048430d4f25b3be3cb084d3ddd762bc0ae
 type site struct {
 	history
 	startupEvidence       *appliedBase
-	analyticsScope        *analyticsInspection
+	overlayScope          *overlayInspection
 	root, dir, name, home string
 	docker, compose       *os.File
 	call                  func(context.Context, *os.File, []string, ...string) ([]byte, error)

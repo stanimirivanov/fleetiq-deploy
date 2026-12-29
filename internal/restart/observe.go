@@ -39,7 +39,11 @@ type object struct {
 		StartedAt                   time.Time
 		Health                      struct{ Status string }
 	}
-	Mounts          []mount
+	Mounts     []mount
+	HostConfig struct {
+		PortBindings    portBindings
+		PublishAllPorts bool
+	}
 	NetworkSettings struct {
 		Networks map[string]struct{ NetworkID string }
 		Ports    map[string][]struct{ HostIp, HostPort string }
@@ -111,8 +115,10 @@ func (s *site) inspectBase(ctx context.Context, p selection, postgresID string, 
 		if kind == "network" {
 			expected[0] = project + "_application"
 		}
-		if kind == "network" && s.analyticsScope != nil && s.analyticsScope.applied {
-			expected = append(expected, project+"_notifications", project+"_receiver-egress")
+		if kind == "network" && s.overlayScope != nil && s.overlayScope.applied {
+			for _, role := range s.overlayScope.group.networks {
+				expected = append(expected, project+"_"+role)
+			}
 		}
 		if !slices.Equal(names, expected) {
 			return snap, refused
@@ -131,7 +137,7 @@ func (s *site) inspectBase(ctx context.Context, p selection, postgresID string, 
 					return snap, refused
 				}
 				endpoints[name] = r.Containers
-				if name == project+"_notifications" || name == project+"_receiver-egress" {
+				if name == project+"_notifications" || name == project+"_receiver-egress" || name == project+"_device-ingress" {
 					continue
 				}
 			} else if r.Driver != "local" || r.Mountpoint == "" || r.CreatedAt == "" {
@@ -144,8 +150,8 @@ func (s *site) inspectBase(ctx context.Context, p selection, postgresID string, 
 		}
 	}
 	ids := strings.Fields(run("ps", "--all", "--quiet", "--no-trunc", "--filter", filter))
-	if a := s.analyticsScope; a != nil && a.applied {
-		if len(ids) != 6 {
+	if a := s.overlayScope; a != nil && a.applied {
+		if len(ids) != 3+len(a.group.services) {
 			return snap, refused
 		}
 		ids, e = a.partition(s, ids, project, o.ID, networks, endpoints, inspect)

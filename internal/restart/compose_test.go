@@ -74,7 +74,20 @@ func TestPinnedRender(t *testing.T) {
 	if _, e := s.packaging(&lock); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := s.overlayHashes(t.Context(), lock.Images.Alertmanager); e != nil {
+	s.routerEnv(lock.Images.Alertmanager)
+	if _, e := s.overlayHashes(t.Context(), groupFor("analytics-up")); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Mkdir(f.root+"/local/pipeline", 0700); e != nil {
+		t.Fatal(e)
+	}
+	data, e = os.ReadFile("../../local/pipeline/compose.yaml")
+	if e != nil {
+		t.Fatal(e)
+	}
+	write(t, f.root+"/local/pipeline/compose.yaml", data)
+	s.env = append(s.env, "FLEETIQ_TCP_PORT=55027", "FLEETIQ_TCP_IDENTITY_POLICY=registered-identifiers", "FLEETIQ_TCP_TENANT_ID=a", "FLEETIQ_TCP_CHANNEL_ID=b", "FLEETIQ_TCP_PACKAGE_ID=c", "FLEETIQ_TCP_PACKAGE_VERSION=1")
+	if _, e := s.overlayHashes(t.Context(), groupFor("pipeline-up")); e != nil {
 		t.Fatal(e)
 	}
 }

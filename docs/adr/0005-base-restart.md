@@ -222,3 +222,18 @@ provides atomic attribution. A partial result can require investigation.
 Keep base actions fenced while the group remains applied. Switching
 overlays, removal, live delivery, queue persistence and retirement require
 separate evidence. FleetIQ #123 and #125 retain their existing callers.
+
+## Addendum · standalone device pipeline under #123
+
+The [pipeline candidate](../operations/local-installation.md#installed-pipeline-candidate)
+shares the analytics lock, approval and observation protocol. Keep each
+group's own journal. Preserve the three-member analytics encoding. Require
+all four pipeline containers, including exited ones, and the original
+device bridge for an applied pipeline. Check the saved listener publication
+even when stopped and the active binding when running. The journal binds
+the route environment by digest so a stop needs no current route file.
+
+Allow both optional inputs through retained cycle 16. Neither input alone
+establishes membership. Reject a second applied group until the combined
+operation can bind both and prove each scoped stop preserves its peer.
+Exclusive custody and manual investigation of partial results still apply.

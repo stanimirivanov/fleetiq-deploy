@@ -73,7 +73,17 @@ func installedAnalytics(t *testing.T, root string, run func(int, string, ...stri
 	put(root+"/wrong-worker", "")
 	run(1, "analytics-up")
 	must(os.Remove(root + "/wrong-worker"))
-	run(0, "analytics-up", "--execute", token("analytics-up"))
+	resume := token("analytics-up")
+	for _, fault := range []string{"saved-port", "publish-all"} {
+		put(root+"/"+fault, "")
+		run(1, "analytics-up")
+		run(1, "analytics-up", "--execute", resume)
+		if read(root+"/analytics") != "us" {
+			t.Fatal("unsafe resume dispatched")
+		}
+		must(os.Remove(root + "/" + fault))
+	}
+	run(0, "analytics-up", "--execute", resume)
 	must(os.Rename(dir+"alertmanager.yml", root+"/saved-router"))
 	run(0, "analytics-stop", "--execute", token("analytics-stop"))
 	if read(root+"/analytics") != "usus" {

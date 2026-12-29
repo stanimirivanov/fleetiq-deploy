@@ -517,6 +517,33 @@ provision the private Alertmanager configuration described in
 `pnpm local pipeline-analytics-up development`. Use the existing
 `analytics-stop` or `pipeline-stop` command to stop the corresponding group.
 
+### Installed pipeline candidate
+
+For offline qualification of a completed Go startup with normal OIDC,
+use the private owner-only `pipeline.json` above. Select a port distinct
+from HTTPS. Review the project, target, four processes and loopback port
+in each preview. Use that command's digest only.
+
+```sh
+fleetiq-deploy local pipeline-up development
+fleetiq-deploy local pipeline-up development --execute UP_DIGEST
+fleetiq-deploy local pipeline-stop development
+fleetiq-deploy local pipeline-stop development --execute STOP_DIGEST
+```
+
+Keep exclusive control of the checkout, instance and daemon. After a lost
+reply use the same command with `--recover` and the original digest.
+Recovery only observes. Preserve `pipeline-state.json` and investigate
+partial state without replay. Stop targets the original container IDs
+even with a broken selection. Restore the original selection before resume.
+Stopped members still block base changes and overlay switching.
+
+FleetIQ #123 retains the existing combined caller until installed
+`pipeline-analytics-up` and both scoped stops prove peer preservation.
+Live TCP routing, replay checkpoints, data retention and caller retirement
+remain open. Registered identifiers do not authenticate devices.
+
+
 ## Optional archive worker
 
 The archive overlay selects one tenant and mounts private object storage inputs.
