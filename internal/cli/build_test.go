@@ -68,6 +68,19 @@ func installedBuild(t *testing.T, root, bin string) {
 		run(1, "--execute", token)
 		write(name, data)
 	}
+	// Interrupted init leaves private staging beside a later successful init.
+	orphan := ".local/instances/.init-123456"
+	must(os.Mkdir(root+"/"+orphan, 0700))
+	write(orphan+"/canary", "retained")
+	write(orphan+"/restart-state.json", "pending")
+	run(1, "--execute", token)
+	must(os.Remove(root + "/" + orphan + "/restart-state.json"))
+	must(os.Chmod(root+"/"+orphan, 0755))
+	run(1, "--execute", token)
+	must(os.Chmod(root+"/"+orphan, 0700))
+	if run(0) != preview {
+		t.Fatal("orphan changed preview")
+	}
 	absent("calls")
 	absent(".local/build-intent")
 	// Reset only this synthetic fixture between independent interruption cases.
@@ -135,6 +148,9 @@ func installedBuild(t *testing.T, root, bin string) {
 	write(".local/images.json", original)
 	if run(0, "--recover", token) != observed {
 		t.Fatal("changed receipt")
+	}
+	if read(root+"/"+orphan+"/canary") != "retained" {
+		t.Fatal("changed init staging")
 	}
 	calls := strings.Split(strings.TrimSpace(read(root+"/calls")), "\n")
 	if len(calls) != 2 {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"time"
 
 	"github.com/stanimirivanov/deployment-primitives/durable"
@@ -14,6 +15,7 @@ import (
 	"github.com/stanimirivanov/deployment-primitives/process"
 )
 
+var initStage = regexp.MustCompile(`^\.init-[0-9]+$`)
 var buildRefused = errors.New("build refused: check reviewed sources, packaging, Docker selection, restart state and vacant inventory")
 
 type buildPlan struct {
@@ -100,7 +102,13 @@ func build(ctx context.Context, args []string, out io.Writer) error {
 		return buildRefused
 	}
 	for _, entry := range entries {
-		if !entry.IsDir() || !instance.MatchString(entry.Name()) {
+		// An interrupted init can leave private staging beside a valid instance.
+		// Lock it and fence restart records without adopting its contents.
+		info, err := entry.Info()
+		if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 || (!instance.MatchString(entry.Name()) && !initStage.MatchString(entry.Name())) {
+			return buildRefused
+		}
+		if _, e := directoryID(instances + "/" + entry.Name()); e != nil {
 			return buildRefused
 		}
 		l, e := lock.Acquire(ctx, lock.Scope{Directory: instances + "/" + entry.Name()})
