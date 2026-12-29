@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/stanimirivanov/deployment-primitives/lock"
-	data "github.com/stanimirivanov/fleetiq-deploy"
+	"github.com/stanimirivanov/fleetiq-deploy/local"
 )
 
 func write(t *testing.T, path string, b []byte) {
@@ -48,7 +48,7 @@ func fixture(t *testing.T) *site {
 	}
 	var pack [][]byte
 	for i, f := range []string{"artifacts.lock.json", "images/backend.Dockerfile", "images/backend.Dockerfile.dockerignore", "images/edge.Dockerfile", "images/edge.Dockerfile.dockerignore", "compose.yaml", "backend-entrypoint.sh", "healthcheck.sh", "Caddyfile"} {
-		b, e := data.LocalBase().ReadFile("local/" + f)
+		b, e := local.LocalBase().ReadFile(f)
 		if e != nil {
 			t.Fatal(e)
 		}

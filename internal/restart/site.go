@@ -21,7 +21,7 @@ import (
 
 	"github.com/stanimirivanov/deployment-primitives/bounded"
 	"github.com/stanimirivanov/deployment-primitives/process"
-	data "github.com/stanimirivanov/fleetiq-deploy"
+	"github.com/stanimirivanov/fleetiq-deploy/local"
 )
 
 const composeSHA = "db1889184726840f75c4f9c001048430d4f25b3be3cb084d3ddd762bc0aed576"
@@ -163,7 +163,7 @@ func (s *site) load() (selection, error) {
 		"local/healthcheck.sh",
 		"local/Caddyfile",
 	} {
-		expected, e := data.LocalBase().ReadFile(path)
+		expected, e := local.LocalBase().ReadFile(strings.TrimPrefix(path, "local/"))
 		actual, _ := read(filepath.Join(s.root, path))
 		if e != nil || !bytes.Equal(expected, actual) {
 			return p, refused
