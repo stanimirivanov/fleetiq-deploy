@@ -1,4 +1,4 @@
-// Package restart restarts an existing, healthy base installation only.
+// Package restart guards local base initialization and restart.
 package restart
 
 import (
@@ -21,7 +21,7 @@ var (
 	instance = regexp.MustCompile("^[a-z][a-z0-9-]{0,30}$")
 	digest   = regexp.MustCompile("^[a-f0-9]{64}$")
 	starting = errors.New("waiting for health")
-	ErrUsage = errors.New("invalid restart arguments")
+	ErrUsage = errors.New("invalid local arguments")
 	refused  = errors.New("base restart refused; check private inputs, reviewed images, Compose, target and healthy base ownership")
 	pending  = errors.New("restart unresolved; preserve the instance and use --recover with the original preview digest")
 )
@@ -58,7 +58,7 @@ type target interface {
 	restart(context.Context) error
 }
 
-func Run(ctx context.Context, args []string, out io.Writer) error {
+func Run(ctx context.Context, action string, args []string, out io.Writer) error {
 	if (len(args) != 1 && len(args) != 3) || !instance.MatchString(args[0]) {
 		return ErrUsage
 	}
@@ -74,6 +74,19 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 		return refused
 	}
 	dir := filepath.Join(root, ".local", "instances", args[0])
+	if action == "init" {
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		site, e := openSite(root, dir, args[0])
+		if e != nil {
+			return initRefused
+		}
+		defer site.close()
+		return site.initialize(ctx, mode, token, out)
+	}
+	if action != "restart" {
+		return ErrUsage
+	}
 	info, e := os.Lstat(dir)
 	if e != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
 		return refused

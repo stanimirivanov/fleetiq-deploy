@@ -30,6 +30,44 @@ retargeted nor deleted. Rerun `pnpm local build` after this packaging-lock chang
 old image inventory fingerprints are deliberately invalidated. The first backend build can be lengthy; subsequent builds reuse
 BuildKit layers and bounded Rust caches. Do not prune unrelated caches.
 
+### Installed init candidate
+
+For a separately authorized disposable rehearsal under [#123](https://github.com/stanimirivanov/fleetiq-deploy/issues/123),
+replace only the init step above. Start at the matching Linux amd64 checkout
+with the same Docker CLI, pinned Compose, local Unix context and exclusive
+control described under [base restart](#base-restart-and-interruption).
+Use an owner-controlled checkout with no group or other writable ancestors
+(except trusted system sticky directories). Keep the reviewed
+`local/config.example.json` unchanged. The instance must be absent and the
+Compose project empty, including stopped containers, networks and volumes.
+
+```bash
+fleetiq-deploy local init development
+```
+
+Check the destination, project, context, socket, daemon fingerprint and
+planned files. Preview writes no instance state. Set `DIGEST` to the final
+64 hexadecimal characters only after reviewing the preview.
+
+```bash
+fleetiq-deploy local init development --execute "$DIGEST"
+```
+
+Exit 0 reports initialization. Continue with private configuration below.
+Exit 2 indicates invalid syntax. On exit 1 or a lost reply, preserve all
+private files. Before editing anything, check the original result.
+
+```bash
+fleetiq-deploy local init development --recover "$DIGEST"
+```
+
+Recovery confirms only the unchanged initial files and private receipt
+under the same target. If the destination is absent, leave any private
+`.init-*` staging directory untouched. Restore the original inputs and
+preview again before a fresh attempt. If the destination exists and recovery
+fails, stop and involve FleetIQ maintainers. Never adopt a staged directory,
+clear restart records or switch callers to force recovery.
+
 ## Private instance configuration
 
 Edit `.local/instances/development/config.json`:

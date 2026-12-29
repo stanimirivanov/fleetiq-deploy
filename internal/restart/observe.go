@@ -55,31 +55,12 @@ func (s *site) observe(ctx context.Context) (snapshot, error) {
 		return snap, refused
 	}
 	o := p.Owner
-	dock := func(args ...string) string {
-		b, e := s.call(ctx, s.docker, nil, args...)
-		if e != nil {
-			return ""
-		}
-		return strings.TrimSpace(string(b))
-	}
-	if dock("context", "show") != o.Context {
+	target, e := s.dockerTarget(ctx, o.Context)
+	if e != nil || target.Context != o.Context || target.Daemon != o.Daemon {
 		return snap, refused
 	}
-	var contexts []struct {
-		Endpoints map[string]struct{ Host string }
-	}
-	if !decode([]byte(dock("context", "inspect", o.Context)), &contexts) || len(contexts) != 1 {
-		return snap, refused
-	}
-	host := contexts[0].Endpoints["docker"].Host
-	socket := strings.TrimPrefix(host, "unix://")
-	if socket == host || !filepath.IsAbs(socket) || filepath.Clean(socket) != socket || socket == "/" || strings.ContainsAny(socket, "?#\r\n") {
-		return snap, refused
-	}
-	run := func(args ...string) string { return dock(append([]string{"--host", host}, args...)...) }
-	if run("info", "--format", "{{.OSType}} {{.ID}}") != "linux "+o.Daemon {
-		return snap, refused
-	}
+	host := target.Host
+	run := func(args ...string) string { return s.dock(ctx, append([]string{"--host", host}, args...)...) }
 	hashes, e := s.render(ctx, p, host)
 	if e != nil {
 		return snap, refused
@@ -270,4 +251,40 @@ func (s *site) matches(r object, name string, networks map[string]string, projec
 		delete(mounts, m.Destination)
 	}
 	return len(mounts) == 0
+}
+
+type dockerIdentity struct{ Context, Host, Daemon string }
+
+func (s *site) dock(ctx context.Context, args ...string) string {
+	b, e := s.call(ctx, s.docker, nil, args...)
+	if e != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func (s *site) dockerTarget(ctx context.Context, expected string) (dockerIdentity, error) {
+	var target dockerIdentity
+	name := s.dock(ctx, "context", "show")
+	if (expected != "" && name != expected) || !id.MatchString(name) || strings.HasPrefix(name, "-") {
+		return target, refused
+	}
+	var contexts []struct {
+		Endpoints map[string]struct{ Host string }
+	}
+	if !decode([]byte(s.dock(ctx, "context", "inspect", name)), &contexts) || len(contexts) != 1 {
+		return target, refused
+	}
+	host := contexts[0].Endpoints["docker"].Host
+	socket := strings.TrimPrefix(host, "unix://")
+	if socket == host || !filepath.IsAbs(socket) || filepath.Clean(socket) != socket || socket == "/" || strings.ContainsAny(socket, "?#\r\n") {
+		return target, refused
+	}
+
+	info := s.dock(ctx, "--host", host, "info", "--format", "{{.OSType}} {{.ID}}")
+	daemon, ok := strings.CutPrefix(info, "linux ")
+	if !ok || !id.MatchString(daemon) {
+		return target, refused
+	}
+	return dockerIdentity{name, host, daemon}, nil
 }
