@@ -60,9 +60,11 @@ func TestInstalledOCI(t *testing.T) {
 		return out
 	}
 	good := run(review, bundle, digest([]byte(review)), true)
+	qualified := strings.Replace(review, strings.TrimSpace(string(pin)), "registry.invalid:5000/example/image@"+strings.TrimSpace(string(pin)), 1)
+	run(qualified, bundle, digest([]byte(qualified)), true)
 	run(review, bundle, id, false)
 	run(review, append(bundle, ' '), digest([]byte(review)), false)
-	for _, pair := range [][2]string{{`\"retag\":true`, `\"retag\":false`}, {`"Exit":0,`, ""}, {`"PodGone":true`, `"PodGone":false`}, {`"RegistryRestarts":0`, `"RegistryRestarts":1`}, {`"OwnerUID":"1`, `"OwnerUID":"2`}, {strings.TrimSpace(string(pin)), id}, {source, strings.Repeat("c", 64)}, {digest([]byte("runtime")), digest([]byte("data"))}} {
+	for _, pair := range [][2]string{{`\"retag\":true`, `\"retag\":false`}, {`"Exit":0,`, ""}, {`"PodGone":true`, `"PodGone":false`}, {`"RegistryRestarts":0`, `"RegistryRestarts":1`}, {`"OwnerUID":"1`, `"OwnerUID":"2`}, {strings.TrimSpace(string(pin)), "wrong@" + id + "@" + strings.TrimSpace(string(pin))}, {strings.TrimSpace(string(pin)), id}, {source, strings.Repeat("c", 64)}, {digest([]byte("runtime")), digest([]byte("data"))}} {
 		bad := strings.Replace(review, pair[0], pair[1], 1)
 		if bad == review {
 			t.Fatal(pair)

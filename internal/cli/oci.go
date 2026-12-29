@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -65,7 +66,7 @@ func checkObservation(dir, pin string) []byte {
 		return nil
 	}
 	p := r.Pods[0]
-	if p.OwnerUID != r.JobUID || !p.Controller || p.Phase != "Succeeded" || (p.ImageID != verifierPin && !strings.HasSuffix(p.ImageID, "@"+verifierPin)) {
+	if p.OwnerUID != r.JobUID || !p.Controller || p.Phase != "Succeeded" || !verifiedImage(p.ImageID) {
 		return nil
 	}
 	for _, v := range []*int{p.Exit, p.RegistryRestarts, p.VerifierRestarts} {
@@ -103,4 +104,23 @@ func pilot(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// Accept the runtime digest or a single fully qualified registry path.
+var repository = regexp.MustCompile(`^[a-z0-9]+([.-][a-z0-9]+)*(:[1-9][0-9]{0,4})?(/[a-z0-9]+([._-][a-z0-9]+)*)+$`)
+
+func verifiedImage(id string) bool {
+	if id == verifierPin {
+		return true
+	}
+	name, pin, ok := strings.Cut(id, "@")
+	if !ok || pin != verifierPin || len(name) > 255 || !repository.MatchString(name) {
+		return false
+	}
+	host, _, _ := strings.Cut(name, "/")
+	if _, port, ok := strings.Cut(host, ":"); ok {
+		_, err := strconv.ParseUint(port, 10, 16)
+		return err == nil
+	}
+	return true
 }
