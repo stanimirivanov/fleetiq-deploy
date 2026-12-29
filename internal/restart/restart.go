@@ -62,6 +62,9 @@ type target interface {
 }
 
 func Run(ctx context.Context, action string, args []string, out io.Writer) error {
+	if action == "demo-init" {
+		return demoPreflight(ctx, args, out)
+	}
 	if action == "build" {
 		return build(ctx, args, out)
 	}

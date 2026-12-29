@@ -8,6 +8,35 @@ shutdown retains state; reset deletes only the positively identified demo. This
 is a synthetic local demo. `pnpm qualify:simulator` qualifies map/Inspect against this lifecycle; hardware
 issue #59 remains separate and physical not-run.
 
+## Installed input preflight
+
+From the checkout root, use the installed Go CLI as the nonroot owner with
+the [local prerequisites](local-installation.md#installed-init-candidate).
+Use a synthetic component and an isolated Docker fixture for offline testing.
+The reviewed simulator image must already be present on the selected daemon.
+
+```bash
+fleetiq-deploy local demo-init simulator-demo /absolute/private/path/teltonika.wasm
+fleetiq-deploy local demo-init simulator-demo /absolute/private/path/teltonika.wasm --check SHA256
+```
+
+Compare the displayed project, context, socket, daemon fingerprint, reviewed
+reference and local image ID. Substitute the first output's digest for SHA256.
+Both calls only inspect. Neither creates identity, pulls images nor grants
+execution. A mismatch exits 1. Restore the original selection and repeat the
+check. Investigate existing state without deleting it. A replacement file
+requires a new preview even with identical bytes.
+
+Keep exclusive control of the checkout, engine, configuration and inputs.
+Use a canonical external path to a single-link 0600 file owned by the caller.
+The check binds its path, device, inode and bytes and checks the component
+header and 8 MiB limit. It cannot certify provenance or runtime compatibility.
+The digest also binds the installed lock, checkout, vacant namespaces and
+init target. A future creator must recheck these and the base image inventory
+before writing anything. FleetIQ #123 and #125 retain the existing lifecycle
+and qualification callers pending live parity and second-operator evidence.
+Simulator #96 remains open before demo freeze.
+
 ## One-device lifecycle
 
 Run `pnpm local build` first. Keep the reviewed componentized Teltonika artifact
