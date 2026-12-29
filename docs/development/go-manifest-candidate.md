@@ -68,7 +68,7 @@ reference admission after digest verification with injected snapshots.
 
 ## Evidence boundaries
 
-The branch workflow exercises the SDK, native previews, seven database phases,
+The offline Go workflow exercises the SDK, native previews, seven database phases,
 four worker phases, five scoped renders, temporary routes, Conftest carrier
 and route denials, owner and upgrade workflows, projection admission, demo
 network composition, Argo namespaces and seven probe schema sets. Warm-cache
@@ -93,21 +93,23 @@ refused input or failed cleanup exits 1 with empty stdout. Success covers
 only offline manifest verification. It grants no release or installation
 authority.
 
-## Gate migration
+## PR verification and live qualification
 
-The current `tools/manifests/check.mjs`, `tools/verify.mjs`, `tools/releases/qualify.mjs`
-and publisher paths define the supported receipt and caller boundaries. Their
-frozen implementations remain migration evidence during this hold. For cutover:
+`manifest-candidate.yml` verifies the GitHub merge revision on pull requests,
+including drafts. It also checks pushes to `feature/issue-217`. Checkout uses
+read-only contents access without persisted credentials. After staging public
+inputs the job disables the Go proxy, runs the Go suite including all ten
+recorded groups, then exercises the installed CLI with real native tools.
+Any failure fails the job. No images, private source or live targets are needed.
 
-- Preserve the successful manifest JSON shape from `check.mjs`, including bootstrap,
-  Kubernetes and tool versions, every state and specialist measurement, and
-  `activation: not-performed`. Reconcile the complete verification receipt and
-  source fingerprint with the existing catalogue before switching any caller.
-- Switch the manifest invocations from `verify.mjs` and release qualification in
-  the same reviewed cutover. The PR structural and package jobs and their reviewed
-  CI renderer must use the equivalent Go checks. Manual publication is separate
-  and remains subject to its own authorization and migration. Go code must not
-  invoke the former runner as a fallback.
+`ci.yml` retains the separate manual qualification contract. The route requires
+the supplied main revision before the Harness, build or registry jobs can run.
+Do not dispatch it for offline verification. Live qualification remains
+outstanding. The historical Harness compares CI to the pre-transition renderer
+in `tools/ci.mjs` and will reject the new workflow. It needs a separately
+reviewed Go replacement before use. The unchanged publisher requires a passing
+`ci.yml` PR run. Offline runs use a different workflow and cannot satisfy that
+requirement. Keep release eligibility closed until independently qualified.
 
 ### Recorded protected callers
 
@@ -147,13 +149,11 @@ a newly built binary. An installation alone cannot detect checkout files
 omitted by embed directives.
 
 The Go catalogue test compares every ordered sensor list to the existing
-declaration. Go tests cover routing and receipt decisions. The issue-branch
-workflow tests the offline candidate only. The existing PR workflow still
-selects full qualification for Go and workflow changes, including source
-access, application image transfer and four live qualifiers.
+declaration. Go tests cover routing, receipt decisions, event selection,
+permissions and the complete reviewed workflow files.
 
 All ten verification groups in `tools/verification-catalogue.mjs` retain these
-conditions. Only the manifest sensor is in #217's scope.
+conditions for real qualification. Only the manifest sensor runs for real in #217.
 
 | Group | Guarantees that remain required |
 | --- | --- |
@@ -168,9 +168,6 @@ conditions. Only the manifest sensor is in #217's scope.
 | development | Toolchain, policy, development reload |
 | acceptance | All checks enumerated by the existing acceptance catalogue, with complete unchanged-source evidence |
 
-A draft triggers the same PR jobs. Keep required checks intact until the
-equivalent Go runners and their invocation paths are qualified. Missing inputs
-or unrun cases remain incomplete qualification.
 
 Before activation, rollback consists of withdrawing the offline candidate. Any
 later activation needs an independently qualified compatible Go predecessor or

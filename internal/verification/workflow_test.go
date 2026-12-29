@@ -4,18 +4,22 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
+	"path/filepath"
+
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 )
 
-// These reviewed sources are inert inputs. Pin the entire renderer including
-// expression escapes and the entire candidate including job-level overrides.
-// Revisit all three together at maintainer cutover. Never auto-regenerate.
+// Pin the entire reviewed workflows, including commands and job overrides.
+// The old renderer remains inert migration evidence.
 func TestProtectedWorkflow(t *testing.T) {
 	for path, want := range map[string]string{
-		".github/workflows/ci.yml":                 "10312322d6acc8319051bdc4214215d591a8f20342fd157c573986c0dd03b943",
+		".github/workflows/ci.yml":                 "a03eba3fb262502a54ec242258317680cc9a5525676a8df0cf7e2530287e056a",
+		".github/workflows/publish-release.yml":    "01c132f5f99d187f00adccbae4f281d104cce1a1725959d50482cdf9449fdc50",
 		"tools/ci.mjs":                             "613dc83aab9acd59c177e4fd68e529bc02e280780ccfd81bd81914d670cfe67e",
-		".github/workflows/manifest-candidate.yml": "b17182fa391b3de12a4346b92284f961b612dd186a3391faf3b801a80bff356f",
+		".github/workflows/manifest-candidate.yml": "1fae16a88913eff1b12f6fe6082d9686442693b6a73eb2010a7d95bb0c7e4cd1",
 	} {
 		raw, err := os.ReadFile("../../" + path)
 		if err != nil {
@@ -26,4 +30,75 @@ func TestProtectedWorkflow(t *testing.T) {
 			t.Errorf("%s changed; review caller parity, permissions and event safety", path)
 		}
 	}
+}
+
+// An offline pass must never be a ci.yml PR run. The separate publisher
+// consults that particular workflow as evidence of real qualification.
+func TestWorkflowEvents(t *testing.T) {
+	const dir = "../../.github/workflows"
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflows []string
+	for _, entry := range entries {
+		if ext := filepath.Ext(entry.Name()); ext == ".yaml" || ext == ".yml" {
+			workflows = append(workflows, entry.Name())
+		}
+	}
+	if !reflect.DeepEqual(workflows, []string{"ci.yml", "manifest-candidate.yml", "publish-release.yml"}) {
+		t.Fatalf("review workflow inventory %v", workflows)
+	}
+	for _, name := range workflows {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !safeEvents(name, string(raw)) {
+			t.Errorf("unsafe triggers or permissions for %s", name)
+		}
+		if name == "manifest-candidate.yml" {
+			for _, change := range [][2]string{
+				{"pull_request:", "pull_request_target:"},
+				{"contents: read", "contents: write"},
+				{"offline:", "offline:\n    permissions: write-all"},
+				{"pull_request:", "pull_request:\n    paths: ['docs/**']"},
+			} {
+				if safeEvents(name, strings.Replace(string(raw), change[0], change[1], 1)) || !safeEvents(name, string(raw)) {
+					t.Fatalf("event control failed for %q", change)
+				}
+			}
+		} else if safeEvents(name, strings.Replace(string(raw), "workflow_dispatch:", "pull_request:\n  workflow_dispatch:", 1)) {
+			t.Fatalf("PR reached %s", name)
+		}
+	}
+}
+
+func safeEvents(name, raw string) bool {
+	var workflow struct {
+		Events      map[string]any            `yaml:"on"`
+		Permissions map[string]string         `yaml:"permissions"`
+		Jobs        map[string]map[string]any `yaml:"jobs"`
+	}
+	if yaml.Unmarshal([]byte(raw), &workflow) != nil || !reflect.DeepEqual(workflow.Permissions, map[string]string{"contents": "read"}) {
+		return false
+	}
+	if name == "ci.yml" {
+		if workflow.Jobs["route"]["if"] != "github.ref == 'refs/heads/main' && inputs.source_revision == github.sha" {
+			return false
+		}
+		for _, id := range []string{"structural", "packages", "build"} {
+			if workflow.Jobs[id]["needs"] != "route" {
+				return false
+			}
+		}
+	}
+	if name != "manifest-candidate.yml" {
+		_, manual := workflow.Events["workflow_dispatch"]
+		return manual && len(workflow.Events) == 1
+	}
+	want := map[string]any{"pull_request": nil, "push": map[string]any{"branches": []any{"feature/issue-217"}}}
+	job, ok := workflow.Jobs["offline"]
+	_, override := job["permissions"]
+	return reflect.DeepEqual(workflow.Events, want) && len(workflow.Jobs) == 1 && ok && !override
 }

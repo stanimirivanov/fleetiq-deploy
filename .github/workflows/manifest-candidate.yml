@@ -1,5 +1,6 @@
-name: Go manifest candidate
+name: Offline Go manifest verification
 on:
+  pull_request:
   push:
     branches: [feature/issue-217]
 permissions:
@@ -16,6 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
@@ -26,10 +28,11 @@ jobs:
           go mod download
           go mod verify
           go run ./cmd/stage-manifests --download "$RUNNER_TEMP/manifest-tools"
-      - name: Verify protected caller recordings, workflow integrity and offline Go tests
+      - name: Verify ten recorded groups, workflow integrity and offline Go tests
         env:
           GOPROXY: 'off'
         run: |
+          go mod tidy -diff
           go test -count=1 -v ./...
           go vet ./...
           go build ./...
