@@ -67,7 +67,7 @@ func pack(files map[string][]byte) []byte {
 	must(gz.Close())
 	return buf.Bytes()
 }
-func (f *fixture) producer(role, repo, prefix string, now time.Time) obj {
+func (f *fixture) producer(role, repo, prefix string, now time.Time, q []byte) obj {
 	var revision string
 	if role == "ux" {
 		revision = strings.Repeat("b", 40)
@@ -77,7 +77,9 @@ func (f *fixture) producer(role, repo, prefix string, now time.Time) obj {
 		revision = strings.Repeat("a", 40)
 	}
 	src := obj{"repository": repo, "revision": revision}
-	q := []byte(`{"outcome":"passed"}`)
+	if role != "package" {
+		q = []byte(`{"outcome":"passed"}`)
+	}
 	files := map[string][]byte{"qualification.json": q}
 	record := obj{"format": "fleetiq-image-publication.v1", "source": obj{"revision": revision, "dirty": false}, "authorization": obj{"actor": "owner", "triggeringActor": "owner", "repository": repo, "revision": revision, "run": 52518610838, "attempt": "2"}, "outcome": "published", "qualification": sum(q)}
 	ref := "ghcr.io/" + repo
@@ -142,11 +144,11 @@ func (f *fixture) producer(role, repo, prefix string, now time.Time) obj {
 	return obj{"source": src, "reference": ref, "publication": obj{"run": 52518610838, "attempt": 2, "artifactDigest": id, "recordDigest": sum(files["publication.json"])}}
 }
 
-func create(dir, profile string) *fixture {
+func create(dir, profile string, qualification []byte) *fixture {
 	now := time.Now().UTC().Truncate(time.Second)
 	f := &fixture{dir: dir, review: obj{"Runs": obj{}}, release: obj{"format": "fleetiq-release.v1", "id": "release-1", "migrations": []obj{{"version": "1", "description": "init", "checksum": strings.Repeat("a", 96)}}}}
-	f.release["images"] = obj{"backend": f.producer("backend", "stanimirivanov/fleetiq-platform", "backend-publication", now), "ux": f.producer("ux", "stanimirivanov/fleetiq-ui", "ux-image-reports", now)}
-	f.release["package"] = f.producer("package", "stanimirivanov/fleetiq-deploy", "release-package-reports", now)
+	f.release["images"] = obj{"backend": f.producer("backend", "stanimirivanov/fleetiq-platform", "backend-publication", now, nil), "ux": f.producer("ux", "stanimirivanov/fleetiq-ui", "ux-image-reports", now, nil)}
+	f.release["package"] = f.producer("package", "stanimirivanov/fleetiq-deploy", "release-package-reports", now, qualification)
 	inputs := obj{"workflowTemplate": nil}
 	for _, name := range []string{"infrastructure", "tools", "workflowTemplate"} {
 		if name == "workflowTemplate" && profile == "normal" {
@@ -208,10 +210,10 @@ func TestInstalledCandidate(t *testing.T) {
 	}
 	for _, profile := range []string{"normal", "scoped-database"} {
 		t.Run(profile, func(t *testing.T) {
-			f := create(t.TempDir(), profile)
+			f := create(t.TempDir(), profile, encode(packageReceipt()))
 			pin := f.seal()
-			invoke := func(pin string, accept bool) string {
-				cmd := exec.Command(exe, "verify", "candidate", f.dir, pin)
+			runInstalled := func(t *testing.T, dir, pin string, accept bool) string {
+				cmd := exec.Command(exe, "verify", "candidate", dir, pin)
 				cmd.Dir = t.TempDir()
 				cmd.Env = []string{"PATH="}
 				var diag bytes.Buffer
@@ -222,6 +224,7 @@ func TestInstalledCandidate(t *testing.T) {
 				}
 				return string(out)
 			}
+			invoke := func(pin string, accept bool) string { return runInstalled(t, f.dir, pin, accept) }
 			baseline := invoke(pin, true)
 			var receipt obj
 			must(json.Unmarshal([]byte(baseline), &receipt))
@@ -232,6 +235,13 @@ func TestInstalledCandidate(t *testing.T) {
 				if f.seal() != pin || invoke(pin, true) != baseline {
 					t.Fatal("restoration drift")
 				}
+			}
+			for name, raw := range rejectedReceipts() {
+				t.Run(name, func(t *testing.T) {
+					bad := create(t.TempDir(), profile, raw)
+					runInstalled(t, bad.dir, bad.seal(), false)
+				})
+				restored()
 			}
 			for _, name := range []string{"runtime-project.yaml", "data.yaml", "candidate.json", "release.json", "ux.zip", "package.zip", f.layer} {
 				raw, e := os.ReadFile(filepath.Join(f.dir, name))
@@ -273,7 +283,7 @@ func TestInstalledCandidate(t *testing.T) {
 			originalZIP, e := os.ReadFile(filepath.Join(f.dir, "backend.zip"))
 			must(e)
 			f.excess = true
-			images["backend"] = f.producer("backend", "stanimirivanov/fleetiq-platform", "backend-publication", time.Now())
+			images["backend"] = f.producer("backend", "stanimirivanov/fleetiq-platform", "backend-publication", time.Now(), nil)
 			invoke(f.seal(), false)
 			runs["backend"], images["backend"] = run, image
 			f.excess = false
@@ -306,4 +316,67 @@ func TestInstalledCandidate(t *testing.T) {
 			mutate(f.release["migrations"].([]obj)[0], "checksum", strings.Repeat("b", 96))
 		})
 	}
+}
+
+func packageReceipt() obj {
+	artifacts := obj{}
+	for i, role := range []string{"runtime", "data", "envelope"} {
+		artifacts[role] = obj{"archive": "sha256:" + strings.Repeat(string("abc"[i]), 64), "oci": "sha256:" + strings.Repeat(string("def"[i]), 64)}
+	}
+	measurements := obj{
+		"qualificationDigest": "sha256:dea32695db5ff48ecd81ed663b43cb6e6767abff8ca9ac3e4810be260f6d46d7",
+		"charts":              2, "activation": "not-performed", "artifacts": artifacts,
+		"package":        "127.0.0.1:12345/fleetiq-deploy/fleetiq-release@" + artifacts["envelope"].(obj)["oci"].(string),
+		"renderCompared": true, "missingRejected": true, "overwriteRejected": true, "retagObserved": true, "digestPreserved": true,
+	}
+	return obj{
+		"schemaVersion": 1, "head": strings.Repeat("c", 40), "group": "packages", "outcome": "passed",
+		"sourceBefore": strings.Repeat("a", 64), "sourceAfter": strings.Repeat("a", 64),
+		"started": "2026-01-01T00:00:00Z", "finished": "2026-01-01T00:01:00Z",
+		"checks": []obj{
+			{"name": "toolchain", "outcome": "passed"}, {"name": "policy", "outcome": "passed"},
+			{"name": "release-contracts", "outcome": "passed"}, {"name": "oci-packages", "outcome": "passed", "measurements": measurements},
+		},
+	}
+}
+
+func rejectedReceipts() map[string][]byte {
+	good := packageReceipt()
+	checks := good["checks"].([]obj)
+	measurements := checks[3]["measurements"].(obj)
+	pilot := obj{"revision": good["head"], "inputDigest": sum([]byte("pilot")), "artifacts": measurements["artifacts"],
+		"checks": obj{"emptyCatalog": true, "archives": true, "renders": true, "missing": true, "overwrite": true, "retag": true}}
+	cases := map[string][]byte{
+		"reproduced":    []byte(`{"outcome":"passed","schemaVersion":1,"head":"ffffffffffffffffffffffffffffffffffffffff","group":"structural","sourceBefore":"a","sourceAfter":"b","checks":[]}`),
+		"outcome-only":  []byte(`{"outcome":"passed"}`),
+		"pilot":         encode(pilot),
+		"duplicate-key": append([]byte(`{"group":"structural",`), encode(good)[1:]...),
+	}
+	change := func(name string, m obj, key string, value any) {
+		old := m[key]
+		m[key] = value
+		cases[name] = encode(good)
+		m[key] = old
+	}
+	for key, value := range (obj{"schemaVersion": 2, "head": strings.Repeat("f", 40), "group": "structural", "outcome": "failed", "sourceBefore": strings.Repeat("b", 64), "sourceAfter": nil, "started": nil, "finished": "2025-01-01T00:00:00Z"}) {
+		change(key, good, key, value)
+	}
+	missingFinish := packageReceipt()
+	missingFinish["started"] = "0000-01-01T00:00:00Z"
+	delete(missingFinish, "finished")
+	cases["missing-finish"] = encode(missingFinish)
+	change("future", good, "finished", "9999-01-01T00:00:00Z")
+	change("missing-check", good, "checks", checks[:3])
+	change("order", good, "checks", []obj{checks[1], checks[0], checks[2], checks[3]})
+	change("duplicate-check", checks[1], "name", "toolchain")
+	for _, check := range checks {
+		change(check["name"].(string), check, "outcome", "failed")
+	}
+	change("missing-measurements", checks[3], "measurements", nil)
+	for key, value := range (obj{"charts": 1, "qualificationDigest": sum([]byte("changed")), "activation": "performed", "package": "other", "renderCompared": false, "missingRejected": false, "overwriteRejected": false, "retagObserved": false, "digestPreserved": false}) {
+		change(key, measurements, key, value)
+	}
+	artifacts := measurements["artifacts"].(obj)
+	change("duplicate-artifact", artifacts, "runtime", artifacts["data"])
+	return cases
 }

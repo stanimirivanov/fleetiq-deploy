@@ -17,6 +17,7 @@ import (
 
 	"github.com/stanimirivanov/deployment-primitives/archive"
 	data "github.com/stanimirivanov/fleetiq-deploy"
+	"github.com/stanimirivanov/fleetiq-deploy/internal/verification"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -142,14 +143,18 @@ func (b bundle) publication(role string, s selection, r review, migrations []any
 		return false
 	}
 	q := reports["qualification.json"]
-	var result struct {
-		Outcome string `json:"outcome"`
-	}
-	if digest(q) != rec.Qualification || json.Unmarshal(q, &result) != nil || result.Outcome != "passed" {
+	if digest(q) != rec.Qualification {
 		return false
 	}
 	if role == "package" {
-		return b.checkPackage(s, rec, reports["package-bom.json"], q)
+		return verification.PackageReceipt(q, v.Revision, r.Observed) &&
+			b.checkPackage(s, rec, reports["package-bom.json"], q)
+	}
+	var result struct {
+		Outcome string `json:"outcome"`
+	}
+	if json.Unmarshal(q, &result) != nil || result.Outcome != "passed" {
+		return false
 	}
 	if rec.Format != "fleetiq-image-publication.v1" || !b.graph(s.Reference, v.Repository, "", s.Source) {
 		return false
