@@ -11,6 +11,13 @@ import (
 
 func main() {
 	a := os.Args[1:]
+	if a[0] == "--project-name" {
+		compose(a)
+		return
+	}
+	if len(a) > 3 && lifecycle(a[2:]) {
+		return
+	}
 	switch strings.Join(a, " ") {
 	case "context show":
 		fmt.Println("fixture")
@@ -78,5 +85,184 @@ func main() {
 func must(e error) {
 	if e != nil {
 		panic(e)
+	}
+}
+
+func exists(path string) bool { _, e := os.Stat(path); return e == nil }
+
+const project = "fleetiq-dev-fresh"
+const prefix = "com.docker.compose."
+
+var ids = []string{strings.Repeat("1", 64), strings.Repeat("2", 64), strings.Repeat("3", 64)}
+
+func output(v any) { b, e := json.Marshal(v); must(e); fmt.Println(string(b)) }
+func lifecycle(a []string) bool {
+	if a[1] == "ls" && !exists("started") {
+		if exists("foreign") {
+			fmt.Println(project + "_database")
+		}
+		return true
+	}
+	if a[0] == "image" && strings.HasPrefix(a[2], "postgres:") {
+		digit := "c"
+		if exists("alternate") {
+			digit = "d"
+		}
+		fmt.Printf(`[{"Id":"sha256:%s"}]`, strings.Repeat(digit, 64))
+		return true
+	}
+	if !exists("started") || a[0] == "image" || a[0] == "info" {
+		return false
+	}
+	if a[0] == "ps" {
+		fmt.Println(ids[0], ids[1])
+		if !exists("partial") {
+			fmt.Println(ids[2])
+		}
+		if exists("overlay") {
+			fmt.Println("extra")
+		}
+		return true
+	}
+	if a[1] == "ls" {
+		if a[0] == "volume" {
+			fmt.Println(project + "_certificates")
+		} else {
+			fmt.Println(project + "_application")
+		}
+		fmt.Println(project + "_database")
+		return true
+	}
+	if a[1] != "inspect" {
+		os.Exit(1)
+	}
+	var vars map[string]string
+	b, e := os.ReadFile("vars")
+	must(e)
+	must(json.Unmarshal(b, &vars))
+	l := map[string]string{prefix + "project": project, "com.fleetiq.deploy.owner": vars["FLEETIQ_OWNER"]}
+	if exists("foreign") {
+		l["com.fleetiq.deploy.owner"] = "foreign"
+	}
+	key := a[2]
+	o := map[string]any{"Labels": l, "Name": key}
+	switch a[0] {
+	case "network", "volume":
+		role := strings.TrimPrefix(key, project+"_")
+		l[prefix+a[0]] = role
+		if a[0] == "network" {
+			o["Id"] = network(role)
+			o["Internal"] = role == "database" && !exists("external")
+		} else {
+			o["Driver"] = "local"
+			o["CreatedAt"] = "original"
+			o["Mountpoint"] = "/volumes/" + key
+			if exists("replaced") {
+				o["CreatedAt"] = "later"
+			}
+		}
+	case "container":
+		i := slices.Index(ids, key)
+		name := []string{"postgres", "backend", "edge"}[i]
+		l[prefix+"service"] = name
+		l[prefix+"oneoff"] = "False"
+		l[prefix+"config-hash"] = key
+		o["Id"] = key
+		health := "healthy"
+		if exists("unhealthy") {
+			health = "starting"
+		}
+		o["State"] = map[string]any{"Running": true, "StartedAt": "2026-01-02T03:04:05Z", "Health": map[string]string{"Status": health}}
+		ref := vars["FLEETIQ_"+strings.ToUpper(name)+"_IMAGE"]
+		o["Image"] = ref
+		nets := map[string]any{}
+		ports := map[string]any{}
+		if i != 0 {
+			nets[project+"_application"] = map[string]string{"NetworkID": network("application")}
+		}
+		if i != 2 {
+			nets[project+"_database"] = map[string]string{"NetworkID": network("database")}
+		}
+		var env []string
+		var mounts []map[string]any
+		bind := func(src, dst string) {
+			mounts = append(mounts, map[string]any{"Type": "bind", "Source": src, "Destination": dst})
+		}
+		volume := func(role, dst string) {
+			mounts = append(mounts, map[string]any{"Type": "volume", "Name": project + "_" + role, "Destination": dst, "RW": true})
+		}
+		root, e := os.Getwd()
+		must(e)
+		if i != 2 {
+			bind(vars["FLEETIQ_DATABASE_PASSWORD_FILE"], "/run/secrets/database_password")
+		}
+		switch i {
+		case 0:
+			o["Image"] = "sha256:" + strings.Repeat("c", 64)
+			volume("database", "/var/lib/postgresql")
+		case 1:
+			bind(vars["FLEETIQ_OIDC_SECRET_FILE"], "/run/secrets/oidc_client_secret")
+			for _, file := range []string{"backend-entrypoint.sh", "healthcheck.sh"} {
+				bind(root+"/local/"+file, "/opt/fleetiq/"+file)
+			}
+			env = []string{"FLEETIQ_BIND_ADDRESS=0.0.0.0:8080"}
+			for _, k := range []string{"FLEETIQ_BROWSER_ORIGIN", "FLEETIQ_OIDC_ISSUER", "FLEETIQ_OIDC_CLIENT_ID", "FLEETIQ_OIDC_IDENTITY_AUTHORITY"} {
+				env = append(env, k+"="+vars[k])
+			}
+			if exists("oidc") {
+				env = env[:4]
+			}
+		case 2:
+			volume("certificates", "/data")
+			bind(root+"/local/Caddyfile", "/etc/caddy/Caddyfile")
+			ip := "127.0.0.1"
+			if exists("exposed") {
+				ip = "0.0.0.0"
+			}
+			ports["8443/tcp"] = []map[string]string{{"HostIp": ip, "HostPort": "58443"}}
+		}
+		o["Mounts"] = mounts
+		o["Config"] = map[string]any{"Labels": l, "Image": ref, "Env": env}
+		o["NetworkSettings"] = map[string]any{"Ports": ports, "Networks": nets}
+	default:
+		os.Exit(1)
+	}
+	output([]any{o})
+	return true
+}
+func network(role string) string { return strings.Repeat(role[:1], 64) }
+func compose(a []string) {
+	if a[1] != project || os.Getenv("DOCKER_HOST") != "unix:///fixture.sock" {
+		os.Exit(1)
+	}
+	switch strings.Join(a[6:], " ") {
+	case "config --format json":
+		fmt.Println(`{"name":"fleetiq-dev-fresh"}`)
+	case "config --hash *":
+		fmt.Println("postgres", ids[0], "backend", ids[1], "edge", ids[2])
+	case "up --detach --wait --wait-timeout 180 --no-build --pull never --no-recreate postgres backend edge":
+		if !exists(".local/instances/fresh/applied-compose.json") {
+			os.Exit(1)
+		}
+		vars := map[string]string{}
+		for _, v := range os.Environ() {
+			if strings.HasPrefix(v, "FLEETIQ_") {
+				k, val, _ := strings.Cut(v, "=")
+				vars[k] = val
+			}
+		}
+		data, e := json.Marshal(vars)
+		must(e)
+		must(os.WriteFile("vars", data, 0600))
+		f, e := os.OpenFile("started", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+		must(e)
+		_, e = f.WriteString("up")
+		must(e)
+		must(f.Close())
+		if exists("lost") {
+			os.Exit(1)
+		}
+	default:
+		os.Exit(1)
 	}
 }

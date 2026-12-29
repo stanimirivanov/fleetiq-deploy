@@ -166,6 +166,38 @@ HTTPS. Browser requests use server sessions, not provider tokens in JavaScript.
 The issuer/client/authority are validated before startup; discovery or signature
 errors remain backend failures. Workload-bearer mode is not part of this composition.
 
+### Installed first up candidate
+
+Use only the synthetic installation in
+`go test -count=1 -run TestInstalledSources ./internal/cli` for offline checks.
+The following operator path requires separate live authorization. Use a
+fresh instance from this version of init, full private configuration,
+mounted files still at mode 0644 inside the 0700 directory, installed
+sources and first build with unchanged inputs. Keep the pinned PostgreSQL
+image available locally on the original daemon. Reserve the loopback port
+and keep exclusive control as for restart. No existing project resources,
+extra instance files, overlays or earlier startup records are accepted.
+
+```bash
+fleetiq-deploy local up development
+fleetiq-deploy local up development --execute DIGEST
+```
+
+Compare the preview's owner, project, context, socket, daemon, three image
+IDs, issuer, client, authority, loopback binding, networks and volumes.
+Substitute the last preview field only after review. Execution retains
+`applied-compose.json` before starting the three services. Expect
+`observed healthy base containers`. Public CA export, trust approval,
+HTTPS verification, login and bootstrap remain separate and unproved.
+
+On interruption use `fleetiq-deploy local up development --recover DIGEST`
+with the original digest. This only observes and records the result.
+Preserve private state, recipe, daemon resources and any abandoned init
+staging. On refusal stop and involve FleetIQ maintainers. Do not retry
+execution, clear intent or switch callers. Preview adds one step to the
+dispatcher path, with an additional observation on interruption. FleetIQ
+#123 and #125 retain both callers pending live parity and operator trials.
+
 ## Start, trust and bootstrap
 
 ```bash

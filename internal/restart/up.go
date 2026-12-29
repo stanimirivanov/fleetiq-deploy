@@ -73,9 +73,12 @@ func (u startup) initialized(target dockerIdentity) bool {
 	if e != nil {
 		return false
 	}
-	proof, e := fileProof(u.dir, plan, "owner.json", "database-password")
 	receipt, err := durable.Read(u.instanceLock, initReceipt, 128)
-	if e != nil || err != nil || len(receipt) != 128 || !digest.Match(receipt[:64]) || !bytes.Equal(proof, receipt[64:]) {
+	if err != nil || len(receipt) != 128 || !digest.Match(receipt[:64]) {
+		return false
+	}
+	proof, e := fileProof(u.dir, plan+string(receipt[:64]), "owner.json", "database-password")
+	if e != nil || !bytes.Equal(proof, receipt[64:]) {
 		return false
 	}
 	for _, name := range []string{"database-password", "oidc-client-secret"} {

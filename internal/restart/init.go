@@ -108,6 +108,7 @@ func (s *site) initPlan(ctx context.Context, template []byte) (dockerIdentity, s
 	}
 	return s.initIdentity(d, root, template)
 }
+
 func (s *site) initIdentity(d dockerIdentity, root string, template []byte) (dockerIdentity, string, error) {
 	b, e := json.Marshal([]any{"init-v1", s.dir, root, d, sum(template), composeSHA})
 	return d, sum(b), e
@@ -211,9 +212,10 @@ func initProof(dir, plan string) ([]byte, error) {
 	if e != nil {
 		return nil, e
 	}
-	immutable, e := fileProof(dir, plan, "owner.json", "database-password")
+	immutable, e := fileProof(dir, plan+string(original), "owner.json", "database-password")
 	return append(original, immutable...), e
 }
+
 func fileProof(dir, plan string, names ...string) ([]byte, error) {
 	inode, e := directoryID(dir)
 	info, err := os.Lstat(dir)

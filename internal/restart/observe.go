@@ -56,6 +56,9 @@ func (s *site) observe(ctx context.Context) (snapshot, error) {
 	}
 	return s.observeBase(ctx, p, "")
 }
+
+// First up pins the local PostgreSQL ID before dispatch. Restart also
+// requires HTTPS readiness using the independently exported CA.
 func (s *site) observeBase(ctx context.Context, p selection, postgresID string) (snapshot, error) {
 	var snap snapshot
 	o := p.Owner
