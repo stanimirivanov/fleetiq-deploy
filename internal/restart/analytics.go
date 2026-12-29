@@ -57,7 +57,7 @@ func (s *site) routerIdentity() string {
 		return ""
 	}
 	st := info.Sys().(*syscall.Stat_t)
-	if st.Nlink != 1 || st.Uid != uint32(os.Geteuid()) || (st.Uid != 10001 && info.Mode().Perm()&0004 == 0) {
+	if st.Nlink != 1 || st.Uid != uint32(os.Geteuid()) || !routerReadable(st.Uid, st.Gid, info.Mode()) {
 		return ""
 	}
 	return sum([]byte(fmt.Sprint(st.Dev, "/", st.Ino, "/", st.Ctim, "/", st.Size)))
@@ -260,4 +260,17 @@ func (s *site) freeAnalyticsNames(ctx context.Context, host string) bool {
 		}
 	}
 	return true
+}
+
+// The reviewed router runs as 10001:10001. Unix uses only the first
+// matching permission class, even if a later class grants read access.
+func routerReadable(uid, gid uint32, mode os.FileMode) bool {
+	switch {
+	case uid == 10001:
+		return mode&0400 != 0
+	case gid == 10001:
+		return mode&0040 != 0
+	default:
+		return mode&0004 != 0
+	}
 }
