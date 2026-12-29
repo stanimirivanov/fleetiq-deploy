@@ -1,5 +1,10 @@
 # Disposable MQTT hardware laboratory
 
+## TL;DR
+
+Use the default synthetic drill for generic MQTT and the [CANRover drill](canrover.md)
+for exact FMS topics and controlled receipts. Never connect hardware to either run.
+
 Run the synthetic check on a dedicated Linux Docker Engine host as an ordinary
 user. It needs direct host access to internal bridge IPs, the default local
 Unix socket, Compose 5.5.1, Node 24, OpenSSL 3, Python 3.11+ with TLS 1.3,
@@ -76,7 +81,7 @@ device to a running test. Use a dedicated disconnected bench and fresh project.
    Supply `server/{ca.crt,broker.crt,broker.key}` under the private directory,
    with a serverAuth SAN matching the verified endpoint. Keep signing keys
    offline. Provision only a per-target clientAuth key, certificate and trust
-   anchor over the approved channel. Use CN alpha or beta and the exact
+   anchor over the approved channel. For the generic profile only, use CN alpha or beta and the exact
    corresponding ACL topics. Reserve probe for the independent receipt client.
 3. Run `up -d --wait broker`. For a gateway on the host use the private
    bridge IP directly. For a separate target use an authorized TLS-transparent

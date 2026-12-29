@@ -13,9 +13,9 @@ def require(result):
 
 
 class Peer(mqtt.Client):
-    def __init__(self, identity, client_id, resume=False):
+    def __init__(self, identity, client_id, resume=False, *, clean=False):
         super().__init__(mqtt.CallbackAPIVersion.VERSION2, client_id,
-                         clean_session=None if v5 else identity != "probe",
+                         clean_session=None if v5 else clean or identity != "probe",
                          protocol=mqtt.MQTTv5 if v5 else mqtt.MQTTv311,
                          manual_ack=True)
         self.identity = identity
@@ -23,8 +23,8 @@ class Peer(mqtt.Client):
         options = {}
         if v5:
             props = mqtt.Properties(mqtt.PacketTypes.CONNECT)
-            props.SessionExpiryInterval = 600
-            options = dict(clean_start=identity != "probe", properties=props)
+            props.SessionExpiryInterval = 0 if clean else 600
+            options = dict(clean_start=clean or identity != "probe", properties=props)
         self.connected = None
         self.messages = []
         self.connect(address, 8883, **options)
@@ -55,9 +55,9 @@ class Peer(mqtt.Client):
     def on_publish(self, client, userdata, mid, reason, properties):
         self.result = reason.value
 
-    def send(self, topic, body, forbidden=False):
+    def send(self, topic, body, forbidden=False, *, retain=False):
         self.result = None
-        require(self.publish(topic, body, 1).rc == mqtt.MQTT_ERR_SUCCESS)
+        require(self.publish(topic, body, 1, retain=retain).rc == mqtt.MQTT_ERR_SUCCESS)
         self.until(lambda: self.result is not None)
         require(self.result == (135 if forbidden and v5 else 0))
 
@@ -138,6 +138,7 @@ def recover():
     print(f"MQTT {version} after complete")
 
 
-address, version, phase = sys.argv[1:]
-v5 = version == "5.0"
-{"before": exercise, "offline": enqueue, "after": recover}[phase]()
+if __name__ == "__main__":
+    address, version, phase = sys.argv[1:]
+    v5 = version == "5.0"
+    {"before": exercise, "offline": enqueue, "after": recover}[phase]()

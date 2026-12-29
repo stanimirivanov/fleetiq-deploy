@@ -11,6 +11,7 @@ import { isIPv4 } from 'node:net';
 import { resolve } from 'node:path';
 import { capture, root, run } from '../../tools/process.mjs';
 
+const canrover = process.argv[2] === '--canrover';
 const dir = resolve(root, 'harness/mqtt');
 function qualify(version, lab) {
   const project = `mqtt-${randomUUID()}`;
@@ -34,6 +35,7 @@ function qualify(version, lab) {
       project,
       '-f',
       'compose.yaml',
+      ...(canrover ? ['-f', 'compose.canrover.yaml'] : []),
       ...args,
     );
   }
@@ -71,17 +73,39 @@ function qualify(version, lab) {
     );
     if (!isIPv4(address)) throw Error('No private IPv4 address');
     step('credential issuance', () => issue(lab, address));
+    if (canrover) {
+      step('FMS broker configuration', () =>
+        run(
+          resolve(root, 'target/mqtt-venv/bin/python'),
+          ['-I', '-B', resolve(dir, 'canrover.py'), 'configure'],
+          { cwd: lab },
+        ),
+      );
+    }
     const start = () => compose('up', '-d', '--wait', 'broker');
     step('startup', start);
     const check = (phase) => {
       const { stdout } = capture(
         resolve(root, 'target/mqtt-venv/bin/python'),
-        ['-I', resolve(dir, 'probe.py'), address, version, phase],
+        [
+          '-I',
+          '-B',
+          resolve(dir, canrover ? 'canrover.py' : 'probe.py'),
+          address,
+          version,
+          phase,
+        ],
         { cwd: lab, timeout: 30000 },
       );
       if (stdout !== `MQTT ${version} ${phase} complete\n`)
         throw Error('Incomplete probe');
     };
+    if (canrover) {
+      step('FMS access and receipts', () => check('fms'));
+      restart();
+      step('retained state after restart', () => check('retained'));
+      return;
+    }
     step('TLS, access and interrupted delivery', () => check('before'));
     function restart() {
       step('durable broker stop', () => {
@@ -123,7 +147,11 @@ function issue(lab, address) {
   request('ca', '-x509', '-days', '1', '-out', 'ca.crt');
   request('stranger', '-x509', '-days', '1', '-out', 'stranger.crt');
   copyFileSync(`${lab}/ca.crt`, `${lab}/server/ca.crt`);
-  for (const name of ['server/broker', 'alpha', 'beta', 'probe']) {
+  for (const name of [
+    'server/broker',
+    ...(canrover ? ['CR1-000017'] : ['alpha', 'beta']),
+    'probe',
+  ]) {
     request(name, '-out', 'request.csr');
     writeFileSync(
       `${lab}/extensions`,
@@ -152,8 +180,12 @@ function issue(lab, address) {
 }
 
 process.umask(0o077);
-if (process.platform !== 'linux' || !process.getuid() || process.argv.length !== 2)
-  throw Error('Run as an ordinary Linux user without arguments');
+if (
+  process.platform !== 'linux' ||
+  !process.getuid() ||
+  process.argv.length !== (canrover ? 3 : 2)
+)
+  throw Error('Run as an ordinary Linux user with optional --canrover');
 for (const version of ['3.1.1', '5.0']) {
   const lab = mkdtempSync('/dev/shm/fleetiq-mqtt-');
   try {
@@ -166,6 +198,12 @@ for (const version of ['3.1.1', '5.0']) {
     console.error(`MQTT ${version} incomplete: ${error.code ?? error.message}`);
     process.exitCode = 1;
     break;
+  }
+  if (canrover) {
+    console.log(
+      `Synthetic CANRover MQTT ${version}: FMS access, retention, probe receipts and cleanup passed.`,
+    );
+    continue;
   }
   console.log(
     `Synthetic MQTT ${version}: mTLS, ACLs and identity isolation passed. Session resumed, DUP redelivered, offline message delivered, cleanup passed.`,
