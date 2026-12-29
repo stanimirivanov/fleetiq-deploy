@@ -13,6 +13,12 @@ var baseBackend string
 var archiveHash = strings.Repeat("f", 64)
 
 func main() {
+	if exists("archiver-old") {
+		archiverID = strings.Repeat("d", 64)
+	}
+	if exists("archiver-swap") {
+		archiverID = strings.Repeat("ab", 32)
+	}
 	starts, _ := os.ReadFile("started")
 	if exists("device-swap") {
 		devices[0] = strings.Repeat("1", 64)
@@ -130,6 +136,14 @@ var ids = []string{strings.Repeat("1", 64), strings.Repeat("2", 64), strings.Rep
 
 func output(v any) { b, e := json.Marshal(v); must(e); fmt.Println(string(b)) }
 func lifecycle(a []string) bool {
+	if slices.Equal(a, []string{"stop", archiverID}) {
+		overlayCall("archiver", "s")
+		return true
+	}
+	if slices.Equal(a, []string{"restart", archiverID}) {
+		overlayCall("archiver", "r")
+		return true
+	}
 	if a[0] == "stop" && slices.Equal(a[1:], devices) {
 		overlayCall("pipeline", "s")
 		return true
@@ -184,6 +198,9 @@ func lifecycle(a []string) bool {
 			return true
 		}
 		fmt.Println(ids[0], ids[1])
+		if exists("archiver") {
+			fmt.Println(archiverID)
+		}
 		if exists("pipeline") {
 			if !slices.Contains(a, "--all") {
 				os.Exit(1)
@@ -227,6 +244,9 @@ func lifecycle(a []string) bool {
 			fmt.Println(project + "_certificates")
 		} else {
 			fmt.Println(project + "_application")
+			if exists("archiver") {
+				fmt.Println(project + "_archive-egress")
+			}
 			if exists("pipeline") {
 				fmt.Println(project + "_device-ingress")
 			}
@@ -264,6 +284,15 @@ func lifecycle(a []string) bool {
 			members := map[string]struct{}{ids[1]: {}, peer: {}}
 			if role == "notifications" || role == "device-ingress" || role == "receiver-egress" {
 				members = map[string]struct{}{}
+			}
+			if role == "archive-egress" {
+				members = map[string]struct{}{}
+				if exists("archive-intruder") {
+					members["foreign"] = struct{}{}
+				}
+			}
+			if runningGroup("archiver") && (role == "database" || role == "archive-egress") {
+				members[archiverID] = struct{}{}
 			}
 			if runningGroup("analytics") {
 				for i, roles := range workerRoles {
@@ -331,6 +360,9 @@ func lifecycle(a []string) bool {
 			l[prefix+"config-hash"] = archiveHash
 			if exists("archive-hash") {
 				l[prefix+"config-hash"] = baseBackend
+			}
+			if exists("archive-later") {
+				start = "2026-01-09T03:04:05Z"
 			}
 			if exists("archive-start") {
 				start = "2026-01-02T03:04:05Z"
@@ -409,6 +441,12 @@ func lifecycle(a []string) bool {
 	return true
 }
 func network(role string) string {
+	if role == "archive-egress" {
+		if exists("egress-swap") {
+			return strings.Repeat("c", 64)
+		}
+		return strings.Repeat("b", 64)
+	}
 	if role == "device-ingress" {
 		if exists("bridge-swap") {
 			return strings.Repeat("a", 64)
@@ -437,6 +475,9 @@ func compose(a []string) {
 		switch strings.Join(a[8:], " ") {
 		case "config --hash *":
 			fmt.Println("postgres", ids[0], "backend", archiveHash, "edge", ids[2], "archive-worker", workers[0])
+			return
+		case "up --detach --wait --wait-timeout 180 --no-deps --no-build --pull never --no-recreate archive-worker":
+			overlayCall("archiver", "u")
 			return
 		case "up --detach --wait --wait-timeout 180 --no-deps --no-build --pull never --force-recreate backend":
 			overlayCall("archive", "u")
@@ -542,6 +583,7 @@ func compose(a []string) {
 	}
 }
 
+var archiverID = strings.Repeat("9a", 32)
 var workers = []string{strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)}
 var workerRoles = [][]string{{"database"}, {"database", "notifications"}, {"notifications", "receiver-egress"}}
 
@@ -560,13 +602,19 @@ func runningGroup(group string) bool {
 		return false
 	}
 	b, _ := os.ReadFile(group)
-	return strings.HasSuffix(string(b), "u")
+	return strings.HasSuffix(string(b), "u") || strings.HasSuffix(string(b), "r")
 }
 func worker(key string, l, vars map[string]string) {
 	group := "analytics"
 	roles := workerRoles
 	services := []string{"analytics-worker", "notification-worker", "alertmanager"}
 	i := slices.Index(workers, key)
+	if key == archiverID {
+		group = "archiver"
+		roles = [][]string{{"database", "archive-egress"}}
+		services = []string{"archive-worker"}
+		i = 0
+	}
 	if i < 0 {
 		group = "pipeline"
 		roles = [][]string{{"database"}, {"database"}, {"database"}, {"database", "device-ingress"}}
@@ -581,6 +629,9 @@ func worker(key string, l, vars map[string]string) {
 	}
 	if group == "pipeline" && i == 0 {
 		l[prefix+"config-hash"] = strings.Repeat("4", 64)
+	}
+	if group == "archiver" {
+		l[prefix+"config-hash"] = workers[0]
 	}
 	if exists("wrong-worker") {
 		l[prefix+"config-hash"] = "wrong"
@@ -620,18 +671,44 @@ func worker(key string, l, vars map[string]string) {
 		image = "sha256:" + strings.Repeat("e", 64)
 		mounts = []map[string]string{bind(cwd+"/.local/instances/fresh/alertmanager.yml", "/etc/alertmanager/alertmanager.yml")}
 	}
+	if group == "archiver" {
+		env = []string{"FLEETIQ_ARCHIVE_ENDPOINT=https://storage.example/", "FLEETIQ_ARCHIVE_BUCKET=archive", "FLEETIQ_ARCHIVE_REGION=eu", "FLEETIQ_ARCHIVE_TENANT_ID=synthetic-private"}
+		if exists("tenant-drift") {
+			env[3] = "FLEETIQ_ARCHIVE_TENANT_ID=other"
+		}
+		dir := cwd + "/.local/instances/fresh/"
+		mounts = append(mounts, bind(dir+"archive-access-key", "/run/secrets/archive_access_key"), bind(dir+"archive-secret-key", "/run/secrets/archive_secret_key"))
+		if exists("key-swap") {
+			mounts[3]["Source"] = dir + "archive-access-key"
+		}
+	}
 	if exists("worker-mount") {
 		mounts = nil
 	}
 	calls, e := os.ReadFile(group)
 	must(e)
-	start := fmt.Sprintf("2026-01-%02dT03:04:05Z", 6+strings.Count(string(calls), "u"))
+	startDay := 6 + strings.Count(string(calls), "u")
+	if group == "archiver" {
+		startDay += 2 + strings.Count(string(calls), "r")
+	}
+	start := fmt.Sprintf("2026-01-%02dT03:04:05Z", startDay)
+	if group == "archiver" {
+		if exists("stale-start") {
+			start = "2026-01-09T03:04:05Z"
+		}
+		if exists("preparation-stale") {
+			start = "2026-01-07T03:04:05Z"
+		}
+	}
+	if i == 0 && exists(group+"-pre-base") {
+		start = "2025-01-01T00:00:00Z"
+	}
 	if exists(group + "-restart") {
 		start = "2026-01-27T03:04:05Z"
 	}
 
 	var saved, current map[string]any
-	if exists("saved-port") && (group == "pipeline" || i == 2) {
+	if exists("saved-port") && (group == "pipeline" || group == "archiver" || i == 2) {
 		saved = map[string]any{"8080/tcp": []map[string]string{{"HostIp": "0.0.0.0", "HostPort": "29000"}}}
 	}
 	if group == "pipeline" && i == 3 {
@@ -646,7 +723,7 @@ func worker(key string, l, vars map[string]string) {
 			current["8080/tcp"] = []map[string]string{{"HostIp": "127.0.0.1", "HostPort": "29000"}}
 		}
 	}
-	output([]any{map[string]any{"Id": key, "Image": image, "Mounts": mounts, "Config": map[string]any{"Labels": l, "Image": ref, "Env": env}, "State": map[string]any{"Running": runningGroup(group), "Status": status, "StartedAt": start, "Health": map[string]string{"Status": health}}, "HostConfig": map[string]any{"PortBindings": saved, "PublishAllPorts": exists("publish-all")}, "NetworkSettings": map[string]any{"Networks": nets, "Ports": current}}})
+	output([]any{map[string]any{"Id": key, "Image": image, "Mounts": mounts, "Config": map[string]any{"Labels": l, "Image": ref, "Env": env, "Cmd": []string{services[i]}, "User": "10001:10001", "Entrypoint": []string{"/bin/bash", "/opt/fleetiq/backend-entrypoint.sh"}}, "State": map[string]any{"Running": runningGroup(group), "Status": status, "StartedAt": start, "Health": map[string]string{"Status": health}}, "HostConfig": map[string]any{"PortBindings": saved, "PublishAllPorts": exists("publish-all")}, "NetworkSettings": map[string]any{"Networks": nets, "Ports": current}}})
 }
 
 var devices = []string{strings.Repeat("4", 64), strings.Repeat("5", 64), strings.Repeat("6", 64), strings.Repeat("0", 64)}

@@ -44,7 +44,7 @@ func installedAnalytics(t *testing.T, root string, run func(int, string, ...stri
 	run(1, "analytics-up", "--execute", up)
 	run(1, "analytics-stop")
 	run(1, "analytics-up", "--recover", strings.Repeat("e", 64))
-	for _, fault := range []string{"foreign", "consumer", "endpoint", "partial-workers", "wrong-worker", "router-unhealthy", "worker-mount", "overlay", "replaced", "unhealthy"} {
+	for _, fault := range []string{"analytics-pre-base", "foreign", "consumer", "endpoint", "partial-workers", "wrong-worker", "router-unhealthy", "worker-mount", "overlay", "replaced", "unhealthy"} {
 		put(root+"/"+fault, "")
 		run(1, "analytics-up", "--recover", up)
 		must(os.Remove(root + "/" + fault))
@@ -85,7 +85,11 @@ func installedAnalytics(t *testing.T, root string, run func(int, string, ...stri
 	run(0, "analytics-up", "--execute", resume)
 	const both = "pipeline-analytics-up"
 	oldJournal := read(dir + "analytics-state.json")
-	run(0, both, "--execute", token(both))
+	expand := token(both)
+	put(root+"/pipeline-pre-base", "")
+	run(1, both, "--execute", expand)
+	must(os.Remove(root + "/pipeline-pre-base"))
+	run(0, both, "--recover", expand)
 	run(0, "pipeline-stop", "--execute", token("pipeline-stop"))
 	if read(root+"/analytics") != "usu" || read(root+"/pipeline") != "us" || read(dir+"analytics-state.json") == oldJournal {
 		t.Fatal("analytics transition")

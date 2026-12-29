@@ -71,6 +71,9 @@ func withStartup(ctx context.Context, action, root, dir, name, mode, token strin
 	if action == archivePrepare {
 		return u.prepareArchive(ctx, mode, token, out)
 	}
+	if archiveAction(action) {
+		return u.runArchiveWorker(ctx, action, mode, token, out)
+	}
 	if IsOverlay(action) {
 		return u.runOverlay(ctx, action, mode, token, out)
 	}

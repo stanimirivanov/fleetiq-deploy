@@ -247,6 +247,10 @@ for intent and result and fits the existing directory bound through cycle 16.
 Preserve standalone ordering. Combined records put analytics first, append
 the pipeline and bind the device bridge separately.
 
+For standalone and combined up, require every observed member to have
+started after all three base services. This also applies during recovery.
+Keep applied stop available when current settings are broken.
+
 Render both files together and compare any applied subset before one scoped
 Compose up. Stop only the selected container IDs. Observe both groups,
 including exited members, before and after each action. Preserve peer starts
@@ -268,3 +272,20 @@ both peer starts, volume metadata, networks, CA and original startup records.
 One scoped Compose up may interrupt the backend. A lost reply permits
 observation only. Retain exclusive custody and investigate partial changes.
 Keep the worker, live qualification and caller retirement separate.
+
+## Addendum · archive worker under #123
+
+The [worker candidate](../operations/history-archive.md#installed-worker-candidate)
+extends the preparation record in place. Omit the worker field until
+first intent. Keep the replacement backend ID and start in every record.
+Bind the previous journal digest to each approval. Use the actual backend
+ID to separate worker membership before comparing the startup digest.
+
+Compose up targets only the worker without recreation. Docker stop and
+restart target the inspected ID. Require the same egress bridge and
+container across transitions. Require a first start after backend preparation,
+an unchanged start on stop and a later
+start on restart or resume. Observe pending effects without replay.
+Preserve the extended journal and matching binary on rollback. Older
+binaries reject the extra field. Caller retirement and live evidence stay
+with FleetIQ #123, #147 and #125.

@@ -31,7 +31,7 @@ func encoded(t *testing.T, v any) []byte {
 	return b
 }
 func fixture(t *testing.T) *site {
-	root, err := os.MkdirTemp("/tmp", "fleetiq-base-")
+	root, err := os.MkdirTemp("/var/tmp", "fleetiq-base-")
 	if err != nil {
 		t.Fatal(err)
 	}

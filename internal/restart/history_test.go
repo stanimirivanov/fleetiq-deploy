@@ -58,4 +58,11 @@ func TestLastDownWithBothSelections(t *testing.T) {
 	if !u.state(startupPlan{Token: "fixture", Recipe: []byte("fixture")}, true, u.file(journal)) {
 		t.Fatal("combined journal refused in final cycle")
 	}
+	if err := os.Remove(s.dir + "/" + pipelineJournal); err != nil {
+		t.Fatal(err)
+	}
+	u.overlayScope = &overlayInspection{group: archiveGroup}
+	if u.saveArchive(archiveRecord{Worker: &workerRecord{}}) != nil || !u.state(startupPlan{Token: "fixture", Recipe: []byte("fixture")}, true, u.file(journal)) {
+		t.Fatal("worker journal refused in final cycle")
+	}
 }
