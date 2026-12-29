@@ -7,31 +7,40 @@ import (
 	"time"
 )
 
-var analyticsServices = [3]string{"analytics-worker", "notification-worker", "alertmanager"}
+var analyticsServices = []string{"analytics-worker", "notification-worker", "alertmanager"}
 
-type analyticsSelection struct {
+type overlaySelection struct {
 	Router, RouterID, Backend, File string
-	Hashes                          [3]string
+	Hashes                          []string
+	Port                            string `json:",omitzero"`
+	Channel                         string `json:",omitzero"`
 }
 type membership struct {
-	IDs      [3]string
+	IDs      []string
 	Networks [2]string
-	Starts   [3]time.Time
-	Running  [3]bool
+	Starts   []time.Time
+	Running  []bool
 }
-type analyticsInspection struct {
+type overlayInspection struct {
+	group   overlayGroup
 	applied bool
 	unready bool
 	base    [5]string
-	analyticsSelection
+	overlaySelection
 	membership
 }
 
 // Subtract only independently verified overlay members. The base inspection
 // still requires exactly its original three containers and exclusive endpoints.
-func (a *analyticsInspection) partition(s *site, ids []string, project, owner string, nets map[string]string, endpoints map[string]map[string]struct{}, inspect func(string, string) object) ([]string, error) {
+func (a *overlayInspection) partition(s *site, ids []string, project, owner string, nets map[string]string, endpoints map[string]map[string]struct{}, inspect func(string, string) object) ([]string, error) {
 	var base []string
-	a.Networks = [2]string{nets[project+"_notifications"], nets[project+"_receiver-egress"]}
+	n := len(a.group.services)
+	if len(a.Hashes) != n {
+		return nil, refused
+	}
+	for i, role := range a.group.networks {
+		a.Networks[i] = nets[project+"_"+role]
+	}
 	for _, cid := range ids {
 		if !digest.MatchString(cid) {
 			return nil, refused
@@ -42,18 +51,18 @@ func (a *analyticsInspection) partition(s *site, ids []string, project, owner st
 		}
 		r := inspect("container", cid)
 		l := r.Config.Labels
-		i := slices.Index(analyticsServices[:], l[prefix+"service"])
+		i := slices.Index(a.group.services, l[prefix+"service"])
 		if i < 0 || a.IDs[i] != "" || r.ID != cid || !l.owned(project, owner) || l[prefix+"oneoff"] != "False" || l[prefix+"config-hash"] != a.Hashes[i] || r.State.Paused || r.State.Restarting || r.State.StartedAt.IsZero() {
 			return nil, refused
 		}
 		if r.State.Running && r.State.Status != "running" || !r.State.Running && r.State.Status != "exited" {
 			return nil, refused
 		}
-		if i == 2 && r.State.Running && r.State.Health.Status != "healthy" {
+		if !a.group.pipeline && i == 2 && r.State.Running && r.State.Health.Status != "healthy" {
 			a.unready = true
 		}
 		a.IDs[i], a.Starts[i], a.Running[i] = cid, r.State.StartedAt, r.State.Running
-		roles := [][]string{{"database"}, {"database", "notifications"}, {"notifications", "receiver-egress"}}[i]
+		roles := a.group.roles[i]
 		if len(r.NetworkSettings.Networks) != len(roles) {
 			return nil, refused
 		}
@@ -70,36 +79,44 @@ func (a *analyticsInspection) partition(s *site, ids []string, project, owner st
 			return nil, refused
 		}
 	}
-	delete(nets, project+"_notifications")
-	delete(nets, project+"_receiver-egress")
-	if len(endpoints[project+"_notifications"]) != 0 || len(endpoints[project+"_receiver-egress"]) != 0 {
-		return nil, refused
+	for _, role := range a.group.networks {
+		key := project + "_" + role
+		delete(nets, key)
+		if len(endpoints[key]) != 0 {
+			return nil, refused
+		}
 	}
 	return base, nil
 }
 
-func (a *analyticsInspection) matches(s *site, r object, i int) bool {
-	for _, bindings := range r.NetworkSettings.Ports {
-		if len(bindings) != 0 {
+func (a *overlayInspection) matches(s *site, r object, i int) bool {
+	if a.group.pipeline {
+		if !a.pipelineMatches(r, i) {
 			return false
 		}
-	}
-	wantURL := i == 1
-	for _, v := range r.Config.Env {
-		if wantURL && v == "FLEETIQ_ALERTMANAGER_URL=http://alertmanager:9093/api/v2/alerts" {
-			wantURL = false
-			continue
+	} else {
+		for _, bindings := range r.NetworkSettings.Ports {
+			if len(bindings) != 0 {
+				return false
+			}
 		}
-		if strings.HasPrefix(v, "FLEETIQ_") || strings.HasPrefix(v, "DATABASE_URL=") {
+		wantURL := i == 1
+		for _, v := range r.Config.Env {
+			if wantURL && v == "FLEETIQ_ALERTMANAGER_URL=http://alertmanager:9093/api/v2/alerts" {
+				wantURL = false
+				continue
+			}
+			if strings.HasPrefix(v, "FLEETIQ_") || strings.HasPrefix(v, "DATABASE_URL=") {
+				return false
+			}
+		}
+		if wantURL {
 			return false
 		}
-	}
-	if wantURL {
-		return false
 	}
 	binds := map[string]string{"/run/secrets/database_password": filepath.Join(s.dir, "database-password"), "/opt/fleetiq/backend-entrypoint.sh": filepath.Join(s.root, "local/backend-entrypoint.sh")}
 	tmp := "/tmp"
-	if i == 2 {
+	if !a.group.pipeline && i == 2 {
 		if r.Config.Image != a.Router || r.Image != a.RouterID {
 			return false
 		}
@@ -118,4 +135,10 @@ func (a *analyticsInspection) matches(s *site, r object, i int) bool {
 		delete(binds, m.Destination)
 	}
 	return len(binds) == 0
+}
+
+// Size the empty observation too, preserving the original three-element
+// arrays in analytics approvals written before the pipeline was added.
+func emptyMembership(n int) membership {
+	return membership{IDs: make([]string, n), Starts: make([]time.Time, n), Running: make([]bool, n)}
 }

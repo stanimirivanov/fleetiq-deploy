@@ -11,6 +11,9 @@ import (
 
 func main() {
 	starts, _ := os.ReadFile("started")
+	if exists("device-swap") {
+		devices[0] = strings.Repeat("a", 64)
+	}
 	generation = len(starts)/2 - 1
 	if generation > 0 {
 		for i := range ids {
@@ -114,8 +117,12 @@ var ids = []string{strings.Repeat("1", 64), strings.Repeat("2", 64), strings.Rep
 
 func output(v any) { b, e := json.Marshal(v); must(e); fmt.Println(string(b)) }
 func lifecycle(a []string) bool {
+	if a[0] == "stop" && slices.Equal(a[1:], devices) {
+		overlayCall("pipeline", "s")
+		return true
+	}
 	if a[0] == "stop" && slices.Equal(a[1:], workers) {
-		analyticsCall("s")
+		overlayCall("analytics", "s")
 		return true
 	}
 	if a[0] == "image" && strings.HasPrefix(a[2], "prom/alertmanager:") {
@@ -164,6 +171,15 @@ func lifecycle(a []string) bool {
 			return true
 		}
 		fmt.Println(ids[0], ids[1])
+		if exists("pipeline") {
+			if !slices.Contains(a, "--all") {
+				os.Exit(1)
+			}
+			fmt.Println(devices[0], devices[1], devices[2])
+			if !exists("partial-device") {
+				fmt.Println(devices[3])
+			}
+		}
 		if exists("analytics") {
 			if !slices.Contains(a, "--all") {
 				os.Exit(1)
@@ -198,6 +214,9 @@ func lifecycle(a []string) bool {
 			fmt.Println(project + "_certificates")
 		} else {
 			fmt.Println(project + "_application")
+			if exists("pipeline") {
+				fmt.Println(project + "_device-ingress")
+			}
 			if exists("analytics") {
 				fmt.Println(project+"_notifications", project+"_receiver-egress")
 			}
@@ -230,14 +249,24 @@ func lifecycle(a []string) bool {
 				peer = ids[2]
 			}
 			members := map[string]struct{}{ids[1]: {}, peer: {}}
-			if role == "notifications" || role == "receiver-egress" {
+			if role == "notifications" || role == "device-ingress" || role == "receiver-egress" {
 				members = map[string]struct{}{}
 			}
-			if active() {
+			if runningGroup("analytics") {
 				for i, roles := range workerRoles {
 					if slices.Contains(roles, role) {
 						members[workers[i]] = struct{}{}
 					}
+				}
+			}
+			if runningGroup("pipeline") {
+				if role == "database" {
+					for _, id := range devices {
+						members[id] = struct{}{}
+					}
+				}
+				if role == "device-ingress" {
+					members[devices[3]] = struct{}{}
 				}
 			}
 			if exists("endpoint") {
@@ -343,6 +372,12 @@ func lifecycle(a []string) bool {
 	return true
 }
 func network(role string) string {
+	if role == "device-ingress" {
+		if exists("bridge-swap") {
+			return strings.Repeat("a", 64)
+		}
+		return strings.Repeat("f", 64)
+	}
 	if role == "notifications" {
 		return strings.Repeat("e", 64)
 	}
@@ -358,10 +393,14 @@ func compose(a []string) {
 	if a[1] != project || os.Getenv("DOCKER_HOST") != "unix:///fixture.sock" {
 		os.Exit(1)
 	}
+	if a[6] == "--file" && strings.HasSuffix(a[7], "/local/pipeline/compose.yaml") {
+		pipelineCompose(a[8:])
+		return
+	}
 	if a[6] == "--file" && strings.HasSuffix(a[7], "/local/analytics/compose.yaml") && strings.HasPrefix(os.Getenv("FLEETIQ_ALERTMANAGER_IMAGE"), "prom/alertmanager:") && strings.HasSuffix(os.Getenv("FLEETIQ_ALERTMANAGER_CONFIG_FILE"), "/fresh/alertmanager.yml") {
 		if strings.Join(a[8:], " ") == "up --detach --wait --wait-timeout 180 --no-deps --no-build --pull never --no-recreate analytics-worker notification-worker alertmanager" {
 			must(os.WriteFile("router", []byte(os.Getenv("FLEETIQ_ALERTMANAGER_IMAGE")), 0600))
-			analyticsCall("u")
+			overlayCall("analytics", "u")
 			return
 		}
 		if strings.Join(a[8:], " ") == "config --hash *" {
@@ -452,8 +491,8 @@ func compose(a []string) {
 var workers = []string{strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)}
 var workerRoles = [][]string{{"database"}, {"database", "notifications"}, {"notifications", "receiver-egress"}}
 
-func analyticsCall(effect string) {
-	f, e := os.OpenFile("analytics", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+func overlayCall(group, effect string) {
+	f, e := os.OpenFile(group, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 	must(e)
 	_, e = f.WriteString(effect)
 	must(e)
@@ -462,25 +501,40 @@ func analyticsCall(effect string) {
 		os.Exit(1)
 	}
 }
-func active() bool { b, _ := os.ReadFile("analytics"); return strings.HasSuffix(string(b), "u") }
+func runningGroup(group string) bool {
+	b, _ := os.ReadFile(group)
+	return strings.HasSuffix(string(b), "u")
+}
 func worker(key string, l, vars map[string]string) {
+	group := "analytics"
+	roles := workerRoles
+	services := []string{"analytics-worker", "notification-worker", "alertmanager"}
 	i := slices.Index(workers, key)
-	l[prefix+"service"] = []string{"analytics-worker", "notification-worker", "alertmanager"}[i]
+	if i < 0 {
+		group = "pipeline"
+		roles = [][]string{{"database"}, {"database"}, {"database"}, {"database", "device-ingress"}}
+		services = []string{"projection-worker", "replay-worker", "semantic-worker", "tcp-ingestion"}
+		i = slices.Index(devices, key)
+	}
+	l[prefix+"service"] = services[i]
 	l[prefix+"oneoff"] = "False"
 	l[prefix+"config-hash"] = key
+	if group == "pipeline" && i == 0 {
+		l[prefix+"config-hash"] = strings.Repeat("4", 64)
+	}
 	if exists("wrong-worker") {
 		l[prefix+"config-hash"] = "wrong"
 	}
 	nets := map[string]any{}
-	for _, role := range workerRoles[i] {
+	for _, role := range roles[i] {
 		id := ""
-		if active() {
+		if runningGroup(group) {
 			id = network(role)
 		}
 		nets[project+"_"+role] = map[string]string{"NetworkID": id}
 	}
 	status := "exited"
-	if active() {
+	if runningGroup(group) {
 		status = "running"
 	}
 	health := "healthy"
@@ -490,7 +544,7 @@ func worker(key string, l, vars map[string]string) {
 	ref := vars["FLEETIQ_BACKEND_IMAGE"]
 	image := ref
 	var env []string
-	if i == 1 {
+	if group == "analytics" && i == 1 {
 		env = []string{"FLEETIQ_ALERTMANAGER_URL=http://alertmanager:9093/api/v2/alerts"}
 	}
 	cwd, e := os.Getwd()
@@ -499,7 +553,7 @@ func worker(key string, l, vars map[string]string) {
 		return map[string]string{"Type": "bind", "Source": src, "Destination": dst}
 	}
 	mounts := []map[string]string{bind(vars["FLEETIQ_DATABASE_PASSWORD_FILE"], "/run/secrets/database_password"), bind(cwd+"/local/backend-entrypoint.sh", "/opt/fleetiq/backend-entrypoint.sh")}
-	if i == 2 {
+	if group == "analytics" && i == 2 {
 		b, e := os.ReadFile("router")
 		must(e)
 		ref = string(b)
@@ -509,11 +563,52 @@ func worker(key string, l, vars map[string]string) {
 	if exists("worker-mount") {
 		mounts = nil
 	}
-	calls, e := os.ReadFile("analytics")
+	calls, e := os.ReadFile(group)
 	must(e)
 	start := "2026-01-07T03:04:05Z"
 	if len(calls) > 2 {
 		start = "2026-01-08T03:04:05Z"
 	}
-	output([]any{map[string]any{"Id": key, "Image": image, "Mounts": mounts, "Config": map[string]any{"Labels": l, "Image": ref, "Env": env}, "State": map[string]any{"Running": active(), "Status": status, "StartedAt": start, "Health": map[string]string{"Status": health}}, "NetworkSettings": map[string]any{"Networks": nets}}})
+	var saved, current map[string]any
+	if group == "pipeline" && i == 3 {
+		env, saved, current = deviceListener()
+	}
+	output([]any{map[string]any{"Id": key, "Image": image, "Mounts": mounts, "Config": map[string]any{"Labels": l, "Image": ref, "Env": env}, "State": map[string]any{"Running": runningGroup(group), "Status": status, "StartedAt": start, "Health": map[string]string{"Status": health}}, "HostConfig": map[string]any{"PortBindings": saved}, "NetworkSettings": map[string]any{"Networks": nets, "Ports": current}}})
+}
+
+var devices = []string{strings.Repeat("4", 64), strings.Repeat("5", 64), strings.Repeat("6", 64), strings.Repeat("0", 64)}
+
+func pipelineCompose(args []string) {
+	if os.Getenv("FLEETIQ_TCP_PORT") != "55027" {
+		os.Exit(1)
+	}
+	switch strings.Join(args, " ") {
+	case "config --hash *":
+		fmt.Println("postgres", ids[0], "backend", ids[1], "edge", ids[2], "projection-worker", devices[0], "replay-worker", devices[1], "semantic-worker", devices[2], "tcp-ingestion", devices[3])
+	case "up --detach --wait --wait-timeout 180 --no-deps --no-build --pull never --no-recreate projection-worker replay-worker semantic-worker tcp-ingestion":
+		if os.Getenv("FLEETIQ_TCP_TENANT_ID") != "synthetic-private" || os.Getenv("FLEETIQ_TCP_PACKAGE_ID") != "vendor.a" {
+			os.Exit(1)
+		}
+		overlayCall("pipeline", "u")
+	default:
+		os.Exit(1)
+	}
+}
+func deviceListener() (env []string, saved, current map[string]any) {
+	env = []string{"FLEETIQ_TCP_BIND_ADDRESS=0.0.0.0:55027", "FLEETIQ_TCP_IDENTITY_POLICY=registered-identifiers", "FLEETIQ_TCP_TENANT_ID=synthetic-private", "FLEETIQ_TCP_CHANNEL_ID=tcp", "FLEETIQ_TCP_PACKAGE_ID=vendor.a", "FLEETIQ_TCP_PACKAGE_VERSION=1"}
+	if exists("channel") {
+		env[3] = "FLEETIQ_TCP_CHANNEL_ID=changed"
+	}
+	binding := func(public bool) map[string]any {
+		ip := "127.0.0.1"
+		if public {
+			ip = "0.0.0.0"
+		}
+		return map[string]any{"55027/tcp": []map[string]string{{"HostIp": ip, "HostPort": "55027"}}}
+	}
+	saved = binding(exists("public"))
+	if runningGroup("pipeline") {
+		current = binding(exists("published"))
+	}
+	return
 }

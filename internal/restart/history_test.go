@@ -7,8 +7,8 @@ import (
 )
 
 // Exercise the directory limit with every optional record, including the
-// router selection without an applied overlay. No history is compacted.
-func TestLastDownWithRouterSelection(t *testing.T) {
+// router and pipeline selections without an applied overlay. No history is compacted.
+func TestLastDownWithBothSelections(t *testing.T) {
 	s := fixture(t)
 	h, e := lock.Acquire(t.Context(), lock.Scope{Directory: s.dir})
 	if e != nil {
@@ -18,7 +18,7 @@ func TestLastDownWithRouterSelection(t *testing.T) {
 	u := startup{builder: builder{site: s}, instanceLock: h}
 	u.archived = map[string]bool{}
 	u.cycle = maxCycles - 1
-	for _, name := range []string{initReceipt, bootstrapInput, bootstrapIntent, bootstrapResult, routerFile} {
+	for _, name := range []string{initReceipt, bootstrapInput, bootstrapIntent, bootstrapResult, routerFile, "pipeline.json"} {
 		write(t, s.dir+"/"+name, []byte("fixture"))
 	}
 	u.archived[bootstrapIntent], u.archived[bootstrapResult] = true, true
@@ -42,5 +42,9 @@ func TestLastDownWithRouterSelection(t *testing.T) {
 	}
 	if !check() {
 		t.Fatal("repeat recovery blocked after finalization")
+	}
+	write(t, s.dir+"/overflow", []byte("fixture"))
+	if check() {
+		t.Fatal("accepted overflow")
 	}
 }
