@@ -75,7 +75,7 @@ func openSite(root, dir, name string) (*site, error) {
 func (s *site) close() { s.compose.Close(); s.docker.Close() }
 func (s *site) run(ctx context.Context, exe *os.File, env []string, args ...string) ([]byte, error) {
 	spec := process.Spec{Executable: exe, MaxStdout: 4 << 20, MaxStderr: 1 << 20, Timeout: 15 * time.Second, Cleanup: 2 * time.Second}
-	if exe == s.compose && len(args) > 6 && args[6] == "restart" {
+	if exe == s.compose && len(args) > 6 && (args[6] == "restart" || args[6] == "down") {
 		spec.Timeout = 2 * time.Minute
 	}
 	if exe == s.compose && len(args) > 6 && args[6] == "up" {

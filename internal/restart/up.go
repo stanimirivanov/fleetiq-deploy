@@ -58,6 +58,9 @@ func withStartup(ctx context.Context, action, root, dir, name, mode, token strin
 	}
 	defer git.Close()
 	u := startup{builder{s, sourceGit{git}}, locks[2], locks[1]}
+	if action == "down" {
+		return u.down(ctx, mode, token, out)
+	}
 	if action == "trust" {
 		return u.trust(ctx, mode, token, out)
 	}
@@ -67,6 +70,13 @@ func withStartup(ctx context.Context, action, root, dir, name, mode, token strin
 // The init receipt retains a second proof over only the immutable inputs.
 // The original full proof remains necessary for recovery of unconfigured init.
 func (u startup) initialized(target dockerIdentity) bool {
+	if !u.owned(target) {
+		return false
+	}
+	info, e := os.Lstat(u.dir + "/oidc-client-secret")
+	return e == nil && info.Mode().Perm() == 0644
+}
+func (u startup) owned(target dockerIdentity) bool {
 	root, e := directoryID(u.root)
 	template, err := local.LocalBase().ReadFile("config.example.json")
 	if e != nil || err != nil || u.parents(false) != nil {
@@ -84,13 +94,8 @@ func (u startup) initialized(target dockerIdentity) bool {
 	if e != nil || !bytes.Equal(proof, receipt[64:]) {
 		return false
 	}
-	for _, name := range []string{"database-password", "oidc-client-secret"} {
-		info, e := os.Lstat(u.dir + "/" + name)
-		if e != nil || info.Mode().Perm() != 0644 {
-			return false
-		}
-	}
-	return true
+	info, e := os.Lstat(u.dir + "/database-password")
+	return e == nil && info.Mode().Perm() == 0644
 }
 
 func (u startup) selectBase(ctx context.Context) (startupPlan, error) {
@@ -140,6 +145,7 @@ func (u startup) state(p startupPlan, recovery bool, additional ...string) bool 
 			expected[name] = true
 		}
 		expected[upResult] = true
+		expected[appliedState] = true
 	}
 	for _, name := range additional {
 		expected[name] = true
@@ -188,6 +194,9 @@ func (u startup) start(ctx context.Context, mode, token string, out io.Writer) e
 	result := []byte(token + snap.token())
 	previous, e := durable.Read(u.instanceLock, upResult, 128)
 	if errors.Is(e, os.ErrNotExist) {
+		if !u.saveApplied(p, snap) {
+			return upPending
+		}
 		e = durable.CreateOnce(u.instanceLock, upResult, result)
 	} else if !bytes.Equal(previous, result) {
 		return upPending

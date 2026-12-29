@@ -109,6 +109,14 @@ func installedUp(t *testing.T, root, bin string) {
 	must(os.Remove(root + "/lost"))
 	run(0, "init", "--execute", token(run(0, "init")))
 	write(dir+"oidc-client-secret", "synthetic-private")
+	write(dir+"config.json", config)
+	run(0, "up", "--execute", token(run(0, "up")))
+	installedDown(t, root, run, false)
+	must(os.Rename(root+"/"+dir, root+"/removed"))
+	must(os.Rename(root+"/started", root+"/removed/started"))
+	must(os.Rename(root+"/stopped", root+"/removed/stopped"))
+	run(0, "init", "--execute", token(run(0, "init")))
+	write(dir+"oidc-client-secret", "synthetic-private")
 	edge := newEdge(t)
 	config = strings.Replace(config, "58443", edge.port, 1)
 	write(dir+"config.json", config)
@@ -117,7 +125,88 @@ func installedUp(t *testing.T, root, bin string) {
 	run(0, "up", "--execute", fresh)
 	run(0, "up", "--recover", fresh)
 	installedTrust(t, edge, root, bin, run)
+	installedDown(t, root, run, true)
 	if read("started") != "up" {
 		t.Fatal("unexpected clean dispatch count")
+	}
+}
+
+func installedDown(t *testing.T, root string, run func(int, string, ...string) string, lost bool) {
+	t.Helper()
+	dir := root + "/.local/instances/fresh/"
+	write := func(path, value string) {
+		t.Helper()
+		if e := os.WriteFile(path, []byte(value), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	read := func(path string) string {
+		t.Helper()
+		b, e := os.ReadFile(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return string(b)
+	}
+	remove := func(path string) {
+		t.Helper()
+		if e := os.Remove(path); e != nil {
+			t.Fatal(e)
+		}
+	}
+	write(dir+"config.json", "broken")
+	write(dir+"oidc-client-secret", "")
+	write(root+"/unhealthy", "")
+	preview := run(0, "down")
+	if !strings.Contains(preview, "fixture") || !strings.Contains(preview, "database and certificates") || strings.Contains(read(dir+"up-applied.json"), "synthetic-private") {
+		t.Fatal(preview)
+	}
+	fields := strings.Fields(preview)
+	token := fields[len(fields)-1]
+	if !lost {
+		run(0, "down", "--execute", token)
+		remove(root + "/unhealthy")
+		return
+	}
+	run(1, "down", "--recover", token)
+	run(1, "down", "--execute", strings.Repeat("a", 64))
+	for _, fault := range []string{"changed", "drift", "foreign", "endpoint", "consumer", "overlay", "partial", "replaced", "oidc", "external", "alternate", ".local/instances/fresh/overlay.json"} {
+		path := root + "/" + fault
+		write(path, "")
+		run(1, "down", "--execute", token)
+		remove(path)
+	}
+	for _, file := range []string{"up-applied.json", "up-intent", "up-result", "applied-compose.json", "restart-state.json", "init-state.json"} {
+		path := dir + file
+		orig := read(path)
+		write(path, "bad")
+		run(1, "down", "--execute", token)
+		write(path, orig)
+	}
+	for _, path := range []string{root + "/stopped", dir + "down-intent"} {
+		if _, e := os.Lstat(path); !os.IsNotExist(e) {
+			t.Fatal(path)
+		}
+	}
+	if run(0, "down") != preview {
+		t.Fatal("preview not restored")
+	}
+	write(root+"/lost", "")
+	run(1, "down", "--execute", token)
+	run(1, "down", "--execute", token)
+	run(1, "down", "--recover", strings.Repeat("b", 64))
+	if !strings.Contains(run(1, "restart"), "down recorded") {
+		t.Fatal("restart not fenced")
+	}
+	for _, fault := range []string{"changed", "foreign", "consumer", "replaced", "leftover", "list-error"} {
+		path := root + "/" + fault
+		write(path, "")
+		run(1, "down", "--recover", token)
+		remove(path)
+	}
+	run(0, "down", "--recover", token)
+	run(0, "down", "--recover", token)
+	if read(root+"/stopped") != "down" || read(dir+"config.json") != "broken" || read(dir+"root-ca.crt") == "" {
+		t.Fatal("replay or changed settings")
 	}
 }
