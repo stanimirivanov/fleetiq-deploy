@@ -59,6 +59,22 @@ Verify one nonexpired matching artifact, merged same-repository main review,
 workflow, run and attempt, actor, triggering actor and merger permissions.
 Retain upstream evidence separately. Missing or stale evidence blocks use.
 
+## Verify the package receipt
+
+The package ZIP must retain the schema 1 `packages` verifier record for the
+selected revision. The reader requires equal SHA-256 source fingerprints,
+ordered start and finish times no later than the review observation, and
+passing toolchain, policy, release-contracts and oci-packages checks in that
+order. It verifies the recorded loopback reference, distinct artifact digests,
+render and refusal controls, digest preservation, inactive state and the
+digest of the ordered manifest qualification. An outcome alone or a Job
+termination message cannot replace this record.
+
+The reviewer must independently establish source custody and the protected
+workflow attempt. Matching fingerprints show reported consistency only.
+Loopback artifacts belong to qualification. The published archives and
+BOM have their own digest checks. Backend and UX evidence remain separate.
+
 ## Consume the report
 
 Require exit zero, one fleetiq-candidate-readback.v1 record, the independently

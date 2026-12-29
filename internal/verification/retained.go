@@ -48,13 +48,37 @@ func (j Job) corroborated() bool {
 	}
 	if json.Unmarshal([]byte(j.Verifier), &v, json.RejectUnknownMembers(true)) != nil ||
 		v.Version != r.SchemaVersion || v.Group != r.Group || v.Head != r.Head || v.Before != r.SourceBefore || v.After != r.SourceAfter ||
-		v.Outcome != r.Outcome || v.Started.IsZero() || v.Finished.Before(v.Started) || s.Finished.Before(v.Finished) || len(v.Checks) != len(r.Checks) {
+		v.Outcome != r.Outcome || len(v.Checks) != len(r.Checks) {
 		return false
 	}
 	for i, c := range v.Checks {
 		if (Check{c.Name, c.Outcome}) != r.Checks[i] {
 			return false
 		}
+	}
+	return v.validEvidence(s.Finished)
+}
+
+// PackageReceipt checks retained verifier evidence only. The receiver must
+// independently establish the workflow attempt and artifact identity.
+func PackageReceipt(raw []byte, head string, observed time.Time) bool {
+	var v verifierRecord
+	if json.Unmarshal(raw, &v, json.RejectUnknownMembers(true)) != nil {
+		return false
+	}
+	r := Report{SchemaVersion: v.Version, Group: v.Group, Head: v.Head,
+		SourceBefore: v.Before, SourceAfter: v.After, Outcome: v.Outcome}
+	for _, c := range v.Checks {
+		r.Checks = append(r.Checks, Check{c.Name, c.Outcome})
+	}
+	return r.Completed("packages", head) && v.validEvidence(observed)
+}
+
+func (v verifierRecord) validEvidence(observed time.Time) bool {
+	if v.Started.IsZero() || v.Finished.Before(v.Started) || observed.Before(v.Finished) {
+		return false
+	}
+	for _, c := range v.Checks {
 		switch c.Name {
 		case "manifests":
 			if c.Measurements.Compact() != nil || !bytes.Equal(c.Measurements, orderedQualification) {
