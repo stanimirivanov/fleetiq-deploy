@@ -37,7 +37,7 @@ func (f fixture) request(method, path string, body []byte, status int) ([]byte, 
 		return nil, incomplete
 	}
 	defer res.Body.Close()
-	if method == "GET" && status == 200 && strings.Contains(path, "/manifests/") && res.Header.Get("Content-Type") != oci.Manifest {
+	if method == "GET" && res.StatusCode == 200 && strings.Contains(path, "/manifests/") && res.Header.Get("Content-Type") != oci.Manifest {
 		return nil, incomplete
 	}
 	if method == "HEAD" && status == 404 && res.StatusCode == 200 {
