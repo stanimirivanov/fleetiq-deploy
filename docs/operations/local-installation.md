@@ -30,6 +30,40 @@ retargeted nor deleted. Rerun `pnpm local build` after this packaging-lock chang
 old image inventory fingerprints are deliberately invalidated. The first backend build can be lengthy; subsequent builds reuse
 BuildKit layers and bounded Rust caches. Do not prune unrelated caches.
 
+### Installed sources candidate
+
+For offline rehearsal of [#123](https://github.com/stanimirivanov/fleetiq-deploy/issues/123),
+use a matching disposable Linux amd64 Git checkout under exclusive control.
+Use trusted `/usr/bin/git`, owner-controlled parents as for init below,
+and `umask 077`. Keep the reviewed lock and ignore rules. Supply two
+self-contained local Git bundles under ignored `target/`, named
+`platform.bundle` and `ui.bundle`. Each must advertise the exact locked
+commit as a direct ref. Use ordinary files only, no symlinks or submodules.
+Keep bundles and individual files within 2 GiB. No login or Docker required.
+Use synthetic inputs for offline testing with a matching fixture binary.
+
+```bash
+fleetiq-deploy local sources
+fleetiq-deploy local sources --execute DIGEST
+```
+
+Replace DIGEST only after comparing the destination, both canonical origins,
+commits and bundle hashes with the approved inputs. Preview checks advertised
+refs. Execution checks the objects and creates detached `platform` and `ui`
+under `.local/sources`. Expect `prepared reviewed sources` and the digest.
+Existing destinations or a previous `.prepare` block another run. Never move
+aside local edits to force a retry. Siblings and historical `ux` stay untouched.
+
+On a lost reply leave both bundles and the checkout in place. Before any
+other Git action run `fleetiq-deploy local sources --recover DIGEST`.
+Expect `recovered reviewed sources` only for the original complete pair.
+Even an index refresh can invalidate the receipt. On refusal preserve all
+state including `.prepare` for investigation. The two renames are separate.
+Never build from a partial pair. Use a fresh disposable checkout after review.
+This adds a preview and possible observation to the single legacy invocation.
+Keep the existing installation and qualification callers until live parity
+and second-operator acceptance under #123 and #125.
+
 ### Installed init candidate
 
 For a separately authorized disposable rehearsal under [#123](https://github.com/stanimirivanov/fleetiq-deploy/issues/123),

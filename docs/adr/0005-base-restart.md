@@ -61,3 +61,24 @@ checkout and Docker configuration.
 FleetIQ #123 retains the dispatcher and #125 retains qualification until
 authorized clean installation, interruption and second-operator evidence
 permit caller migration. No startup or trust decision follows from init.
+
+## Addendum · offline sources under #123
+
+Use [installed sources](../operations/local-installation.md#installed-sources-candidate)
+to populate a vacant source cache from two independently supplied bundles.
+Git checks objects and checks out detached commits. The installed lock
+selects those commits. The offline origin is a recorded association only.
+Bundle provenance and private repository access require separate evidence.
+
+Hold the checkout lock as for init. The cache is shared across instances.
+This operation never enters instance directories or changes restart records.
+Use a private staging directory and retain a receipt there before the first
+no-replace rename. Preserving historical ux prevents replacing the entire
+cache atomically. Recovery observes both trees, including Git metadata,
+under the original checkout and staging locks. Require exclusive control of
+the account, Git installation, inputs and checkout throughout. This covers
+process interruption, without a power-loss durability claim for Git files.
+
+FleetIQ #123 owns the sources dispatcher and #125 owns qualification until
+authorized private-source parity, interruption and second-operator trials
+permit migration. Retain both. No build, image or release authority follows.
