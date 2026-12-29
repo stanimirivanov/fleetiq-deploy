@@ -39,6 +39,7 @@ type sourcePlan struct {
 }
 
 var roles = [2]string{"platform", "ui"}
+var sourceCommit = regexp.MustCompile("^[0-9a-f]{40}$")
 
 func (p sourcePlan) token() string { b, _ := json.Marshal(p); return sum(b) }
 
@@ -103,9 +104,13 @@ func (g sourceGit) inspect(ctx context.Context, root string) (sourcePlan, error)
 	if _, e = directoryID(root + "/target"); e != nil {
 		return p, sourceRefused
 	}
+	// Require the entire staging area to be ignored, including the receipt.
+	if _, e = g.run(ctx, root, "check-ignore", "--quiet", ".local/"); e != nil {
+		return p, sourceRefused
+	}
 	for i, name := range roles {
 		pin := p.Pins[i]
-		if pin.Repository != "https://github.com/stanimirivanov/fleetiq-"+name+".git" || !regexp.MustCompile("^[0-9a-f]{40}$").MatchString(pin.Commit) {
+		if pin.Repository != "https://github.com/stanimirivanov/fleetiq-"+name+".git" || !sourceCommit.MatchString(pin.Commit) {
 			return p, sourceRefused
 		}
 		bundle := "target/" + name + ".bundle"
@@ -137,7 +142,12 @@ func (g sourceGit) prepare(ctx context.Context, dir, bundle string, pin sourcePi
 	if os.Mkdir(dir, 0700) != nil {
 		return sourceRefused
 	}
-	for _, cmd := range [][]string{{"init", "--template="}, {"bundle", "unbundle", bundle}, {"fsck", "--strict", "--no-reflogs", pin.Commit}, {"remote", "add", "origin", pin.Repository}} {
+	for _, cmd := range [][]string{
+		{"init", "--template="},
+		{"bundle", "unbundle", bundle},
+		{"fsck", "--strict", "--no-reflogs", pin.Commit},
+		{"remote", "add", "origin", pin.Repository},
+	} {
 		if _, e := g.run(ctx, dir, cmd...); e != nil {
 			return sourceRefused
 		}
@@ -147,7 +157,8 @@ func (g sourceGit) prepare(ctx context.Context, dir, bundle string, pin sourcePi
 		return sourceRefused
 	}
 	for entry := range strings.SplitSeq(tree, "\x00") {
-		if entry != "" && (!strings.HasPrefix(entry, "100") || strings.HasSuffix(entry, "\t.gitmodules")) {
+		_, path, _ := strings.Cut(entry, "\t")
+		if entry != "" && (!strings.HasPrefix(entry, "100") || filepath.Base(path) == ".gitmodules") {
 			return sourceRefused
 		}
 	}
@@ -235,6 +246,9 @@ func sources(ctx context.Context, args []string, out io.Writer) error {
 			return sourceInterrupted
 		}
 		defer l.Close()
+		if entries, e := os.ReadDir(stage); e != nil || len(entries) != 1 {
+			return sourceInterrupted
+		}
 		b, e := durable.Read(l, "receipt", 8192)
 		var r sourceReceipt
 		if e != nil || json.Unmarshal(b, &r) != nil || r.Plan.token() != args[1] || r.Parents != p.Parents {
@@ -257,11 +271,12 @@ func sources(ctx context.Context, args []string, out io.Writer) error {
 		}
 	}
 	if len(args) == 0 {
-		fmt.Fprintf(out, "Create detached checkouts under %q\n", cache)
+		var preview strings.Builder
+		fmt.Fprintf(&preview, "Create detached checkouts under %q\n", cache)
 		for i, name := range roles {
-			fmt.Fprintf(out, "%s %s %s bundle sha256 %s\n", name, p.Pins[i].Repository, p.Pins[i].Commit, p.Bundles[i])
+			fmt.Fprintf(&preview, "%s %s %s bundle sha256 %s\n", name, p.Pins[i].Repository, p.Pins[i].Commit, p.Bundles[i])
 		}
-		_, e = fmt.Fprintln(out, "preview", p.token())
+		_, e = fmt.Fprintln(out, preview.String()+"preview", p.token())
 		return e
 	}
 	if p.token() != args[1] {

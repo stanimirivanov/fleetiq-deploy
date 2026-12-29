@@ -146,4 +146,23 @@ func TestInstalledSources(t *testing.T) {
 	if string(read(cache+"/ux/edit")) != "legacy" {
 		t.Fatal("changed legacy ux")
 	}
+	// Start again in a vacant cache. Approval for the original parent must
+	// not authorize a new pair after the parent has moved.
+	must(os.Rename(root+"/.local", base+"/retained"))
+	run(1, "--execute", token)
+	write(root+"/.gitignore", []byte("target/\n.local/sources/ui\n.local/sources/platform\n"))
+	run(1)
+	write(root+"/.gitignore", read("../../.gitignore"))
+	fresh := strings.Fields(run(0))
+	token = fresh[len(fresh)-1]
+	if _, e := os.Lstat(root + "/.local"); !os.IsNotExist(e) {
+		t.Fatal("preview created state")
+	}
+	run(0, "--execute", token)
+	run(0, "--recover", token)
+	for _, name := range []string{"platform", "ui"} {
+		if string(read(cache+"/"+name+"/.git/HEAD")) != pins[name]+"\n" || git(cache+"/"+name, "remote", "get-url", "origin") != "https://github.com/stanimirivanov/fleetiq-"+name+".git" {
+			t.Fatal("expected detached head and canonical origin")
+		}
+	}
 }
