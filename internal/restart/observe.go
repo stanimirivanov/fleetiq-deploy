@@ -22,7 +22,9 @@ type mount struct {
 	Type, Name, Source, Destination string
 	RW                              bool
 }
+
 type object struct {
+	Internal                                       bool
 	ID, Name, CreatedAt, Mountpoint, Driver, Image string
 	Labels                                         labels
 	Config                                         struct {
@@ -109,7 +111,7 @@ func (s *site) observe(ctx context.Context) (snapshot, error) {
 				return snap, refused
 			}
 			if kind == "network" {
-				if !digest.MatchString(r.ID) {
+				if !digest.MatchString(r.ID) || r.Internal != (name == project+"_database") {
 					return snap, refused
 				}
 				networks[name] = r.ID
@@ -133,7 +135,17 @@ func (s *site) observe(ctx context.Context) (snapshot, error) {
 		l := r.Config.Labels
 		name := l[prefix+"service"]
 		i := slices.Index(services, name)
-		if i < 0 || !snap.Starts[i].IsZero() || r.ID != cid || !l.owned(project, o.ID) || hashes[name] == "" || l[prefix+"config-hash"] != hashes[name] || l[prefix+"oneoff"] != "False" || !r.State.Running || r.State.Paused || r.State.Restarting || r.State.StartedAt.IsZero() {
+		if i < 0 ||
+			!snap.Starts[i].IsZero() ||
+			r.ID != cid ||
+			!l.owned(project, o.ID) ||
+			hashes[name] == "" ||
+			l[prefix+"config-hash"] != hashes[name] ||
+			l[prefix+"oneoff"] != "False" ||
+			!r.State.Running ||
+			r.State.Paused ||
+			r.State.Restarting ||
+			r.State.StartedAt.IsZero() {
 			return snap, refused
 		}
 		if r.State.Health.Status == "starting" {
@@ -152,7 +164,11 @@ func (s *site) observe(ctx context.Context) (snapshot, error) {
 			source := []source{p.Lock.Sources.Platform, p.Lock.Sources.UX}[i-1]
 			lab := image.Config.Labels
 			_, dev := lab["com.fleetiq.development"]
-			if dev || image.ID != ref || lab["org.opencontainers.image.revision"] != source.Commit || lab["org.opencontainers.image.source"] != source.Repository || lab["com.fleetiq.deploy.packaging"] != p.Images.Packaging {
+			if dev ||
+				image.ID != ref ||
+				lab["org.opencontainers.image.revision"] != source.Commit ||
+				lab["org.opencontainers.image.source"] != source.Repository ||
+				lab["com.fleetiq.deploy.packaging"] != p.Images.Packaging {
 				return snap, refused
 			}
 		}
@@ -192,6 +208,23 @@ func (s *site) matches(r object, name string, networks map[string]string, projec
 		published = true
 	}
 	if published != (name == "edge") {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, entry := range r.Config.Env {
+		key, _, _ := strings.Cut(entry, "=")
+		if key == "DATABASE_URL" {
+			return false
+		}
+		if !strings.HasPrefix(key, "FLEETIQ_") {
+			continue
+		}
+		if name != "backend" || seen[key] {
+			return false
+		}
+		seen[key] = true
+	}
+	if name == "backend" && (len(seen) != 5 || !slices.Contains(r.Config.Env, "FLEETIQ_BIND_ADDRESS=0.0.0.0:8080")) {
 		return false
 	}
 	if name == "backend" {

@@ -33,6 +33,7 @@ type snapshot struct {
 	Target   string
 	Starts   [3]time.Time
 }
+
 type record struct {
 	Before   snapshot
 	Complete bool
@@ -121,13 +122,13 @@ func operate(ctx context.Context, h *lock.Handle, t target, mode, token string, 
 		if token != before.token() {
 			return refused
 		}
-		r = record{Before: before}
-		if save(h, r) != nil {
-			return pending
-		}
-		// The durable fence precedes the final inventory check and the sole submission.
+		// A refused recheck is known to have no effect. Fence only the submission.
 		current, e := t.observe(ctx)
-		if e != nil || current != before || ctx.Err() != nil || t.restart(ctx) != nil {
+		if e != nil || current != before || ctx.Err() != nil {
+			return refused
+		}
+		r = record{Before: before}
+		if save(h, r) != nil || t.restart(ctx) != nil {
 			return pending
 		}
 	}
@@ -150,6 +151,7 @@ func operate(ctx context.Context, h *lock.Handle, t target, mode, token string, 
 	_, e = fmt.Fprintf(out, "observed restart %s healthy, database volume and CA retained\n", token)
 	return e
 }
+
 func save(h *lock.Handle, r record) error {
 	data, e := json.Marshal(r)
 	if e != nil {

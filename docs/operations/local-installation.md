@@ -94,21 +94,55 @@ idempotent for the same identity. Tenant provisioning is a subsequent operation.
 
 `pnpm local down development` stops/removes containers and networks while
 preserving database and CA volumes. Starting the same instance again reuses
-them. Restart the base installation with `pnpm local restart development`. A
-changed Docker context, daemon or resource owner blocks the command. An applied
-pipeline, analytics or archive overlay blocks base restart before it stops
-any containers. Use the corresponding overlay's lifecycle commands.
+them. See [base restart and interruption](#base-restart-and-interruption) before
+choosing a restart path.
 
-A successful base restart exits zero after Compose reports the services healthy.
-After an interruption, let the in-flight restart settle, then repeat the command
-for the same instance. Check that the original trusted HTTPS origin returns
-204 for `/health/ready`. Use the retained recipe through `pnpm local down development`
-if the instance needs to be stopped before recovery.
+### Base restart and interruption
 
-FleetIQ retains the guarded dispatcher for this operation. The native Compose
-experiment accepted a context alias and a foreign owner. After the recipe
-changed, native restart reused the containers' prior settings.
-[See the qualification results](../development/verification.md#native-compose-restart-experiment).
+The installed Go command is an offline candidate under [#147](https://github.com/stanimirivanov/fleetiq-deploy/issues/147).
+Use the following steps only for a separately authorized disposable rehearsal.
+Until parity, FleetIQ maintains `pnpm local restart development` for existing
+installations. Never switch between these paths during recovery.
+
+Start in a controlled Linux amd64 checkout matching the installed binary.
+Use the reviewed local Docker CLI at `/usr/bin/docker` and Compose 5.5.1 at
+`$HOME/.docker/cli-plugins/docker-compose`. Use a local Unix context selected
+in Docker settings. Remove ambient Docker and Compose overrides. Require a
+private 0700 instance under owner-controlled directories without group or
+other write access, a healthy base with normal browser OIDC, the previously
+reviewed public `root-ca.crt` and exclusive access through recovery.
+
+```bash
+fleetiq-deploy local restart development
+```
+
+Review the project, context, daemon fingerprint, HTTPS origin, selection and
+CA digests and the three services. Preview writes no instance state. Stop on
+exit 1 for changed ownership, inputs, trust, target, overlays or unhealthy
+services. Exit 2 means invalid syntax. Restore the original reviewed inputs
+or use the selected overlay’s lifecycle. Never edit the applied recipe.
+
+Use the final 64 hexadecimal characters printed after `--execute` as `DIGEST`.
+After approval run once with that value.
+
+```bash
+fleetiq-deploy local restart development --execute "$DIGEST"
+```
+
+Exit 0 prints `observed restart DIGEST healthy, database volume and CA retained`.
+Check the database marker and perform a fresh trusted browser login separately.
+On interruption or unresolved state, preserve the private instance including
+`restart-state.json`. Let the engine settle and check the same attempt.
+
+```bash
+fleetiq-deploy local restart development --recover "$DIGEST"
+```
+
+Recovery only observes and records the result. It never resubmits. If any
+service did not advance, identity changed or readiness is incomplete, stop
+and involve FleetIQ maintainers. Do not retry execution, tear down, remove
+the record, change trust or replace a volume to clear a pending operation.
+See [ADR 0005](../adr/0005-base-restart.md) for proof limits and callers.
 
 Readiness is `/health/ready` (204 No Content) and includes PostgreSQL. The edge's local probe
 only checks its listener; installation qualification separately checks real

@@ -1,0 +1,47 @@
+# ADR 0005 · Guard an existing local base restart
+
+Accepted for offline implementation under [#123](https://github.com/stanimirivanov/fleetiq-deploy/issues/123).
+Live parity and retirement remain open in [#147](https://github.com/stanimirivanov/fleetiq-deploy/issues/147).
+
+## Decision
+
+Keep [ADR 0001](0001-local-composition.md) for local composition. The Kubernetes
+demo has separate ownership, release selection and recovery. No provider or
+release authority follows from a successful local restart.
+
+[Native restart](../development/verification.md#native-compose-restart-experiment)
+accepted foreign owners and ignored changed settings. The installed command
+compares pinned Compose output to the last applied base model and checks
+service hashes against the original running containers. It refuses to apply
+new settings. Only the pinned executable may restart those three services.
+No up, recreation, pull, trust import, volume removal or implicit repair.
+
+Preview binds the local target, owner, original start times, images, mounts,
+networks, volume metadata, reviewed inputs, private file identities and public
+CA. Execution rechecks before writing intent under an SDK directory lock.
+The lock serializes Go callers only. Require exclusive control of the checkout,
+Docker configuration, executable files, engine and project. Compose selects
+by service at execution time and cannot atomically compare container IDs.
+Docker administrators and the local account remain trusted.
+
+On lost reply retain the intent. Recovery observes unchanged identities, later
+starts for all three containers and trusted HTTPS readiness. It cannot attribute
+a concurrent restart, establish a new browser session or prove database contents.
+A crash before dispatch can also leave an unresolved intent. Preserve it for
+manual investigation. Withdraw the candidate on discrepancy. Never clear a
+pending action by switching to the old caller.
+
+## Callers and removal gate
+
+- [Operator guide](../operations/local-installation.md#base-restart-and-interruption)
+  moves from one dispatcher invocation to preview and explicit execution,
+  with one additional observation on interruption.
+- FleetIQ #123 owns the temporary base route in `tools/local.mjs`.
+  FleetIQ #125 owns `tools/qualify.mjs` and its applied pipeline refusal.
+  Keep both until an authorized disposable trial proves parity, migrates the
+  qualification caller and verifies the installed command with a second
+  operator. Retire the duplicate base route then. No callers retired here.
+- Individual PostgreSQL, worker and proxy restarts in qualification are
+  fault injections. Archive restart and the other 21 local operations stay
+  with #123. No change to source preparation, build, init, up, down, trust,
+  bootstrap, disposal, overlays, simulator or development transitions.

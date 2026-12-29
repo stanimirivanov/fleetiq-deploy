@@ -125,6 +125,26 @@ their previous settings. An explicit context, project and recipe path cannot
 bind these checks to execution. [Pinned Compose container selection](https://github.com/docker/compose/blob/v5.5.1/pkg/compose/containers.go#L69-L82)
 · [Pinned restart behavior](https://github.com/docker/compose/blob/v5.5.1/pkg/compose/restart.go#L35-L58)
 
+[ADR 0005](../adr/0005-base-restart.md) records the Go candidate decision.
+The experiment above predates the installed command and supplies no live
+acceptance for it. Run the following from the repository root with Go 1.27.3.
+
+```bash
+go build -trimpath -o target/tools/fleetiq-deploy ./cmd/fleetiq-deploy
+go test -count=1 ./internal/cli ./internal/restart
+FLEETIQ_TEST_COMPOSE="$HOME/.docker/cli-plugins/docker-compose" go test -count=1 -tags=composeoffline ./internal/restart
+```
+
+PR CI runs installed argument and missing-instance refusals, synthetic Docker
+and Compose responses through the restart operation, and loopback TLS. The
+additional tagged test verifies the pinned binary and renders without an engine.
+For separate live qualification follow the [operator steps](../operations/local-installation.md#base-restart-and-interruption).
+Record the exact inputs, operator time, interventions, before and after IDs,
+start times, database marker, public CA fingerprint and authenticated HTTPS
+session. Exercise changed context, daemon, ownership, stale overlay, an
+interrupted restart and recovery. Require unchanged unrelated canaries after
+owned cleanup. Missing checks or failed cleanup leave parity open.
+
 The dispatcher remains supported. It checks the recorded context and daemon,
 project resource ownership, and selected overlays. A base restart renders from
 current settings and can apply those settings after restarting. The installation

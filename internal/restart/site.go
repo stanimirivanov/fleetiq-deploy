@@ -62,6 +62,7 @@ func openSite(root, dir, name string) (*site, error) {
 	}
 	return s, nil
 }
+
 func (s *site) close() { s.compose.Close(); s.docker.Close() }
 func (s *site) run(ctx context.Context, exe *os.File, env []string, args ...string) ([]byte, error) {
 	spec := process.Spec{Executable: exe, MaxStdout: 4 << 20, MaxStderr: 1 << 20, Timeout: 15 * time.Second, Cleanup: 2 * time.Second}
@@ -72,9 +73,11 @@ func (s *site) run(ctx context.Context, exe *os.File, env []string, args ...stri
 	result, e := process.Run(ctx, spec.WithInvocation(argv, s.root, append([]string{"HOME=" + s.home, "PATH=/usr/bin:/bin", "COMPOSE_DISABLE_ENV_FILE=1"}, env...), nil))
 	return result.Stdout(), e
 }
+
 func (s *site) base(ctx context.Context, args ...string) ([]byte, error) {
 	return s.call(ctx, s.compose, s.env, append([]string{"--project-name", "fleetiq-dev-" + s.name, "--project-directory", filepath.Join(s.root, "local"), "--file", filepath.Join(s.root, "local/compose.yaml")}, args...)...)
 }
+
 func (s *site) restart(ctx context.Context) error {
 	_, e := s.base(ctx, "restart", "--no-deps", "postgres", "backend", "edge")
 	return e
@@ -87,6 +90,7 @@ type owner struct {
 	Context string `json:"context"`
 	Daemon  string `json:"daemonId"`
 }
+
 type config struct {
 	Port int `json:"httpsPort"`
 	OIDC struct {
@@ -95,11 +99,13 @@ type config struct {
 		Authority string `json:"authority"`
 	} `json:"oidc"`
 }
+
 type inventory struct {
 	Backend   string `json:"backend"`
 	Edge      string `json:"edge"`
 	Packaging string `json:"packaging"`
 }
+
 type source struct{ Repository, Commit string }
 type selection struct {
 	Owner  owner
@@ -142,10 +148,21 @@ func read(path string) ([]byte, string) {
 	}
 	return b, fmt.Sprintf("%d/%d/%v;", st.Dev, st.Ino, st.Ctim)
 }
+
 func (s *site) load() (selection, error) {
 	var p selection
 	var packaging [][]byte
-	for i, path := range []string{"local/artifacts.lock.json", "local/images/backend.Dockerfile", "local/images/backend.Dockerfile.dockerignore", "local/images/edge.Dockerfile", "local/images/edge.Dockerfile.dockerignore", "local/compose.yaml", "local/backend-entrypoint.sh", "local/healthcheck.sh", "local/Caddyfile"} {
+	for i, path := range []string{
+		"local/artifacts.lock.json",
+		"local/images/backend.Dockerfile",
+		"local/images/backend.Dockerfile.dockerignore",
+		"local/images/edge.Dockerfile",
+		"local/images/edge.Dockerfile.dockerignore",
+		"local/compose.yaml",
+		"local/backend-entrypoint.sh",
+		"local/healthcheck.sh",
+		"local/Caddyfile",
+	} {
 		expected, e := data.LocalBase().ReadFile(path)
 		actual, _ := read(filepath.Join(s.root, path))
 		if e != nil || !bytes.Equal(expected, actual) {
@@ -165,11 +182,28 @@ func (s *site) load() (selection, error) {
 		}
 	}
 	o, c, im := p.Owner, p.Config, p.Images
-	if o.Schema != 1 || o.Name != s.name || !uuid.MatchString(o.ID) || !id.MatchString(o.Context) || strings.HasPrefix(o.Context, "-") || o.Daemon == "" || im.Packaging != sum(bytes.Join(packaging, []byte("\n"))) || !imageID.MatchString(im.Backend) || !imageID.MatchString(im.Edge) {
+	if o.Schema != 1 ||
+		o.Name != s.name ||
+		!uuid.MatchString(o.ID) ||
+		!id.MatchString(o.Context) ||
+		strings.HasPrefix(o.Context, "-") ||
+		o.Daemon == "" ||
+		im.Packaging != sum(bytes.Join(packaging, []byte("\n"))) ||
+		!imageID.MatchString(im.Backend) ||
+		!imageID.MatchString(im.Edge) {
 		return p, refused
 	}
 	u, e := url.Parse(c.OIDC.Issuer)
-	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(c.OIDC.Issuer, "?#\r\n") || strings.Contains(strings.ToLower(u.Hostname()), ".invalid") || !id.MatchString(c.OIDC.Client) || !id.MatchString(c.OIDC.Authority) || c.Port < 1024 || c.Port > 65535 {
+	if e != nil ||
+		u.Scheme != "https" ||
+		u.Hostname() == "" ||
+		u.User != nil ||
+		strings.ContainsAny(c.OIDC.Issuer, "?#\r\n") ||
+		strings.Contains(strings.ToLower(u.Hostname()), ".invalid") ||
+		!id.MatchString(c.OIDC.Client) ||
+		!id.MatchString(c.OIDC.Authority) ||
+		c.Port < 1024 ||
+		c.Port > 65535 {
 		return p, refused
 	}
 	db, a := read(filepath.Join(s.dir, "database-password"))
@@ -185,6 +219,7 @@ func (s *site) load() (selection, error) {
 	}
 	return p, nil
 }
+
 func healthy(ctx context.Context, port string, ca []byte) bool {
 	block, rest := pem.Decode(ca)
 	if block == nil || block.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) != 0 {
@@ -217,7 +252,20 @@ func healthy(ctx context.Context, port string, ca []byte) bool {
 func (s *site) render(ctx context.Context, p selection, host string) (map[string]string, error) {
 	c := p.Config
 	port := fmt.Sprint(c.Port)
-	s.env = []string{"DOCKER_HOST=" + host, "FLEETIQ_OWNER=" + p.Owner.ID, "FLEETIQ_HTTPS_PORT=" + port, "FLEETIQ_POSTGRES_IMAGE=" + p.Lock.Images.Postgres, "FLEETIQ_BACKEND_IMAGE=" + p.Images.Backend, "FLEETIQ_EDGE_IMAGE=" + p.Images.Edge, "FLEETIQ_DATABASE_PASSWORD_FILE=" + filepath.Join(s.dir, "database-password"), "FLEETIQ_OIDC_SECRET_FILE=" + filepath.Join(s.dir, "oidc-client-secret"), "FLEETIQ_BROWSER_ORIGIN=https://localhost:" + port, "FLEETIQ_OIDC_ISSUER=" + c.OIDC.Issuer, "FLEETIQ_OIDC_CLIENT_ID=" + c.OIDC.Client, "FLEETIQ_OIDC_IDENTITY_AUTHORITY=" + c.OIDC.Authority}
+	s.env = []string{
+		"DOCKER_HOST=" + host,
+		"FLEETIQ_OWNER=" + p.Owner.ID,
+		"FLEETIQ_HTTPS_PORT=" + port,
+		"FLEETIQ_POSTGRES_IMAGE=" + p.Lock.Images.Postgres,
+		"FLEETIQ_BACKEND_IMAGE=" + p.Images.Backend,
+		"FLEETIQ_EDGE_IMAGE=" + p.Images.Edge,
+		"FLEETIQ_DATABASE_PASSWORD_FILE=" + filepath.Join(s.dir, "database-password"),
+		"FLEETIQ_OIDC_SECRET_FILE=" + filepath.Join(s.dir, "oidc-client-secret"),
+		"FLEETIQ_BROWSER_ORIGIN=https://localhost:" + port,
+		"FLEETIQ_OIDC_ISSUER=" + c.OIDC.Issuer,
+		"FLEETIQ_OIDC_CLIENT_ID=" + c.OIDC.Client,
+		"FLEETIQ_OIDC_IDENTITY_AUTHORITY=" + c.OIDC.Authority,
+	}
 	raw, e := s.base(ctx, "config", "--format", "json")
 	var model any
 	if e != nil || json.Unmarshal(raw, &model) != nil || !reflect.DeepEqual(model, p.Applied) {
