@@ -53,6 +53,12 @@ func demoInputs(t *testing.T, root, bin string) {
 	identity, e := os.ReadFile("../../local/demo/identity.yaml")
 	must(e)
 	write("local/demo/identity.yaml", string(identity))
+	must(os.Mkdir(root+"/local/pipeline", 0700))
+	for _, name := range []string{"local/pipeline/compose.yaml", "local/demo/compose.yaml"} {
+		data, err := os.ReadFile("../../" + name)
+		must(err)
+		write(name, string(data))
+	}
 	calls := read("calls")
 	first := run(0, private)
 	_, token, ok := strings.Cut(strings.TrimSpace(first), "--check ")
@@ -60,6 +66,18 @@ func demoInputs(t *testing.T, root, bin string) {
 		t.Fatal(first)
 	}
 	check := func(code int) { t.Helper(); run(code, private, "--check", token) }
+	files := []string{"local/compose.yaml", "local/pipeline/compose.yaml", "local/demo/compose.yaml"}
+	originals := make(map[string]string)
+	for _, name := range files {
+		originals[name] = read(name)
+		write(name, originals[name]+"# private-canary\n")
+	}
+	for _, name := range files {
+		run(1, private)
+		check(1)
+		write(name, originals[name])
+	}
+	check(0)
 	const topology = "local/demo/identity.yaml"
 	for _, part := range []string{"schemaVersion: 1", "issuer.fleetiq", "58443", "/auth/callback"} {
 		write(topology, strings.Replace(string(identity), part, "private-canary", 1))
@@ -68,7 +86,7 @@ func demoInputs(t *testing.T, root, bin string) {
 		write(topology, string(identity))
 		check(0)
 	}
-	for _, name := range []string{"local/demo/identity.yaml", "local/Caddyfile"} {
+	for _, name := range append(files, "local/demo/identity.yaml", "local/Caddyfile") {
 		saved := read(name)
 		must(os.Rename(root+"/"+name, root+"/"+name+".saved"))
 		run(1, private)
@@ -82,7 +100,10 @@ func demoInputs(t *testing.T, root, bin string) {
 		check(0)
 	}
 	const public = "issuer https://issuer.fleetiq.test:59443 browser https://fleet.fleetiq.test:58443 callback https://fleet.fleetiq.test:58443/api/v1/auth/callback " +
-		"identity b3a85794b29266e1014eb596e02971c1d1bd5c5fd89a1000b581831c0bb62d12 caddy 01b640c7c4fd1717e756f5f72650ac1cdbb81485afd96aeeb98a967ee28639fe --check "
+		"identity b3a85794b29266e1014eb596e02971c1d1bd5c5fd89a1000b581831c0bb62d12 caddy 01b640c7c4fd1717e756f5f72650ac1cdbb81485afd96aeeb98a967ee28639fe " +
+		"compose-base 444ca7ab715f5126854637181462ddf36180b7cb098357932bab1a4ee7179fbc " +
+		"compose-pipeline 8eb123885bc5b1a4fa7316f31bccb76b6d37f901ccf399621ccf15a09d0df20a " +
+		"compose-demo 91a318879e99b4f19d332380ee53f69a06931594b446a444125039ba67745c69 --check "
 	if !strings.Contains(first, public+token) {
 		t.Fatal(first)
 	}

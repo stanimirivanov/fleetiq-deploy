@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -113,5 +114,71 @@ func TestPinnedRender(t *testing.T) {
 	}
 	if !slices.Equal(both, slices.Concat(analytics, pipeline)) {
 		t.Fatal("combined hashes differ from the ordered standalone service hashes")
+	}
+	t.Run("demo", func(t *testing.T) { pinnedDemo(t, s) })
+}
+
+func pinnedDemo(t *testing.T, s *site) {
+	if err := os.Mkdir(s.root+"/local/demo", 0700); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("../../local/demo/compose.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, s.root+"/local/demo/compose.yaml", data)
+	const image = "ghcr.io/stanimirivanov/fleetiq-simulator@sha256:bdb77b9c6e63ea282c0f3cd8fa37213c71f7413fcda37726ea3501ee73a9b977"
+	for i, entry := range s.env {
+		key, _, _ := strings.Cut(entry, "=")
+		switch key {
+		case "FLEETIQ_HTTPS_PORT":
+			s.env[i] = key + "=58443"
+		case "FLEETIQ_BROWSER_ORIGIN":
+			s.env[i] = key + "=" + demoBrowser
+		case "FLEETIQ_OIDC_ISSUER":
+			s.env[i] = key + "=" + demoIssuer
+		}
+	}
+	s.env = append(s.env, "FLEETIQ_SIMULATOR_IMAGE="+image, "FLEETIQ_DEMO_USER=1000:1000",
+		"FLEETIQ_DEMO_ISSUER_DIR="+s.dir+"/demo-issuer", "FLEETIQ_DEMO_INPUT_DIR="+s.dir+"/demo-inputs",
+		"FLEETIQ_DEMO_CADDY_FILE="+s.dir+"/demo-public/Caddyfile", "FLEETIQ_DEMO_CA_FILE="+s.dir+"/demo-public/ca.crt",
+		"FLEETIQ_DEMO_CERT_FILE="+s.dir+"/demo-public/tls.crt", "FLEETIQ_DEMO_KEY_FILE="+s.dir+"/demo-public/tls.key")
+	raw, err := s.base(t.Context(), "--file", s.root+"/local/pipeline/compose.yaml", "--file", s.root+"/local/demo/compose.yaml",
+		"--profile", "demo-send", "config", "--format", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var model struct {
+		Services map[string]struct {
+			Image string
+			Pull  string `json:"pull_policy"`
+			Ports []struct {
+				Host      string `json:"host_ip"`
+				Published string
+			}
+		}
+	}
+	if !decode(raw, &model) {
+		t.Fatal("invalid Compose model")
+	}
+	if len(model.Services) != 9 {
+		t.Fatal("unexpected demo service count")
+	}
+	for _, name := range []string{"postgres", "backend", "edge", "replay-worker", "semantic-worker", "projection-worker", "tcp-ingestion", "demo-issuer", "simulator"} {
+		service, ok := model.Services[name]
+		if !ok {
+			t.Fatalf("missing %s", name)
+		}
+		if (name == "simulator" || name == "demo-issuer") && (service.Image != image || service.Pull != "never") {
+			t.Fatalf("unexpected runtime for %s", name)
+		}
+		port := map[string]string{"edge": "58443", "demo-issuer": "59443"}[name]
+		if port == "" {
+			if len(service.Ports) != 0 {
+				t.Fatalf("published %s", name)
+			}
+		} else if len(service.Ports) != 1 || service.Ports[0].Host != "127.0.0.1" || service.Ports[0].Published != port {
+			t.Fatalf("unexpected publication for %s", name)
+		}
 	}
 }
