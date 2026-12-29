@@ -88,6 +88,16 @@ func installedBootstrap(t *testing.T, edge *testEdge, root, bin string, run func
 	run(1, "bootstrap", "--recover", token)
 	write(valid)
 	run(0, "bootstrap", "--execute", token)
+	fields = strings.Fields(run(0, "bootstrap"))
+	observe := fields[len(fields)-1]
+	for _, name := range []string{"bootstrap-intent", "bootstrap-result"} {
+		must(os.Rename(dir+name, root+"/"+name))
+	}
+	run(1, "bootstrap", "--execute", observe)
+	for _, name := range []string{"bootstrap-intent", "bootstrap-result"} {
+		must(os.Rename(root+"/"+name, dir+name))
+	}
+	run(0, "bootstrap", "--execute", observe)
 	calls, e := os.ReadFile(root + "/bootstrapped")
 	must(e)
 	if string(calls) != "b" {

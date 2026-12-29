@@ -44,6 +44,7 @@ func (u startup) readOperator() bool {
 		return false
 	}
 	u.operator = string(intent[64:128])
+	u.originalApproval = string(intent[128:])
 	return true
 }
 
@@ -94,15 +95,22 @@ func (u startup) bootstrap(ctx context.Context, mode, token string, out io.Write
 	if e != nil {
 		return e
 	}
+	// An observation approval must never become permission to submit if
+	// both records disappear. Keep the original token valid for a lost
+	// reply only while its full selection still matches.
+	approval := p.approval
+	if u.operator != "" {
+		approval = sum([]byte("observe:" + u.originalApproval + p.approval))
+	}
 	if mode == "preview" {
 		effect := "Run initial operator bootstrap once"
 		if u.operator != "" {
 			effect = "Observe recorded bootstrap without dispatch"
 		}
-		_, e = fmt.Fprintf(out, "%s on %s using private bootstrap.json\npreview %s\n", effect, p.target, p.approval)
+		_, e = fmt.Fprintf(out, "%s on %s using private bootstrap.json\npreview %s\n", effect, p.target, approval)
 		return e
 	}
-	if token != p.approval {
+	if token != approval && !(token == u.originalApproval && token == p.approval) {
 		return bootstrapRefused
 	}
 	if u.operator == "" {

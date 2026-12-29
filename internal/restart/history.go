@@ -36,6 +36,7 @@ func limitedEntries(dir string, limit int) ([]os.DirEntry, error) {
 
 type history struct {
 	operator                     string
+	originalApproval             string
 	operatorConfig               config
 	submitting                   bool
 	cycle                        int
