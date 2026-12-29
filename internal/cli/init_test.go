@@ -59,6 +59,8 @@ func TestInstalledInit(t *testing.T) {
 	}
 	var info atomic.Int32
 	var changed atomic.Int32
+	var image atomic.Value
+	var occupied atomic.Bool
 	srv := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" && r.Method != "HEAD" {
 			t.Errorf("unexpected mutation")
@@ -66,6 +68,21 @@ func TestInstalledInit(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(r.URL.Path, "/images/") {
+			if !strings.HasSuffix(r.URL.Path, "/images/"+simulatorRef+"/json") {
+				t.Errorf("wrong image %s", r.URL.Path)
+			}
+			if image.Load() == "" {
+				http.Error(w, "private-canary", 404)
+				return
+			}
+			fmt.Fprint(w, image.Load())
+			return
+		}
+		if occupied.Load() && strings.HasSuffix(r.URL.Path, "/containers/json") {
+			fmt.Fprint(w, `[{"Id":"other","Names":["/unrelated"]}]`)
+			return
+		}
 		switch filepath.Base(r.URL.Path) {
 		case "_ping":
 			w.Header().Set("API-Version", "1.48")
@@ -98,6 +115,9 @@ func TestInstalledInit(t *testing.T) {
 		}
 		return string(b)
 	}
+	t.Run("demo", func(t *testing.T) {
+		demoInputs(t, root, bin, &image, &occupied, func() { changed.Store(info.Load() + 1) })
+	})
 	first := strings.Fields(run(0))
 	token := first[len(first)-1]
 	changed.Store(info.Load() + 2)
