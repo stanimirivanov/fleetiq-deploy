@@ -128,6 +128,12 @@ func TestBaseRestart(t *testing.T) {
 			return []byte("linux daemon"), nil
 		}
 		if args[0] == "ps" {
+			switch args[len(args)-1] {
+			case "volume=" + project + "_database":
+				return []byte(ids[0]), nil
+			case "volume=" + project + "_certificates":
+				return []byte(ids[2]), nil
+			}
 			result := strings.Join(ids, " ")
 			if fault == "extra" {
 				result += " other"
@@ -158,6 +164,12 @@ func TestBaseRestart(t *testing.T) {
 			if args[0] == "network" {
 				o.ID = sum([]byte(key))
 				o.Internal = key == project+"_database" && fault != "external"
+				o.Driver = "bridge"
+				peer := ids[2]
+				if o.Internal {
+					peer = ids[0]
+				}
+				o.Containers = map[string]struct{}{ids[1]: {}, peer: {}}
 			} else {
 				o.Driver = "local"
 				o.CreatedAt = "original"

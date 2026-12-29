@@ -54,7 +54,7 @@ func (u startup) exportPlan(ctx context.Context, recovery bool) (exportPlan, err
 	if e != nil {
 		return plan, upPending
 	}
-	snap, e := u.observeBase(ctx, p.selection, p.PostgresID)
+	snap, e := u.inspectBase(ctx, p.selection, p.PostgresID, running)
 	if e != nil || string(result) != p.Token+snap.token() {
 		return plan, trustRefused
 	}

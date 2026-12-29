@@ -148,3 +148,17 @@ metadata under the same exclusive custody. It cannot prove volume contents,
 causation or atomicity. A crash before submission may need investigation.
 A subsequent retained up needs its own contract. Keep both callers and
 the live parity gate.
+
+## Addendum · restart after first up
+
+Enforce exclusive network membership and volume use on every observation,
+including recovery. Under the instance lock verify the same applied evidence
+as down. Compare the startup identity before adding the exported CA to the
+restart approval. Permit later starts and require all three to advance on
+recovery. Authenticate HTTPS on every successful observation.
+
+Any Go init or startup record requires complete applied evidence. Earlier
+Go receipts without the original snapshot remain blocked. Never reconstruct
+that snapshot from current resources. Only installations without any Go
+init or startup records retain the legacy applied recipe path. Their first
+preview binds current identities without establishing startup continuity.

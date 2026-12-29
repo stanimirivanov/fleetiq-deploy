@@ -39,7 +39,15 @@ func (u startup) saveApplied(p startupPlan, s snapshot) bool {
 	return e == nil && bytes.Equal(prior, raw)
 }
 
-func (u startup) appliedBase(ctx context.Context, recovery bool) (appliedBase, error) {
+type evidenceUse int
+
+const (
+	forRestart evidenceUse = iota
+	forDown
+	forDownRecovery
+)
+
+func (u startup) appliedBase(ctx context.Context, use evidenceUse) (appliedBase, error) {
 	var a appliedBase
 	raw, e := durable.Read(u.instanceLock, appliedState, 8<<20)
 	if e != nil || json.Unmarshal(raw, &a, json.RejectUnknownMembers(true)) != nil {
@@ -58,13 +66,14 @@ func (u startup) appliedBase(ctx context.Context, recovery bool) (appliedBase, e
 		return a, downRefused
 	}
 	extra := []string{caFile, journal}
-	if recovery {
+	if use == forDownRecovery {
 		extra = append(extra, downIntent)
 	}
 	if !u.state(p, true, extra...) {
 		return a, downRefused
 	}
-	if raw, e := durable.Read(u.instanceLock, journal, 4096); !errors.Is(e, os.ErrNotExist) {
+	// Restart validates the journal in operate, including its pending recovery path.
+	if raw, e := durable.Read(u.instanceLock, journal, 4096); use != forRestart && !errors.Is(e, os.ErrNotExist) {
 		var r record
 		if e != nil || json.Unmarshal(raw, &r, json.RejectUnknownMembers(true)) != nil || !r.Complete || !digest.MatchString(r.Before.Identity) {
 			return a, downRefused
@@ -96,12 +105,12 @@ type removal struct {
 }
 
 func (u startup) removal(ctx context.Context) (removal, error) {
-	a, e := u.appliedBase(ctx, false)
+	a, e := u.appliedBase(ctx, forDown)
 	if e != nil {
 		return removal{}, e
 	}
 	p := a.Plan
-	s, e := u.inspectBase(ctx, p.selection, p.PostgresID, true)
+	s, e := u.inspectBase(ctx, p.selection, p.PostgresID, stopping)
 	if e != nil || s.Identity != a.Original.Identity || s.Target != a.Original.Target {
 		return removal{}, downRefused
 	}
@@ -139,7 +148,7 @@ func (u startup) down(ctx context.Context, mode, token string, out io.Writer) er
 			return downPending
 		}
 	}
-	a, e := u.appliedBase(ctx, true)
+	a, e := u.appliedBase(ctx, forDownRecovery)
 	if e != nil {
 		return downPending
 	}

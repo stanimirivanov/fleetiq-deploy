@@ -117,8 +117,19 @@ func Run(ctx context.Context, action string, args []string, out io.Writer) error
 	if _, err := os.Lstat(dir + "/" + downIntent); !errors.Is(err, os.ErrNotExist) {
 		return downPending
 	}
-	if !upResolved(h, dir) {
-		return upPending
+	// Only pre-Go installations lack all lifecycle evidence. Never adopt
+	// current resources as a substitute for an incomplete startup.
+	for _, name := range []string{initReceipt, upIntent, upResult, appliedState} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		u := startup{builder: builder{site: site}, instanceLock: h}
+		a, err := u.appliedBase(ctx, forRestart)
+		if err != nil {
+			return upPending
+		}
+		site.startupEvidence = &a
+		break
 	}
 	return operate(ctx, h, site, mode, token, out)
 }

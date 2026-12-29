@@ -312,6 +312,14 @@ private 0700 instance under owner-controlled directories without group or
 other write access, a healthy base with normal browser OIDC, the previously
 reviewed public `root-ca.crt` and exclusive access through recovery.
 
+Both networks must have exactly their two expected endpoints. Each volume
+must have only its expected consumer, including stopped containers. Go
+instances require complete startup evidence including `up-applied.json`.
+An older or partial Go receipt blocks restart. Preserve it for investigation.
+A legacy installation without any Go init or up records can still preview
+using its applied recipe and current identities. It cannot prove continuity
+since startup.
+
 ```bash
 fleetiq-deploy local restart development
 ```

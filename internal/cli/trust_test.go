@@ -176,11 +176,69 @@ func installedTrust(t *testing.T, edge *testEdge, root, bin string, run func(int
 	if !strings.Contains(run(0, "trust", "--recover", plan), edge.fingerprint) {
 		t.Fatal("missing observed fingerprint")
 	}
-	run(0, "restart", "--execute", token(run(0, "restart")))
+	installedRestart(t, edge, root, run)
 	after, e := os.Stat(path)
 	must(e)
 	if data, e := os.ReadFile(path); e != nil || !bytes.Equal(data, edge.ca) || !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) {
 		t.Fatal("changed CA")
 	}
 	run(1, "trust", "--recover", plan)
+}
+
+func installedRestart(t *testing.T, edge *testEdge, root string, run func(int, string, ...string) string) {
+	t.Helper()
+	must := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	preview := func() string {
+		fields := strings.Fields(run(0, "restart"))
+		return fields[len(fields)-1]
+	}
+	plan := preview()
+	faults := []string{"endpoint", "consumer", "missing", "replaced", "alternate"}
+	for _, fault := range faults {
+		must(os.WriteFile(root+"/"+fault, nil, 0600))
+		run(1, "restart")
+		run(1, "restart", "--execute", plan)
+		must(os.Remove(root + "/" + fault))
+	}
+	dir := root + "/.local/instances/fresh/"
+	for _, file := range []string{"up-applied.json", "up-intent", "up-result", "init-state.json"} {
+		must(os.Rename(dir+file, root+"/saved"))
+		run(1, "restart")
+		run(1, "restart", "--execute", plan)
+		must(os.Rename(root+"/saved", dir+file))
+	}
+	edge.unhealthy.Store(true)
+	run(1, "restart", "--execute", plan)
+	edge.unhealthy.Store(false)
+	for _, name := range []string{root + "/restarted", dir + "restart-state.json"} {
+		if _, e := os.Lstat(name); !os.IsNotExist(e) {
+			t.Fatal("unexpected restart effect", name)
+		}
+	}
+	if preview() != plan {
+		t.Fatal("restart approval not restored")
+	}
+	must(os.WriteFile(root+"/lost", nil, 0600))
+	run(1, "restart", "--execute", plan)
+	must(os.Remove(root + "/lost"))
+	run(1, "restart", "--execute", plan)
+	for _, fault := range faults {
+		must(os.WriteFile(root+"/"+fault, nil, 0600))
+		run(1, "restart", "--recover", plan)
+		must(os.Remove(root + "/" + fault))
+	}
+	edge.unhealthy.Store(true)
+	run(1, "restart", "--recover", plan)
+	edge.unhealthy.Store(false)
+	run(0, "restart", "--recover", plan)
+	run(1, "restart", "--execute", plan)
+	run(0, "restart", "--execute", preview())
+	if calls, e := os.ReadFile(root + "/restarted"); e != nil || string(calls) != "rr" {
+		t.Fatal("expected exactly two restarts")
+	}
 }
