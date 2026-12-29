@@ -19,9 +19,9 @@ import (
 	"github.com/stanimirivanov/fleetiq-deploy/local"
 )
 
-var demoRefused = errors.New("demo-init preflight refused; check private component, reviewed local simulator, vacant names, Docker target and preview")
+var demoRefused = errors.New("demo-init preflight refused; check private component, recovered local build, reviewed local simulator, vacant names, Docker target and preview")
 
-// This digest authorizes no writes. A future creator must also admit the base build.
+// This digest authorizes no writes.
 func demoPreflight(ctx context.Context, args []string, out io.Writer) error {
 	if (len(args) != 2 && len(args) != 4) || !instance.MatchString(args[0]) || !filepath.IsAbs(args[1]) ||
 		len(args) == 4 && (args[2] != "--check" || !digest.MatchString(args[3])) {
@@ -38,6 +38,11 @@ func demoPreflight(ctx context.Context, args []string, out io.Writer) error {
 		return demoRefused
 	}
 	defer h.Close()
+	localLock, e := lock.Acquire(ctx, lock.Scope{Directory: filepath.Join(root, ".local")})
+	if e != nil {
+		return demoRefused
+	}
+	defer localLock.Close()
 	s, e := openSite(root, filepath.Join(root, ".local", "instances", args[0]), args[0])
 	if e != nil {
 		return demoRefused
@@ -63,12 +68,26 @@ func demoPreflight(ctx context.Context, args []string, out io.Writer) error {
 	if e != nil {
 		return demoRefused
 	}
-	b, e := json.Marshal([]any{"demo-inputs-v1", base, parents, component, lockHash, id})
+	git, e := os.Open("/usr/bin/git")
+	if e != nil {
+		return demoRefused
+	}
+	defer git.Close()
+	build := builder{s, sourceGit{git}}
+	plan, e := build.plan(ctx)
+	if e != nil || plan.Target != d {
+		return demoRefused
+	}
+	im, result, e := build.recoveredInventory(ctx, localLock, plan)
+	if e != nil {
+		return demoRefused
+	}
+	b, e := json.Marshal([]any{"demo-inputs-v2", base, parents, component, lockHash, id, result})
 	token := sum(b)
 	if e != nil || len(args) == 4 && args[3] != token {
 		return demoRefused
 	}
-	_, e = fmt.Fprintf(out, "read-only demo-init preflight project fleetiq-dev-%s context %s host %q daemon %s simulator %s id %s --check %s\n", s.name, d.Context, d.Host, sum([]byte(d.Daemon)), ref, id, token)
+	_, e = fmt.Fprintf(out, "read-only demo-init preflight project fleetiq-dev-%s context %s host %q daemon %s simulator %s id %s backend %s edge %s packaging %s --check %s\n", s.name, d.Context, d.Host, sum([]byte(d.Daemon)), ref, id, im.Backend, im.Edge, im.Packaging, token)
 	return e
 }
 

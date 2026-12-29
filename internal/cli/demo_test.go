@@ -1,39 +1,40 @@
-//go:build composeoffline
-
 package cli_test
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 )
 
 const simulatorRef = "ghcr.io/stanimirivanov/fleetiq-simulator@sha256:bdb77b9c6e63ea282c0f3cd8fa37213c71f7413fcda37726ea3501ee73a9b977"
 
-func demoInputs(t *testing.T, root, bin string, image *atomic.Value, occupied *atomic.Bool, changeDaemon func()) {
-	good := fmt.Sprintf(`{"Id":"sha256:%064d","RepoDigests":[%q],"Os":"linux","Architecture":"amd64","Config":{"User":"65532:65532","Entrypoint":["/usr/local/bin/node","/app/dist/cli.js"],"Labels":{"org.opencontainers.image.source":"https://github.com/stanimirivanov/fleetiq-simulator","org.opencontainers.image.revision":"2cced46e7cbf518683531162543b0786010c77c6","com.fleetiq.source.sha256":"f12cba27f849c5d8c53fa8a1fd767e08f726cacbe0b4200af53844bb4e99c1b7"}}}`, 1, simulatorRef)
-	image.Store(good)
+func simulatorImage() string {
+	return fmt.Sprintf(`{"Id":"sha256:%064d","RepoDigests":[%q],"Os":"linux","Architecture":"amd64","Config":{"User":"65532:65532","Entrypoint":["/usr/local/bin/node","/app/dist/cli.js"],"Labels":{"org.opencontainers.image.source":"https://github.com/stanimirivanov/fleetiq-simulator","org.opencontainers.image.revision":"2cced46e7cbf518683531162543b0786010c77c6","com.fleetiq.source.sha256":"f12cba27f849c5d8c53fa8a1fd767e08f726cacbe0b4200af53844bb4e99c1b7"}}}`, 1, simulatorRef)
+}
+func demoInputs(t *testing.T, root, bin string) {
+	good := simulatorImage()
 	must := func(e error) {
 		t.Helper()
 		if e != nil {
 			t.Fatal(e)
 		}
 	}
-	lock, e := os.ReadFile("../../local/artifacts.lock.json")
+	lock, e := os.ReadFile(root + "/local/artifacts.lock.json")
 	must(e)
 	pin := root + "/local/artifacts.lock.json"
-	must(os.WriteFile(pin, lock, 0600))
+	setImage := func(s string) { must(os.WriteFile(root+"/simulator", []byte(s), 0600)) }
+	setImage(good)
 	private := filepath.Join(t.TempDir(), "private-component")
 	component := []byte("\x00asm\x0d\x00\x01\x00private-canary")
 	must(os.WriteFile(private, component, 0600))
 	run := func(code int, path string, args ...string) string {
 		t.Helper()
-		cmd := exec.Command(bin, append([]string{"local", "demo-init", "test", path}, args...)...)
-		cmd.Env = []string{"HOME=" + root}
+		cmd := exec.Command(bin, append([]string{"local", "demo-init", "fresh", path}, args...)...)
+		cmd.Env = []string{"HOME=" + filepath.Dir(root)}
 		cmd.Dir = root
 		b, _ := cmd.CombinedOutput()
 		if cmd.ProcessState.ExitCode() != code || strings.Contains(string(b), "private-") {
@@ -41,30 +42,83 @@ func demoInputs(t *testing.T, root, bin string, image *atomic.Value, occupied *a
 		}
 		return string(b)
 	}
+	read := func(name string) string {
+		t.Helper()
+		b, e := os.ReadFile(root + "/" + name)
+		must(e)
+		return string(b)
+	}
+	write := func(name, value string) { t.Helper(); must(os.WriteFile(root+"/"+name, []byte(value), 0600)) }
+	calls := read("calls")
 	first := run(0, private)
 	_, token, ok := strings.Cut(strings.TrimSpace(first), "--check ")
 	if !ok || len(token) != 64 {
 		t.Fatal(first)
 	}
 	check := func(code int) { t.Helper(); run(code, private, "--check", token) }
+	result := root + "/.local/build-result"
+	must(os.Rename(result, result+".saved"))
+	run(1, private)
+	must(os.Rename(result+".saved", result))
+	backend, edge := "sha256:"+strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
+	if !strings.Contains(first, "backend "+backend+" edge "+edge+" packaging ") {
+		t.Fatal(first)
+	}
+	for _, name := range []string{".local/build-intent", ".local/images.json", "local/images/backend.Dockerfile", ".local/sources/ui/file"} {
+		saved := read(name)
+		write(name, saved+" ")
+		run(1, private)
+		write(name, saved)
+		check(0)
+	}
+	for _, id := range []string{backend, edge} {
+		saved := read(id)
+		write(id, `{"com.fleetiq.development":"",`+saved[1:])
+		run(1, private)
+		write(id, strings.Replace(saved, "https://github.com", "foreign", 1))
+		run(1, private)
+		write(id, saved)
+		check(0)
+	}
+	// A second valid result for the same plan needs a fresh preview.
+	const inventory = ".local/images.json"
+	const receipt = ".local/build-result"
+	original, proof := read(inventory), read(receipt)
+	other := "sha256:" + strings.Repeat("7", 64)
+	write(other, read(edge))
+	for _, replacement := range []string{original + " ", strings.Replace(original, edge, other, 1)} {
+		write(inventory, replacement)
+		write(receipt, fmt.Sprintf("%x", sha256.Sum256([]byte(read(".local/build-intent")+replacement))))
+		run(0, private)
+		check(1)
+	}
+	write(inventory, original)
+	write(receipt, proof)
+	check(0)
+	// Vacancy and simulator on a foreign daemon, then the original build target.
+	write("changed", "")
+	write("switch-demo", "")
+	run(1, private)
+	must(os.Remove(root + "/switch-demo"))
 	check(0)
 	run(2, private, "--execute", token)
-	changeDaemon()
+	must(os.WriteFile(root+"/changed", nil, 0600))
 	check(1)
+	must(os.Remove(root + "/changed"))
 	check(0)
-	occupied.Store(true)
+	must(os.WriteFile(root+"/foreign", nil, 0600))
 	run(1, private)
-	occupied.Store(false)
-	image.Store("")
+	must(os.Remove(root + "/foreign"))
+	setImage("")
 	run(1, private)
 	for _, part := range []string{simulatorRef, "linux", "amd64", "65532:65532", "/app/dist/cli.js", "https://github.com", "2cced46e", "f12cba27", "sha256:0000"} {
-		image.Store(strings.Replace(good, part, "wrong", 1))
+		setImage(strings.Replace(good, part, "wrong", 1))
 		run(1, private)
 	}
-	image.Store(strings.Replace(good, "sha256:0000", "sha256:1000", 1))
+	setImage(strings.Replace(good, "sha256:0000", "sha256:1000", 1))
 	run(0, private)
 	check(1)
-	image.Store(good)
+	setImage(good)
 	check(0)
 	must(os.WriteFile(pin, append(lock, ' '), 0600))
 	run(1, private)
@@ -91,18 +145,27 @@ func demoInputs(t *testing.T, root, bin string, image *atomic.Value, occupied *a
 	run(1, private+"3")
 	must(os.WriteFile(root+"/inside", component, 0600))
 	run(1, root+"/inside")
-	if _, e := os.Lstat(root + "/.local"); !os.IsNotExist(e) {
+	if _, e := os.Lstat(root + "/.local/demo-identities"); !os.IsNotExist(e) {
 		t.Fatal("created state")
 	}
 	for _, leaf := range []string{"demo-identities", "instances"} {
 		parent := root + "/.local/" + leaf
 		must(os.MkdirAll(parent, 0700))
-		must(os.Symlink("missing", parent+"/test"))
+		must(os.Symlink("missing", parent+"/fresh"))
 		run(1, private)
-		must(os.Remove(parent + "/test"))
+		must(os.Remove(parent + "/fresh"))
 		must(os.Chmod(parent, 0755))
 		run(1, private)
 		must(os.Chmod(parent, 0700))
 	}
 	run(0, private)
+	if read("calls") != calls || read(receipt) != proof || read(inventory) != original {
+		t.Fatal("build replay or inventory mutation")
+	}
+	for _, name := range []string{".local/demo-identities/fresh", ".local/instances/fresh", "started", "unexpected-demo"} {
+		if _, e := os.Lstat(root + "/" + name); !os.IsNotExist(e) {
+			t.Fatal(name)
+		}
+	}
+	must(os.Remove(root + "/simulator"))
 }

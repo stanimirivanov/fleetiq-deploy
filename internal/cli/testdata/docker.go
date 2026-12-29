@@ -42,6 +42,10 @@ func main() {
 		}
 	}
 	a := os.Args[1:]
+	if exists("simulator") && !(a[0] == "context" || len(a) > 3 && a[0] == "--host" && a[1] == "unix:///fixture.sock" && (a[2] == "info" || a[3] == "ls" || a[2] == "image" && a[3] == "inspect")) {
+		must(os.WriteFile("unexpected-demo", nil, 0600))
+		os.Exit(1)
+	}
 	if a[0] == "--project-name" {
 		compose(a)
 		return
@@ -105,6 +109,15 @@ func main() {
 			must(os.WriteFile(id, data, 0600))
 			must(os.WriteFile(a[9], []byte(fmt.Sprintf(`{"containerimage.config.digest":%q}`, id)), 0600))
 		case "image":
+			if a[3] == "inspect" && strings.HasPrefix(a[4], "ghcr.io/stanimirivanov/fleetiq-simulator@") {
+				if exists("switch-demo") {
+					must(os.Remove("changed"))
+				}
+				data, e := os.ReadFile("simulator")
+				must(e)
+				fmt.Printf("[%s]", data)
+				return
+			}
 			if a[3] != "inspect" {
 				os.Exit(1)
 			}

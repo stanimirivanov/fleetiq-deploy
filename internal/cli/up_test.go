@@ -38,6 +38,7 @@ func installedUp(t *testing.T, root, bin string) {
 		write("local/"+name, string(data))
 	}
 	token := func(output string) string { f := strings.Fields(output); return f[len(f)-1] }
+	t.Run("demo", func(t *testing.T) { demoInputs(t, root, bin) })
 	initToken := token(run(0, "init"))
 	run(0, "init", "--execute", initToken)
 	const dir = ".local/instances/fresh/"
