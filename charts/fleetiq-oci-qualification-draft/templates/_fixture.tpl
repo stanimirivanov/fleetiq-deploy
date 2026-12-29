@@ -28,9 +28,15 @@ capabilities:
 {{- if not (regexMatch "^[a-zA-Z0-9._:/-]+@sha256:[a-f0-9]{64}$" $image) -}}
 {{- fail "verifierImage must be an image reference pinned by digest" -}}
 {{- end -}}
+{{- if .Values.goVerifier -}}
+{{- if or (ne .Release.Namespace "oci-qualification") (not (hasSuffix (printf "@%s" (.Files.Get "go-verifier.digest" | trim)) $image)) -}}
+{{- fail "Go qualification requires the reviewed image and namespace" -}}
+{{- end -}}
+{{- else -}}
 {{- $verifier := .Files.Get "verifier-image.json" | fromJson -}}
 {{- if not (hasSuffix (printf "@%s" $verifier.manifestDigest) $image) -}}
 {{- fail "verifierImage must use the reviewed AMD64 verifier digest" -}}
+{{- end -}}
 {{- end }}
 apiVersion: batch/v1
 kind: Job
@@ -83,8 +89,13 @@ spec:
       containers:
         - name: verifier
           image: {{ $image | quote }}
+          {{- if .Values.goVerifier }}
+          command: [/oci-verifier]
+          args: [{{ $digest | quote }}]
+          {{- else }}
           command: [node, /opt/fleetiq-deploy/tools/releases/drafts/oci-qualification/verify.mjs]
           args: ["/inputs/reviewed.json", {{ $digest | quote }}, "/dev/termination-log"]
+          {{- end }}
           env:
             - {name: TMPDIR, value: /scratch}
           terminationMessagePolicy: File
@@ -106,6 +117,9 @@ spec:
 {{- end -}}
 
 {{- define "ociDraft.inputs" -}}
+{{- if and .Values.goVerifier (or (ne .Release.Namespace "oci-qualification") (not (regexMatch "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$" .Values.jobUID))) -}}
+{{- fail "Go input staging requires the reviewed namespace and Job UID" -}}
+{{- end -}}
 {{- $name := include "ociDraft.name" . -}}
 {{- $digest := include "ociDraft.digest" . -}}
 {{- $bundle := required "reviewedBundle is required to stage inputs" .Values.reviewedBundle -}}
@@ -130,6 +144,10 @@ data:
     version: 0.1
     storage:
       inmemory: {}
+      {{- if .Values.goVerifier }}
+      delete:
+        enabled: true
+      {{- end }}
     http:
       addr: 127.0.0.1:5000
 {{- end -}}

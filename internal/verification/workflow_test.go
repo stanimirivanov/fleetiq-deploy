@@ -19,7 +19,7 @@ func TestProtectedWorkflow(t *testing.T) {
 		".github/workflows/ci.yml":                 "a03eba3fb262502a54ec242258317680cc9a5525676a8df0cf7e2530287e056a",
 		".github/workflows/publish-release.yml":    "01c132f5f99d187f00adccbae4f281d104cce1a1725959d50482cdf9449fdc50",
 		"tools/ci.mjs":                             "613dc83aab9acd59c177e4fd68e529bc02e280780ccfd81bd81914d670cfe67e",
-		".github/workflows/manifest-candidate.yml": "91113ca4a525dcaac39e845ef4f038e263a54a02cb7a2f96d40042bcb7eb4e28",
+		".github/workflows/manifest-candidate.yml": "e299c63906905a6029a1b971644ff98b406447660ac50f1c5367467a7e566666",
 	} {
 		raw, err := os.ReadFile("../../" + path)
 		if err != nil {

@@ -44,5 +44,8 @@ jobs:
           GOPROXY: 'off'
           FLEETIQ_MANIFEST_TOOLS: ${{ runner.temp }}/manifest-tools
         run: |
-          go test -tags=native -count=1 -v ./internal/manifests
+          go test -tags=native -count=1 -v ./internal/manifests ./internal/qualification
+          CGO_ENABLED=0 go build -buildvcs=false -trimpath -o "$RUNNER_TEMP/verifier" ./cmd/oci-verifier
+          go run ./cmd/pack-verifier "$RUNNER_TEMP/verifier" "$FLEETIQ_MANIFEST_TOOLS/helm" "$RUNNER_TEMP/verifier-layout" > "$RUNNER_TEMP/verifier.digest"
+          cmp charts/fleetiq-oci-qualification-draft/go-verifier.digest "$RUNNER_TEMP/verifier.digest"
           git diff --exit-code -- go.mod go.sum
