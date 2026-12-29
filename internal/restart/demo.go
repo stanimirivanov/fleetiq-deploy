@@ -19,7 +19,7 @@ import (
 	"github.com/stanimirivanov/fleetiq-deploy/local"
 )
 
-var demoRefused = errors.New("demo-init preflight refused; check private component, recovered local build, reviewed local simulator, vacant names, Docker target and preview")
+var demoRefused = errors.New("demo-init preflight refused; check private component, recovered local build, reviewed local simulator, demo identity and Caddyfile, vacant names, Docker target and preview")
 
 // This digest authorizes no writes.
 func demoPreflight(ctx context.Context, args []string, out io.Writer) error {
@@ -82,12 +82,17 @@ func demoPreflight(ctx context.Context, args []string, out io.Writer) error {
 	if e != nil {
 		return demoRefused
 	}
-	b, e := json.Marshal([]any{"demo-inputs-v2", base, parents, component, lockHash, id, result})
+	identity, edge, e := s.demoTopology()
+	if e != nil {
+		return demoRefused
+	}
+	identityHash, edgeHash := sum(identity), sum(edge)
+	b, e := json.Marshal([]any{"demo-inputs-v3", base, parents, component, lockHash, id, result, identityHash, edgeHash})
 	token := sum(b)
 	if e != nil || len(args) == 4 && args[3] != token {
 		return demoRefused
 	}
-	_, e = fmt.Fprintf(out, "read-only demo-init preflight project fleetiq-dev-%s context %s host %q daemon %s simulator %s id %s backend %s edge %s packaging %s --check %s\n", s.name, d.Context, d.Host, sum([]byte(d.Daemon)), ref, id, im.Backend, im.Edge, im.Packaging, token)
+	_, e = fmt.Fprintf(out, "read-only demo-init preflight project fleetiq-dev-%s context %s host %q daemon %s simulator %s id %s backend %s edge %s packaging %s issuer %s browser %s callback %s identity %s caddy %s --check %s\n", s.name, d.Context, d.Host, sum([]byte(d.Daemon)), ref, id, im.Backend, im.Edge, im.Packaging, demoIssuer, demoBrowser, demoCallback, identityHash, edgeHash, token)
 	return e
 }
 
@@ -180,4 +185,35 @@ func (s *site) simulator(ctx context.Context, host string) (ref, id, lockHash st
 		return "", "", "", demoRefused
 	}
 	return pin.Image, im.ID, sum(raw), nil
+}
+
+const (
+	demoIssuer   = "https://issuer.fleetiq.test:59443"
+	demoBrowser  = "https://fleet.fleetiq.test:58443"
+	demoCallback = demoBrowser + "/api/v1/auth/callback"
+)
+
+// The sole reviewed v1 document has one canonical encoding. Match it even
+// when rebuilding the CLI, so embedding a new topology cannot authorize it.
+func (s *site) demoTopology() (identity, edge []byte, err error) {
+	const document = "schemaVersion: 1\nissuer: " + demoIssuer + "\nbrowser: " + demoBrowser + "\ncallback: " + demoCallback + "\n"
+	identity, err = s.reviewed("demo/identity.yaml")
+	if err != nil || string(identity) != document {
+		return nil, nil, demoRefused
+	}
+	edge, err = s.reviewed("Caddyfile")
+	if err != nil {
+		return nil, nil, demoRefused
+	}
+	for _, edit := range [][2]string{
+		{"https://localhost:8443", "https://fleet.fleetiq.test:8443"},
+		{"tls internal", "tls /run/secrets/demo_tls_cert /run/secrets/demo_tls_key"},
+	} {
+		from := []byte(edit[0])
+		if bytes.Count(edge, from) != 1 {
+			return nil, nil, demoRefused
+		}
+		edge = bytes.Replace(edge, from, []byte(edit[1]), 1)
+	}
+	return identity, edge, nil
 }

@@ -25,7 +25,17 @@ fleetiq-deploy local demo-init simulator-demo /absolute/private/path/teltonika.w
 
 Compare the displayed project, context, socket, daemon fingerprint, reviewed
 simulator reference and ID, backend and edge IDs and packaging digest.
-Substitute the first output’s digest for SHA256. Refresh older previews.
+Also compare the public issuer (https://issuer.fleetiq.test:59443), browser
+(https://fleet.fleetiq.test:58443) and callback (that browser origin plus
+`/api/v1/auth/callback`). The `identity` and `caddy` fields are SHA-256 digests
+of the exact reviewed `local/demo/identity.yaml` and the derived Caddyfile.
+Both calls require byte-for-byte matches with the installed identity and
+`local/Caddyfile` inputs. The in-memory configuration changes the HTTPS
+listener to `https://fleet.fleetiq.test:8443` and replaces internal TLS with
+`/run/secrets/demo_tls_cert` and `/run/secrets/demo_tls_key`. It never opens
+those paths. Restore both public files from the matching reviewed revision
+if either has drifted.
+Use the value after `--check` for SHA256. Refresh older previews.
 Both calls only inspect. Neither creates identity, pulls images nor grants
 execution. A mismatch exits 1. Restore the original selection and repeat the
 check. Investigate existing state without deleting it. Preview again after
