@@ -193,3 +193,34 @@ func (u startup) accept(ctx context.Context, p startupPlan, s snapshot) bool {
 	ca, e := durable.Read(u.instanceLock, caFile, 64<<10)
 	return e == nil && sum(ca) == u.caHash && u.ready(ctx, fmt.Sprint(p.Config.Port), ca)
 }
+
+// Classify names only while holding the instance lock. Reserve the entire
+// cycle namespace, even when a missing intent stops history traversal.
+// Legacy installations also have applied-compose.json and may have a CA.
+type lifecycle struct {
+	initialized, startup, restart bool
+}
+
+func classifyLifecycle(dir string) (lifecycle, error) {
+	var state lifecycle
+	entries, err := limitedEntries(dir, maxEntries)
+	if err != nil {
+		return state, err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		switch name {
+		case initReceipt:
+			state.initialized = true
+		case journal:
+			state.restart = true
+		case upIntent, upResult, appliedState, downIntent, downResult, bootstrapIntent, bootstrapResult:
+			state.startup = true
+		default:
+			if strings.HasPrefix(name, "cycle-") {
+				state.startup = true
+			}
+		}
+	}
+	return state, nil
+}

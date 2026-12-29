@@ -197,6 +197,7 @@ func installedRestart(t *testing.T, edge *testEdge, root string, run func(int, s
 		fields := strings.Fields(run(0, "restart"))
 		return fields[len(fields)-1]
 	}
+	legacyRestart(t, root, run, preview)
 	plan := preview()
 	faults := []string{"endpoint", "consumer", "missing", "replaced", "alternate"}
 	for _, fault := range faults {

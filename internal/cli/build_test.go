@@ -59,6 +59,15 @@ func installedBuild(t *testing.T, root, bin string) {
 		must(os.Remove(root + "/" + name))
 	}
 	must(os.MkdirAll(root+"/.local/instances/test", 0700))
+	for _, name := range orphanRecords {
+		path := ".local/instances/test/" + name
+		write(path, "orphan")
+		run(1)
+		run(1, "--execute", token)
+		absent("calls")
+		absent(".local/build-intent")
+		must(os.Remove(root + "/" + path))
+	}
 	write(".local/instances/test/restart-state.json", "{}")
 	run(1, "--execute", token)
 	must(os.Remove(root + "/.local/instances/test/restart-state.json"))
@@ -72,6 +81,10 @@ func installedBuild(t *testing.T, root, bin string) {
 	orphan := ".local/instances/.init-123456"
 	must(os.Mkdir(root+"/"+orphan, 0700))
 	write(orphan+"/canary", "retained")
+	overfull(t, root+"/"+orphan, func() { run(1); run(1, "--execute", token) })
+	write(orphan+"/cycle-02-restart-state.json", "pending")
+	run(1, "--execute", token)
+	must(os.Remove(root + "/" + orphan + "/cycle-02-restart-state.json"))
 	write(orphan+"/restart-state.json", "pending")
 	run(1, "--execute", token)
 	must(os.Remove(root + "/" + orphan + "/restart-state.json"))
@@ -113,6 +126,12 @@ func installedBuild(t *testing.T, root, bin string) {
 	}
 	must(w.Close())
 	run(1, "--execute", token)
+	for _, name := range orphanRecords {
+		path := ".local/instances/test/" + name
+		write(path, "orphan")
+		run(1, "--recover", token)
+		must(os.Remove(root + "/" + path))
+	}
 	observed := run(0, "--recover", token)
 	backend, edge := "sha256:"+strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
 	packaging := []string{read(root + "/local/artifacts.lock.json")}
