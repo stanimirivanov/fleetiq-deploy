@@ -45,3 +45,19 @@ pending action by switching to the old caller.
   fault injections. Archive restart and the other 21 local operations stay
   with #123. No change to source preparation, build, init, up, down, trust,
   bootstrap, disposal, overlays, simulator or development transitions.
+
+## Addendum · offline initialization under #123
+
+The [installed init candidate](../operations/local-installation.md#installed-init-candidate)
+shares Docker selection and SDK process custody with restart. Lock the
+checkout for creation because the instance does not yet exist. Hold the
+staging directory lock across Linux no-replace rename and parent sync.
+An existing destination always blocks creation. Recovery takes the same
+instance lock as restart and refuses extra state, including restart intent.
+Only the private receipt binds the unchanged file identities and contents.
+Treat it as local crash evidence under exclusive control of the account,
+checkout and Docker configuration.
+
+FleetIQ #123 retains the dispatcher and #125 retains qualification until
+authorized clean installation, interruption and second-operator evidence
+permit caller migration. No startup or trust decision follows from init.

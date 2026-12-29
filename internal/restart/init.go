@@ -133,7 +133,7 @@ func (s *site) initialize(ctx context.Context, mode, token string, out io.Writer
 			return initRefused
 		}
 		if mode == "preview" {
-			_, e = fmt.Fprintf(out, "preview init %q context %s host %q daemon %s create private owner, example config, random database password and OIDC placeholder --execute %s\n", s.dir, d.Context, d.Host, d.Daemon, plan)
+			_, e = fmt.Fprintf(out, "preview init %q project fleetiq-dev-%s context %s host %q daemon %s create private owner, example config, random database password and OIDC placeholder --execute %s\n", s.dir, s.name, d.Context, d.Host, sum([]byte(d.Daemon)), plan)
 			return e
 		}
 		if mode != "--execute" || s.parents(true) != nil {
@@ -170,7 +170,12 @@ func (s *site) publish(ctx context.Context, d dockerIdentity, template []byte, p
 	if e != nil {
 		return initUncertain
 	}
-	files := map[string][]byte{"owner.json": b, "config.json": template, "database-password": fmt.Appendf(nil, "%x", password), "oidc-client-secret": []byte("REPLACE_WITH_PROVIDER_CLIENT_SECRET")}
+	files := map[string][]byte{
+		"owner.json":         b,
+		"config.json":        template,
+		"database-password":  fmt.Appendf(nil, "%x", password),
+		"oidc-client-secret": []byte("REPLACE_WITH_PROVIDER_CLIENT_SECRET"),
+	}
 	for name, data := range files {
 		if durable.CreateOnce(h, name, data) != nil {
 			return initUncertain
@@ -188,7 +193,7 @@ func (s *site) publish(ctx context.Context, d dockerIdentity, template []byte, p
 		return initUncertain
 	}
 	_, again, e := s.initPlan(ctx, template)
-	if e != nil || again != plan {
+	if e != nil || again != plan || !intact(h, stage, plan) || ctx.Err() != nil {
 		return initUncertain
 	}
 	if unix.Renameat2(unix.AT_FDCWD, stage, unix.AT_FDCWD, s.dir, unix.RENAME_NOREPLACE) != nil || syncPath(parent) != nil {
@@ -221,14 +226,19 @@ func (s *site) recoverInit(ctx context.Context, plan string) error {
 		return initRefused
 	}
 	defer h.Close()
-	entries, e := os.ReadDir(s.dir)
-	if e != nil || len(entries) != 5 {
-		return initRefused
-	} // Includes any restart journal.
-	receipt, e := durable.Read(h, initReceipt, 128)
-	proof, err := initProof(s.dir, plan)
-	if e != nil || err != nil || !bytes.Equal(receipt, proof) {
+	if !intact(h, s.dir, plan) {
 		return initRefused
 	}
 	return syncPath(filepath.Dir(s.dir))
+}
+
+// Refuse any additional state, including unresolved restart records.
+func intact(h *lock.Handle, dir, plan string) bool {
+	entries, e := os.ReadDir(dir)
+	if e != nil || len(entries) != 5 {
+		return false
+	}
+	receipt, e := durable.Read(h, initReceipt, 128)
+	proof, err := initProof(dir, plan)
+	return e == nil && err == nil && bytes.Equal(receipt, proof)
 }
