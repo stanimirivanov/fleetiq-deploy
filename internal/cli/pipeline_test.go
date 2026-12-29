@@ -15,7 +15,7 @@ func installedPipeline(t *testing.T, root, httpsPort string, run func(int, strin
 		}
 	}
 	dir := root + "/.local/instances/fresh/"
-	must(os.Mkdir(root+"/local/pipeline", 0700))
+	must(os.MkdirAll(root+"/local/pipeline", 0700))
 	overlay, e := os.ReadFile("../../local/pipeline/compose.yaml")
 	must(e)
 	put := func(path, value string) { must(os.WriteFile(path, []byte(value), 0600)) }

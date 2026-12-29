@@ -35,6 +35,14 @@ listener to `https://fleet.fleetiq.test:8443` and replaces internal TLS with
 `/run/secrets/demo_tls_cert` and `/run/secrets/demo_tls_key`. It never opens
 those paths. Restore both public files from the matching reviewed revision
 if either has drifted.
+
+Compare `compose-base`, `compose-pipeline` and `compose-demo` with SHA-256
+of `local/compose.yaml`, `local/pipeline/compose.yaml` and
+`local/demo/compose.yaml`, respectively. Both calls check the exact files
+in that order against the installed copies. Even comment changes require
+restoring the matching files. Partial restoration still fails. This checks
+source bytes only. It does not render or start a Compose project.
+
 Use the value after `--check` for SHA256. Refresh older previews.
 Both calls only inspect. Neither creates identity, pulls images nor grants
 execution. A mismatch exits 1. Restore the original selection and repeat the

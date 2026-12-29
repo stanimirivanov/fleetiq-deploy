@@ -19,7 +19,7 @@ import (
 	"github.com/stanimirivanov/fleetiq-deploy/local"
 )
 
-var demoRefused = errors.New("demo-init preflight refused; check private component, recovered local build, reviewed local simulator, demo identity and Caddyfile, vacant names, Docker target and preview")
+var demoRefused = errors.New("demo-init preflight refused; check private component, recovered local build, reviewed local simulator, demo identity, Caddyfile and Compose files, vacant names, Docker target and preview")
 
 // This digest authorizes no writes.
 func demoPreflight(ctx context.Context, args []string, out io.Writer) error {
@@ -82,17 +82,18 @@ func demoPreflight(ctx context.Context, args []string, out io.Writer) error {
 	if e != nil {
 		return demoRefused
 	}
-	identity, edge, e := s.demoTopology()
+	inputs, e := s.demoFiles()
 	if e != nil {
 		return demoRefused
 	}
-	identityHash, edgeHash := sum(identity), sum(edge)
-	b, e := json.Marshal([]any{"demo-inputs-v3", base, parents, component, lockHash, id, result, identityHash, edgeHash})
+	identityHash, edgeHash := sum(inputs.identity), sum(inputs.edge)
+	compose := [3]string{sum(inputs.base), sum(inputs.pipeline), sum(inputs.demo)}
+	b, e := json.Marshal([]any{"demo-inputs-v4", base, parents, component, lockHash, id, result, identityHash, edgeHash, compose})
 	token := sum(b)
 	if e != nil || len(args) == 4 && args[3] != token {
 		return demoRefused
 	}
-	_, e = fmt.Fprintf(out, "read-only demo-init preflight project fleetiq-dev-%s context %s host %q daemon %s simulator %s id %s backend %s edge %s packaging %s issuer %s browser %s callback %s identity %s caddy %s --check %s\n", s.name, d.Context, d.Host, sum([]byte(d.Daemon)), ref, id, im.Backend, im.Edge, im.Packaging, demoIssuer, demoBrowser, demoCallback, identityHash, edgeHash, token)
+	_, e = fmt.Fprintf(out, "read-only demo-init preflight project fleetiq-dev-%s context %s host %q daemon %s simulator %s id %s backend %s edge %s packaging %s issuer %s browser %s callback %s identity %s caddy %s compose-base %s compose-pipeline %s compose-demo %s --check %s\n", s.name, d.Context, d.Host, sum([]byte(d.Daemon)), ref, id, im.Backend, im.Edge, im.Packaging, demoIssuer, demoBrowser, demoCallback, identityHash, edgeHash, compose[0], compose[1], compose[2], token)
 	return e
 }
 
@@ -216,4 +217,33 @@ func (s *site) demoTopology() (identity, edge []byte, err error) {
 		edge = bytes.Replace(edge, from, []byte(edit[1]), 1)
 	}
 	return identity, edge, nil
+}
+
+// Keep the reviewed bytes together in Compose merge order. A future creator
+// must repeat this selection under both locks before its first write.
+type demoFiles struct {
+	identity, edge       []byte
+	base, pipeline, demo []byte
+}
+
+func (s *site) demoFiles() (demoFiles, error) {
+	var files demoFiles
+	var err error
+	files.identity, files.edge, err = s.demoTopology()
+	if err != nil {
+		return demoFiles{}, err
+	}
+	files.base, err = s.reviewed("compose.yaml")
+	if err != nil {
+		return demoFiles{}, err
+	}
+	files.pipeline, err = s.reviewed("pipeline/compose.yaml")
+	if err != nil {
+		return demoFiles{}, err
+	}
+	files.demo, err = s.reviewed("demo/compose.yaml")
+	if err != nil {
+		return demoFiles{}, err
+	}
+	return files, nil
 }
