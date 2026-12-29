@@ -3,13 +3,14 @@ package manifests
 import (
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // PreviewInventory checks the closed GVK/name/namespace set independently of
 // the Helm and Kustomize output. Product workload, retention, route, quota and
 // credential policies must also pass before a full manifest receipt is issued.
 func PreviewInventory(resources []Document, state PreviewState) error {
-	if state.Nonlocal && state.ProviderLocal {
+	if !slices.Contains(PreviewStates(), state) {
 		return errors.New("unregistered preview state")
 	}
 	type identity struct{ api, kind, namespace, name string }

@@ -1,5 +1,7 @@
 # Go manifest verification candidate (#217)
 
+**TL;DR** Offline development only. No successful receipt or activation.
+
 The first FleetIQ Go CLI is a development candidate for `verify manifests`.
 The full qualification remains unavailable. The command exits nonzero and does
 not produce the successful manifest receipt until all native, policy and fixture
@@ -35,9 +37,13 @@ The preview renderer stages the two existing charts and exact local compositions
 requests real Helm lint/template, Kustomize and Kubeconform operations, and
 preserves the six ordinary and three analytics states. It checks every schema
 result, exact resource inventory, bootstrap ownership/retention/quota policy,
-base workload, database, ingress and network policy plus replacement quota headroom. There is
+workload roles, database, ingress, exact preview routes and replacement quota headroom. There is
 additional product policy in the original gate. A candidate measurement cannot
 establish full manifest qualification.
+
+The preview policy counts whole millicores and MiB, checks both worker roles
+and reads the Alertmanager image from the existing product lock. It refuses
+external chart references before rendering and ambiguous JSON before use.
 
 ## Gate migration
 
@@ -45,7 +51,7 @@ The current `tools/manifests/check.mjs`, `tools/verify.mjs`, `tools/releases/qua
 and publisher paths define the supported receipt and caller boundaries. Their
 frozen implementations remain migration evidence during this hold. For cutover:
 
-- Independently qualify the ported ordinary application, network and database policy. Finish analytics, scoped data identities,
+- Independently qualify ordinary and analytics policy. Finish scoped data identities,
   and specialist cross-resource routes. Retain the existing negative cases.
 - Port the minimal-demo network and probe phases, Argo namespaces, data and
   rebuild carrier/observer/owner scenarios (including real Conftest), worker
@@ -88,7 +94,7 @@ conditions. Only the manifest sensor is in #217's scope.
 
 The existing pull-request workflow triggers legacy interpreter tooling even for
 this Go-only change. The required-check transition is an owner decision. Keep
-the PR held locally until the equivalent checks and their invocation path are
+the PR unopened until the equivalent checks and their invocation path are
 reviewed. A draft PR would also trigger that workflow. Missing native inputs or
 unrun cases remain incomplete qualification. Do not publish, deploy, activate
 or advance an existing consumer pin from a candidate result.

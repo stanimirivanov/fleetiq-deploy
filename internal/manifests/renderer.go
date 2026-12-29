@@ -3,7 +3,7 @@ package manifests
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -123,7 +124,11 @@ func stage(data fs.FS, root, source string) error {
 	})
 }
 
-func chartHasNoDependencies(data fs.FS, chart string) error {
+func checkChartInputs(data fs.FS, chart string) error {
+	schema, err := fs.ReadFile(data, chart+"/values.schema.json")
+	if err != nil || checkLocalSchema(schema) != nil {
+		return errors.New("invalid or external chart schema reference")
+	}
 	raw, err := fs.ReadFile(data, chart+"/Chart.yaml")
 	if err != nil {
 		return errors.New("reviewed chart unavailable")
@@ -168,8 +173,8 @@ func checkOrdinaryRuntimeInputs(data fs.FS, providerLocal bool) error {
 // reviewed preview states. Its output still requires schema and product policy
 // checks before it can qualify an installation.
 func (r *Renderer) RenderPreview(ctx context.Context, state PreviewState) (resources []Document, err error) {
-	if state.ProviderLocal && state.Nonlocal {
-		return nil, errors.New("local provider cannot qualify a nonlocal profile")
+	if !slices.Contains(PreviewStates(), state) {
+		return nil, errors.New("unregistered preview state")
 	}
 	if err := checkOrdinaryRuntimeInputs(r.data, state.ProviderLocal); err != nil {
 		return nil, err
@@ -183,7 +188,7 @@ func (r *Renderer) RenderPreview(ctx context.Context, state PreviewState) (resou
 		}
 	}
 	for _, name := range []string{"charts/fleetiq-runtime", "charts/fleetiq-data"} {
-		if err := chartHasNoDependencies(r.data, name); err != nil {
+		if err := checkChartInputs(r.data, name); err != nil {
 			return nil, err
 		}
 	}
@@ -309,18 +314,15 @@ func (r *Renderer) ValidateSchemas(ctx context.Context, resources []Document) (c
 		return 0, err
 	}
 	var result struct {
-		Summary map[string]int `json:"summary"`
+		Summary map[string]*int `json:"summary"`
 	}
 	if json.Unmarshal(raw, &result) != nil {
 		return 0, errors.New("invalid manifest schema response")
 	}
-	for _, name := range []string{"valid", "invalid", "errors", "skipped"} {
-		if _, ok := result.Summary[name]; !ok {
-			return 0, errors.New("incomplete manifest schema response")
+	for name, want := range map[string]int{"valid": len(resources), "invalid": 0, "errors": 0, "skipped": 0} {
+		if count := result.Summary[name]; count == nil || *count != want {
+			return 0, fmt.Errorf("manifest schema validation incomplete for %d resources", len(resources))
 		}
-	}
-	if result.Summary["valid"] != len(resources) || result.Summary["invalid"] != 0 || result.Summary["errors"] != 0 || result.Summary["skipped"] != 0 {
-		return 0, fmt.Errorf("manifest schema validation incomplete for %d resources", len(resources))
 	}
 	return len(resources), nil
 }

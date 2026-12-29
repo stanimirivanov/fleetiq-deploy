@@ -4,6 +4,8 @@ import (
 	"errors"
 	"reflect"
 	"regexp"
+
+	manifestdata "github.com/stanimirivanov/fleetiq-deploy"
 )
 
 var digestImage = regexp.MustCompile(`^[a-z0-9.-]+(?::[0-9]+)?/[a-z0-9._/-]+(?::[a-zA-Z0-9][a-zA-Z0-9._-]*)?@sha256:[a-f0-9]{64}$`)
@@ -28,10 +30,14 @@ func falseOrAbsent(v any) bool { return v == nil || v == false }
 // Scoped database and projection workloads have separate role and token
 // contracts and are excluded from this particular preview-state policy.
 func BaseWorkloadPolicy(resource Document, state PreviewState, qualifiedEdge string) error {
+	return workloadPolicy(resource, state, qualifiedEdge, nil)
+}
+
+func workloadPolicy(resource Document, state PreviewState, qualifiedEdge string, backend Document) error {
 	meta := object(resource["metadata"])
 	spec := object(resource["spec"])
 	replicas := 1
-	if state.Nonlocal {
+	if state.Nonlocal && backend == nil {
 		replicas = 2
 	}
 	if state.Maintenance {
@@ -52,14 +58,22 @@ func BaseWorkloadPolicy(resource Document, state PreviewState, qualifiedEdge str
 		return errors.New("unreviewed sidecar or writer")
 	}
 	container := object(containers[0])
+	name := "fleetiq-" + text(container["name"])
+	labels := object(object(spec["template"])["metadata"])["labels"]
+	if meta["name"] != name || !reflect.DeepEqual(spec["selector"], Document{"matchLabels": appLabels(name)}) || !reflect.DeepEqual(labels, Document{"app.kubernetes.io/name": name, "app.kubernetes.io/part-of": "fleetiq"}) {
+		return errors.New("deployment, selector and Pod role must agree")
+	}
 	if !digestImage.MatchString(text(container["image"])) || container["command"] != nil || container["envFrom"] != nil || container["lifecycle"] != nil || !reflect.DeepEqual(container["securityContext"], restrictedContainer) {
 		return errors.New("unreviewed container image, entry point or security context")
 	}
-	if !reflect.DeepEqual(container["ports"], []any{Document{"name": "http", "containerPort": 8080, "protocol": "TCP"}}) {
-		return errors.New("unreviewed application container ports")
-	}
 	if err := ResourcePolicy(object(container["resources"])); err != nil {
 		return err
+	}
+	if backend != nil {
+		return analyticsContainer(pod, container, backend)
+	}
+	if !reflect.DeepEqual(container["ports"], []any{Document{"name": "http", "containerPort": 8080, "protocol": "TCP"}}) {
+		return errors.New("unreviewed application container ports")
 	}
 	volumes := list(pod["volumes"])
 	for _, value := range volumes {
@@ -160,6 +174,84 @@ func backendPolicy(container Document, env map[string]Document, volumes []any, s
 		}
 		if !reflect.DeepEqual(object(container[kind])["httpGet"], Document{"path": path, "port": "http"}) {
 			return errors.New("unreviewed backend health probe")
+		}
+	}
+	return nil
+}
+
+func appLabels(name string) Document {
+	return Document{"app.kubernetes.io/name": name}
+}
+
+// AnalyticsWorkloadPolicy binds optional preview workers to the backend in
+// the same render. Nonlocal previews still use one of each worker.
+func AnalyticsWorkloadPolicy(resource, backend Document, state PreviewState) error {
+	if !state.Analytics || object(backend["metadata"])["name"] != "fleetiq-backend" {
+		return errors.New("analytics requires the selected backend")
+	}
+	return workloadPolicy(resource, state, "", backend)
+}
+
+func analyticsContainer(pod, container, backend Document) error {
+	base := object(object(object(backend["spec"])["template"])["spec"])
+	if !reflect.DeepEqual(pod["imagePullSecrets"], base["imagePullSecrets"]) {
+		return errors.New("analytics pull references differ from backend")
+	}
+	role := text(container["name"])
+	switch role {
+	case "alertmanager":
+		return alertmanagerPolicy(pod, container)
+	case "analytics-worker", "notification-worker":
+	default:
+		return errors.New("unexpected analytics role")
+	}
+	server := named(list(base["containers"]), "backend")
+	db := named(list(server["env"]), "DATABASE_URL")
+	trust := named(list(base["volumes"]), "database-trust")
+	if !secretReference(db) || trust == nil {
+		return errors.New("missing backend database references")
+	}
+	env := []any{db}
+	if role == "notification-worker" {
+		env = append(env, Document{"name": "FLEETIQ_ALERTMANAGER_URL", "value": "http://fleetiq-alertmanager:9093/api/v2/alerts"})
+	}
+	mounts := []any{Document{"name": "database-trust", "mountPath": "/etc/fleetiq/database", "readOnly": true}, Document{"name": "tmp", "mountPath": "/tmp"}}
+	if container["image"] != server["image"] || !reflect.DeepEqual(container["args"], []any{role}) || !reflect.DeepEqual(container["env"], env) || !reflect.DeepEqual(container["volumeMounts"], mounts) || !reflect.DeepEqual(pod["volumes"], []any{trust, tmpVolume}) {
+		return errors.New("unexpected analytics worker runtime")
+	}
+	for _, field := range []string{"ports", "startupProbe", "readinessProbe", "livenessProbe"} {
+		if container[field] != nil {
+			return errors.New("worker cannot expose an HTTP endpoint")
+		}
+	}
+	return nil
+}
+
+func alertmanagerPolicy(pod, container Document) error {
+	args := []any{"--config.file=/etc/alertmanager/alertmanager.yml", "--storage.path=/alertmanager", "--cluster.listen-address=", "--web.listen-address=0.0.0.0:9093"}
+	ports := []any{Document{"name": "router", "containerPort": 9093, "protocol": "TCP"}}
+	volumes := []any{
+		Document{"name": "configuration", "secret": Document{"secretName": "fleet-alertmanager", "defaultMode": 288}},
+		Document{"name": "router-data", "emptyDir": Document{"sizeLimit": "128Mi"}},
+	}
+	mounts := []any{
+		Document{"name": "configuration", "mountPath": "/etc/alertmanager", "readOnly": true},
+		Document{"name": "router-data", "mountPath": "/alertmanager"},
+	}
+	if container["image"] != manifestdata.AlertmanagerImage() || container["env"] != nil || !reflect.DeepEqual(container["args"], args) || !reflect.DeepEqual(container["ports"], ports) || !reflect.DeepEqual(pod["volumes"], volumes) || !reflect.DeepEqual(container["volumeMounts"], mounts) {
+		return errors.New("unreviewed Alertmanager configuration")
+	}
+	for _, kind := range []string{"startupProbe", "readinessProbe", "livenessProbe"} {
+		path, period := "/-/ready", 5
+		if kind == "livenessProbe" {
+			path, period = "/-/healthy", 10
+		}
+		probe := Document{"httpGet": Document{"path": path, "port": "router"}, "periodSeconds": period, "timeoutSeconds": 3}
+		if kind == "startupProbe" {
+			probe["failureThreshold"] = 24
+		}
+		if !reflect.DeepEqual(container[kind], probe) {
+			return errors.New("unreviewed Alertmanager probe")
 		}
 	}
 	return nil

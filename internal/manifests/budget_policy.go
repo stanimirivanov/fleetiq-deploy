@@ -9,43 +9,58 @@ import (
 	"strings"
 )
 
-var memoryQuantity = regexp.MustCompile(`^[0-9]+(Mi|Gi)$`)
+// Use whole millicores and MiB. Zero denotes an invalid or absent quantity.
+func positive(value any) int64 {
+	s := fmt.Sprint(value)
+	if strings.Trim(s, "0123456789") != "" {
+		return 0
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return n
+}
 
-func parseNumber(value any) float64 {
-	number, err := strconv.ParseFloat(fmt.Sprint(value), 64)
-	if err != nil || math.IsNaN(number) || math.IsInf(number, 0) {
-		return math.NaN()
+var cores = regexp.MustCompile(`^[0-9]+(\.[0-9]{1,3})?$`)
+
+func cpuMilli(value any) int64 {
+	s := fmt.Sprint(value)
+	if whole, ok := strings.CutSuffix(s, "m"); ok {
+		return positive(whole)
 	}
-	return number
-}
-func cpuQuantity(value any) float64 {
-	if s, ok := value.(string); ok && strings.HasSuffix(s, "m") {
-		return parseNumber(strings.TrimSuffix(s, "m")) / 1000
+	if !cores.MatchString(s) {
+		return 0
 	}
-	return parseNumber(value)
+	whole, fraction, _ := strings.Cut(s, ".")
+	return positive(whole + fraction + strings.Repeat("0", 3-len(fraction)))
 }
-func memoryMi(value any) float64 {
+
+func memoryMi(value any) int64 {
 	s := text(value)
-	if !memoryQuantity.MatchString(s) {
-		return math.NaN()
+	if n, ok := strings.CutSuffix(s, "Mi"); ok {
+		return positive(n)
 	}
-	number := parseNumber(s[:len(s)-2])
-	if strings.HasSuffix(s, "Gi") {
-		number *= 1024
+	if n, ok := strings.CutSuffix(s, "Gi"); ok {
+		size := positive(n)
+		if size <= math.MaxInt64/1024 {
+			return size * 1024
+		}
 	}
-	return number
+	return 0
 }
 
-// ResourcePolicy checks positive, bounded CPU and memory requests and limits.
+var quantities = []struct {
+	name  string
+	parse func(any) int64
+	bound int64
+}{{"cpu", cpuMilli, 4000}, {"memory", memoryMi, 8192}}
+
 func ResourcePolicy(resources Document) error {
-	for _, rule := range []struct {
-		name  string
-		parse func(any) float64
-		bound float64
-	}{{"cpu", cpuQuantity, 4}, {"memory", memoryMi, 8192}} {
+	for _, rule := range quantities {
 		request := rule.parse(object(resources["requests"])[rule.name])
 		limit := rule.parse(object(resources["limits"])[rule.name])
-		if !(request > 0 && request <= limit && limit <= rule.bound) {
+		if request == 0 || request > limit || limit > rule.bound {
 			return errors.New("invalid or unbounded resources")
 		}
 	}
@@ -53,7 +68,7 @@ func ResourcePolicy(resources Document) error {
 }
 
 type workloadBudget struct {
-	pods      int
+	pods      int64
 	resources Document
 	storage   any
 }
@@ -77,50 +92,62 @@ func BudgetPolicy(resources []Document) error {
 				quota = object(spec["hard"])
 			case "Cluster":
 				instances, ok := spec["instances"].(int)
-				if !ok || instances < 1 {
+				if !ok || instances < 1 || instances >= math.MaxInt32 {
 					return errors.New("invalid database instance count")
 				}
-				workloads = append(workloads, workloadBudget{pods: instances + 1, resources: object(spec["resources"]), storage: object(spec["storage"])["size"]})
+				workloads = append(workloads, workloadBudget{pods: int64(instances) + 1, resources: object(spec["resources"]), storage: object(spec["storage"])["size"]})
 			case "Deployment":
 				replicas, ok := spec["replicas"].(int)
-				if !ok || replicas < 0 {
+				if !ok || replicas < 0 || replicas >= math.MaxInt32 {
 					return errors.New("invalid workload replica count")
 				}
 				containers := list(object(object(spec["template"])["spec"])["containers"])
 				if len(containers) != 1 {
 					return errors.New("unreviewed container budget")
 				}
-				pods := 0
+				pods := int64(0)
 				if replicas > 0 {
-					pods = replicas + 1
+					pods = int64(replicas) + 1
 				}
 				workloads = append(workloads, workloadBudget{pods: pods, resources: object(object(containers[0])["resources"])})
 			}
 		}
-		for _, quantity := range []struct {
-			name  string
-			parse func(any) float64
-		}{{"cpu", cpuQuantity}, {"memory", memoryMi}} {
+		remainingPods := positive(quota["pods"])
+		if remainingPods == 0 {
+			return errors.New("invalid Pod quota")
+		}
+		for _, workload := range workloads {
+			if err := ResourcePolicy(workload.resources); err != nil {
+				return err
+			}
+			if workload.pods > remainingPods {
+				return errors.New("Pod quota lacks replacement headroom")
+			}
+			remainingPods -= workload.pods
+		}
+		for _, quantity := range quantities {
 			for _, kind := range []string{"requests", "limits"} {
-				allowed := quantity.parse(quota[kind+"."+quantity.name])
-				required := 0.0
-				for _, workload := range workloads {
-					required += float64(workload.pods) * quantity.parse(object(workload.resources[kind])[quantity.name])
+				remaining := quantity.parse(quota[kind+"."+quantity.name])
+				if remaining == 0 {
+					return errors.New("invalid resource quota")
 				}
-				if !(allowed > 0 && required <= allowed) {
-					return errors.New("quota cannot accommodate selected workload/replacement")
+				for _, workload := range workloads {
+					perPod := quantity.parse(object(workload.resources[kind])[quantity.name])
+					// Compare before multiplying so an oversized input cannot wrap the total.
+					if workload.pods > remaining/perPod {
+						return errors.New("quota cannot accommodate selected workload/replacement")
+					}
+					remaining -= workload.pods * perPod
 				}
 			}
 		}
-		pods := 0
-		for _, workload := range workloads {
-			pods += workload.pods
-		}
-		if !(float64(pods) <= parseNumber(quota["pods"])) {
-			return errors.New("Pod quota lacks replacement headroom")
-		}
 		if namespace == "fleetiq-data" {
-			if len(workloads) != 1 || !(float64(workloads[0].pods) <= parseNumber(quota["persistentvolumeclaims"])) || !(float64(workloads[0].pods)*memoryMi(workloads[0].storage) <= memoryMi(quota["requests.storage"])) {
+			if len(workloads) != 1 {
+				return errors.New("expected one database workload")
+			}
+			db := workloads[0]
+			size := memoryMi(db.storage)
+			if size == 0 || db.pods > positive(quota["persistentvolumeclaims"]) || db.pods > memoryMi(quota["requests.storage"])/size {
 				return errors.New("storage quota lacks replacement headroom")
 			}
 		}

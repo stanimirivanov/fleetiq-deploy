@@ -2,93 +2,82 @@ package manifests
 
 import (
 	"errors"
-	"net/netip"
 	"reflect"
-	"strings"
 )
 
 func object(value any) Document { item, _ := value.(Document); return item }
 func list(value any) []any      { items, _ := value.([]any); return items }
 func text(value any) string     { s, _ := value.(string); return s }
 
-// NetworkPolicy checks the base runtime and data namespace policies. The
-// analytics, projection and scoped-operation policies have their own additional
-// exact route constraints and must be checked at their respective boundaries.
-func NetworkPolicy(resource Document, providerLocal bool) error {
-	meta := object(resource["metadata"])
-	name := text(meta["name"])
-	spec := object(resource["spec"])
-	if !reflect.DeepEqual(spec["policyTypes"], []any{"Ingress", "Egress"}) {
-		return errors.New("network policy must select both directions")
+func peer(namespace string, labels Document) Document {
+	p := Document{"podSelector": Document{"matchLabels": labels}}
+	if namespace != "" {
+		p["namespaceSelector"] = Document{"matchLabels": Document{"kubernetes.io/metadata.name": namespace}}
 	}
-	if strings.HasSuffix(name, "-default-deny") {
-		if !reflect.DeepEqual(spec["podSelector"], Document{}) || spec["ingress"] != nil || spec["egress"] != nil {
-			return errors.New("default deny must not allow traffic")
-		}
-		return nil
-	}
-	if len(object(object(spec["podSelector"])["matchLabels"])) == 0 {
-		return errors.New("network policy requires a scoped Pod selector")
-	}
-	for _, direction := range []string{"ingress", "egress"} {
-		rules := list(spec[direction])
-		if providerLocal && name == "fleetiq-edge" && direction == "ingress" {
-			if !reflect.DeepEqual(spec[direction], []any{}) {
-				return errors.New("Cilium edge ingress must not retain a gateway Pod allow")
-			}
-			continue
-		}
-		if len(rules) == 0 {
-			return errors.New("explicit network directions required")
-		}
-		for _, value := range rules {
-			rule := object(value)
-			ports := list(rule["ports"])
-			if len(ports) == 0 {
-				return errors.New("all-port allows refused")
-			}
-			for _, value := range ports {
-				port := object(value)
-				number, ok := port["port"].(int)
-				if !ok || number < 1 || number > 65535 || port["endPort"] != nil || port["protocol"] != "TCP" && port["protocol"] != "UDP" {
-					return errors.New("invalid or ranged network port")
-				}
-			}
-			peerKey := "to"
-			if direction == "ingress" {
-				peerKey = "from"
-			}
-			peers := list(rule[peerKey])
-			if len(peers) == 0 {
-				return errors.New("all-peer allows refused")
-			}
-			for _, value := range peers {
-				if err := networkPeer(object(value), direction); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	return nil
+	return p
 }
 
-func networkPeer(peer Document, direction string) error {
-	if block := object(peer["ipBlock"]); block != nil {
-		prefix, err := netip.ParsePrefix(text(block["cidr"]))
-		if err != nil || !prefix.Addr().Is4() || prefix.Bits() < 16 || direction != "egress" || block["except"] != nil || peer["namespaceSelector"] != nil || peer["podSelector"] != nil {
-			return errors.New("invalid or broad network CIDR")
+func tcp(port int) Document                       { return Document{"protocol": "TCP", "port": port} }
+func outbound(to Document, ports ...any) Document { return Document{"to": []any{to}, "ports": ports} }
+func inbound(from Document, ports ...any) Document {
+	return Document{"from": []any{from}, "ports": ports}
+}
+func address(cidr string) Document { return Document{"ipBlock": Document{"cidr": cidr}} }
+
+// NetworkPolicy checks the entire route set for each preview identity. The
+// inventory independently requires both ends of every selected workload route.
+func NetworkPolicy(resource Document, providerLocal bool) error {
+	name := text(object(resource["metadata"])["name"])
+	cluster := Document{"cnpg.io/cluster": "fleetiq-db"}
+	database := outbound(peer("fleetiq-data", cluster), tcp(5432))
+	dns := outbound(peer("kube-system", Document{"k8s-app": "kube-dns"}), Document{"protocol": "UDP", "port": 53}, tcp(53))
+	labels := appLabels(name)
+	ingress, egress := []any{}, []any{}
+	switch name {
+	case "fleetiq-default-deny", "fleetiq-db-default-deny":
+		labels = nil
+	case "fleetiq-edge":
+		if !providerLocal {
+			ingress = append(ingress, inbound(peer("gateway-system", appLabels("fleet-gateway")), tcp(8080)))
 		}
-		return nil
-	}
-	pod := object(peer["podSelector"])
-	if len(object(pod["matchLabels"])) == 0 || pod["matchExpressions"] != nil {
-		return errors.New("Pod-scoped peer required")
-	}
-	if ns := object(peer["namespaceSelector"]); ns != nil {
-		labels := object(ns["matchLabels"])
-		if _, ok := labels["kubernetes.io/metadata.name"]; !ok || len(labels) != 1 {
-			return errors.New("unregistered namespace peer selector")
+		egress = []any{outbound(peer("", appLabels("fleetiq-backend")), tcp(8080)), dns}
+	case "fleetiq-backend":
+		port := 443
+		if providerLocal {
+			port = 19443
 		}
+		ingress = []any{inbound(peer("", appLabels("fleetiq-edge")), tcp(8080))}
+		egress = []any{database, dns, outbound(address("203.0.113.10/32"), tcp(port))}
+	case "fleetiq-db-instances":
+		labels = cluster
+		ingress = []any{
+			inbound(peer("fleetiq-local", appLabels("fleetiq-backend")), tcp(5432)),
+			inbound(peer("", cluster), tcp(5432), tcp(8000)),
+			inbound(peer("cnpg-system", appLabels("cloudnative-pg")), tcp(8000)),
+		}
+		egress = []any{outbound(peer("", cluster), tcp(5432), tcp(8000)), dns, outbound(address("192.0.2.1/32"), tcp(443))}
+	case "fleetiq-db-analytics":
+		labels = cluster
+		ingress = []any{Document{"from": []any{peer("fleetiq-local", appLabels("fleetiq-analytics-worker")), peer("fleetiq-local", appLabels("fleetiq-notification-worker"))}, "ports": []any{tcp(5432)}}}
+	case "fleetiq-analytics-worker", "fleetiq-notification-worker":
+		egress = []any{dns, database}
+		if name == "fleetiq-notification-worker" {
+			egress = append(egress, outbound(peer("", appLabels("fleetiq-alertmanager")), tcp(9093)))
+		}
+	case "fleetiq-alertmanager":
+		ingress = []any{inbound(peer("", appLabels("fleetiq-notification-worker")), tcp(9093))}
+		egress = []any{dns, outbound(address("192.0.2.10/32"), tcp(443))}
+	default:
+		return errors.New("unregistered preview network policy")
+	}
+	expected := Document{"podSelector": Document{}, "policyTypes": []any{"Ingress", "Egress"}}
+	if labels != nil {
+		expected["podSelector"] = Document{"matchLabels": labels}
+		expected["ingress"] = ingress
+		expected["egress"] = egress
+	}
+	if !reflect.DeepEqual(resource["spec"], expected) {
+		return errors.New("unexpected preview network routes for " + name)
 	}
 	return nil
 }

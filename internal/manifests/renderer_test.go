@@ -102,7 +102,8 @@ func TestPreviewMatrixRunsRealToolGrammarAgainstStagedData(t *testing.T) {
 	}
 }
 
-func TestUnregisteredCompositionRefusesBeforeNativeExecution(t *testing.T) {
+func reviewedFiles(t *testing.T) fstest.MapFS {
+	t.Helper()
 	var files fstest.MapFS = map[string]*fstest.MapFile{}
 	err := fs.WalkDir(data.Reviewed(), ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -121,6 +122,10 @@ func TestUnregisteredCompositionRefusesBeforeNativeExecution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return files
+}
+func TestUnregisteredCompositionRefusesBeforeNativeExecution(t *testing.T) {
+	files := reviewedFiles(t)
 	files["environments/local-preview/kustomization.yaml"].Data = []byte("apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources: [https://invalid.invalid/base]\n")
 	tools := &renderTools{t: t}
 	renderer := manifests.NewRenderer(tools, files, "1.35.0")
@@ -134,7 +139,7 @@ func TestSchemaSummaryRefusesSkippedOrLostResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, summary := range []string{`{"summary":{"valid":1,"invalid":0,"errors":0,"skipped":1}}`, `{"summary":{"valid":0,"invalid":0,"errors":0,"skipped":0}}`, `{"summary":{"valid":1}}`} {
+	for _, summary := range []string{`{"summary":{"valid":1,"invalid":null,"errors":0,"skipped":0}}`, `{"summary":{"valid":1,"invalid":1,"invalid":0,"errors":0,"skipped":0}}`, `{"summary":{"valid":1,"invalid":0,"errors":0,"skipped":1}}`, `{"summary":{"valid":0,"invalid":0,"errors":0,"skipped":0}}`, `{"summary":{"valid":1}}`} {
 		tools := &renderTools{t: t, schemaResponse: summary}
 		renderer := manifests.NewRenderer(tools, data.Reviewed(), "1.35.0")
 		if _, err := renderer.ValidateSchemas(context.Background(), docs); err == nil {
@@ -153,28 +158,40 @@ func TestPreviewBundleExcludesScriptedProjectionTemplate(t *testing.T) {
 	if _, err := fs.Stat(data.Reviewed(), "charts/fleetiq-runtime/templates/projection-reader.yaml"); !os.IsNotExist(err) {
 		t.Fatal("scripted projection template was embedded")
 	}
-	files := fstest.MapFS{}
-	err := fs.WalkDir(data.Reviewed(), ".", func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return nil
-		}
-		raw, err := fs.ReadFile(data.Reviewed(), path)
-		if err != nil {
-			return err
-		}
-		files[path] = &fstest.MapFile{Data: raw}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	files := reviewedFiles(t)
 	files["environments/local-preview/runtime.yaml"].Data = append(files["environments/local-preview/runtime.yaml"].Data, []byte("\nprojectionReader: {phase: pod}\n")...)
 	tools := &renderTools{t: t}
 	renderer := manifests.NewRenderer(tools, files, "1.35.0")
 	if _, err := renderer.RenderPreview(context.Background(), manifests.PreviewState{}); err == nil || len(tools.calls) != 0 {
 		t.Fatal("unported scripted projection selection reached a renderer")
+	}
+}
+
+func TestOnlyReviewedPreviewStatesReachTools(t *testing.T) {
+	for _, state := range []manifests.PreviewState{
+		{Analytics: true, ProviderLocal: true},
+		{Analytics: true, Maintenance: true, Nonlocal: true},
+		{Nonlocal: true, ProviderLocal: true},
+	} {
+		tools := &renderTools{t: t}
+		renderer := manifests.NewRenderer(tools, data.Reviewed(), "1.35.0")
+		if _, err := renderer.RenderPreview(t.Context(), state); err == nil || len(tools.calls) != 0 {
+			t.Errorf("unregistered state reached tools: %+v", state)
+		}
+		if err := manifests.PreviewInventory(previewIdentities(basePreviewIdentities+"\n"+analyticsIdentities), state); err == nil {
+			t.Errorf("unregistered inventory accepted: %+v", state)
+		}
+	}
+}
+
+func TestChartReferencesCheckedBeforeRendering(t *testing.T) {
+	for _, chart := range []string{"runtime", "data"} {
+		files := reviewedFiles(t)
+		files["charts/fleetiq-"+chart+"/values.schema.json"].Data = []byte(`{"properties":{"nested":{"$ref":"https://invalid.invalid/schema"}}}`)
+		tools := &renderTools{t: t}
+		renderer := manifests.NewRenderer(tools, files, "1.35.0")
+		if _, err := renderer.RenderPreview(t.Context(), manifests.PreviewState{}); err == nil || len(tools.calls) != 0 {
+			t.Errorf("%s external schema reached renderer", chart)
+		}
 	}
 }

@@ -102,7 +102,7 @@ func TestVerifiedToolSessionUsesPrivateCopies(t *testing.T) {
 }
 
 func TestSchemaRefusalPrecedesEveryNativeCommand(t *testing.T) {
-	for _, schema := range []string{`{"properties":{"a":{"$ref":"https://invalid.invalid/schema"}}}`, `{"$ref":false}`, `{"$ref":"../external.json"}`, `{"type":`} {
+	for _, schema := range []string{`{"$ref":"https://invalid.invalid","$ref":"#"}`, `{"properties":{"a":{"$ref":"https://invalid.invalid/schema"}}}`, `{"$ref":false}`, `{"$ref":"../external.json"}`, `{"type":`} {
 		lock, input := reviewedFixture(t)
 		input["schemas/ciliumnetworkpolicy_v2.json"] = schema
 		called := false

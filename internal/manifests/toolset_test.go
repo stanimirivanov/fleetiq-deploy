@@ -68,3 +68,10 @@ func TestLockRefusesUnregisteredInputs(t *testing.T) {
 		})
 	}
 }
+
+func TestLockRefusesDuplicateKeys(t *testing.T) {
+	raw := `{"format":"unexpected",` + manifestlock.Reviewed()[1:]
+	if _, err := manifests.ParseLock([]byte(raw)); err == nil {
+		t.Fatal("ambiguous lock admitted")
+	}
+}

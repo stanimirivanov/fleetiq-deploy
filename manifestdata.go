@@ -3,7 +3,10 @@
 // embed the retired deployment helpers.
 package manifestdata
 
-import "embed"
+import (
+	"embed"
+	"encoding/json/v2"
+)
 
 //go:embed charts/fleetiq-runtime/Chart.yaml charts/fleetiq-runtime/values.yaml charts/fleetiq-runtime/values.schema.json charts/fleetiq-runtime/qualified-edge.json
 //go:embed charts/fleetiq-runtime/templates/_helpers.tpl charts/fleetiq-runtime/templates/analytics-network.yaml charts/fleetiq-runtime/templates/analytics.yaml charts/fleetiq-runtime/templates/cilium-ingress.yaml charts/fleetiq-runtime/templates/gateway.yaml charts/fleetiq-runtime/templates/network.yaml charts/fleetiq-runtime/templates/rebuild-current-observer-network.yaml charts/fleetiq-runtime/templates/workloads.yaml
@@ -12,3 +15,19 @@ import "embed"
 var reviewed embed.FS
 
 func Reviewed() embed.FS { return reviewed }
+
+//go:embed local/artifacts.lock.json
+var artifacts string
+
+// AlertmanagerImage reads the existing product lock independently of chart defaults.
+func AlertmanagerImage() string {
+	var lock struct {
+		Images struct {
+			Alertmanager string `json:"alertmanager"`
+		} `json:"images"`
+	}
+	if json.Unmarshal([]byte(artifacts), &lock) != nil {
+		return ""
+	}
+	return lock.Images.Alertmanager
+}

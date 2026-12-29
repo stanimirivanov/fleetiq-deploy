@@ -13,7 +13,9 @@ metadata: {name: fleetiq-edge, namespace: fleetiq-local}
 spec:
   replicas: 1
   strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector: {matchLabels: {app.kubernetes.io/name: fleetiq-edge}}
   template:
+    metadata: {labels: {app.kubernetes.io/name: fleetiq-edge, app.kubernetes.io/part-of: fleetiq}}
     spec:
       serviceAccountName: fleetiq-edge
       automountServiceAccountToken: false
@@ -48,6 +50,9 @@ func TestWorkloadPolicyRefusesSecurityAndEntryPointDrift(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ name, old, new string }{
+		{"role substitution", "name: edge", "name: backend"},
+		{"wrong selector", "name: fleetiq-edge}}", "name: fleetiq-backend}}"},
+		{"wrong pod labels", "name: fleetiq-edge, app", "name: fleetiq-backend, app"},
 		{"privilege escalation", "allowPrivilegeEscalation: false", "allowPrivilegeEscalation: true"},
 		{"host path", "emptyDir: {medium: Memory, sizeLimit: 64Mi}", "hostPath: {path: /etc}"},
 		{"token mount", "automountServiceAccountToken: false", "automountServiceAccountToken: true"},
@@ -78,7 +83,9 @@ metadata: {name: fleetiq-backend, namespace: fleetiq-local}
 spec:
   replicas: 1
   strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector: {matchLabels: {app.kubernetes.io/name: fleetiq-backend}}
   template:
+    metadata: {labels: {app.kubernetes.io/name: fleetiq-backend, app.kubernetes.io/part-of: fleetiq}}
     spec:
       serviceAccountName: fleetiq-backend
       automountServiceAccountToken: false
@@ -136,5 +143,112 @@ func TestBackendWorkloadRequiresCheckedSchemaAndSecretReferences(t *testing.T) {
 				t.Fatal("weakened backend workload accepted")
 			}
 		})
+	}
+}
+
+func TestDeploymentCannotAssumeAnotherRole(t *testing.T) {
+	raw := strings.ReplaceAll(edgeWorkload, "fleetiq-edge", "fleetiq-backend")
+	docs, err := manifests.Documents([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifests.BaseWorkloadPolicy(docs[0], manifests.PreviewState{}, "") == nil {
+		t.Fatal("edge container accepted as backend")
+	}
+}
+
+func TestAnalyticsWorkerMatchesBackendAndPhase(t *testing.T) {
+	backend, err := manifests.Documents([]byte(backendWorkload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const worker = `kind: Deployment
+metadata: {name: fleetiq-analytics-worker}
+spec:
+  replicas: 1
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector: {matchLabels: {app.kubernetes.io/name: fleetiq-analytics-worker}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: fleetiq-analytics-worker, app.kubernetes.io/part-of: fleetiq}}
+    spec:
+      serviceAccountName: fleetiq-analytics-worker
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: analytics-worker
+          image: registry.invalid/fleetiq-backend@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 250m, memory: 128Mi}}
+          args: [analytics-worker]
+          env:
+            - {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: db-login, key: url}}}
+          volumeMounts:
+            - {name: database-trust, mountPath: /etc/fleetiq/database, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: database-trust, configMap: {name: db-ca, items: [{key: ca.crt, path: ca.crt}]}}
+        - {name: tmp, emptyDir: {medium: Memory, sizeLimit: 64Mi}}
+`
+	for _, tc := range []struct {
+		from, to           string
+		maintenance, valid bool
+	}{
+		{"", "", false, true}, {"replicas: 1", "replicas: 0", true, true}, {"", "", true, false},
+		{"db-login", "wrong", false, false}, {"db-ca", "wrong", false, false}, {"fleetiq-backend", "other", false, false},
+		{"[analytics-worker]", "[serve]", false, false}, {"args:", "ports: []\n          args:", false, false},
+	} {
+		docs, err := manifests.Documents([]byte(strings.Replace(worker, tc.from, tc.to, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		state := manifests.PreviewState{Analytics: true, Maintenance: tc.maintenance}
+		if err := manifests.AnalyticsWorkloadPolicy(docs[0], backend[0], state); (err == nil) != tc.valid {
+			t.Errorf("%+v: %v", tc, err)
+		}
+	}
+	notification := strings.ReplaceAll(worker, "analytics-worker", "notification-worker")
+	notification = strings.Replace(notification, "          volumeMounts:", "            - {name: FLEETIQ_ALERTMANAGER_URL, value: http://fleetiq-alertmanager:9093/api/v2/alerts}\n          volumeMounts:", 1)
+	for _, port := range []string{"9093", "8080"} {
+		docs, err := manifests.Documents([]byte(strings.Replace(notification, "9093", port, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := manifests.AnalyticsWorkloadPolicy(docs[0], backend[0], manifests.PreviewState{Analytics: true, Nonlocal: true}); (err == nil) != (port == "9093") {
+			t.Errorf("notification port %s: %v", port, err)
+		}
+	}
+}
+
+func TestAlertmanagerPreview(t *testing.T) {
+	backend, err := manifests.Documents([]byte(backendWorkload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const settings = `          args: [--config.file=/etc/alertmanager/alertmanager.yml, --storage.path=/alertmanager, '--cluster.listen-address=', --web.listen-address=0.0.0.0:9093]
+          ports: [{name: router, containerPort: 9093, protocol: TCP}]
+          startupProbe: {httpGet: {path: /-/ready, port: router}, periodSeconds: 5, timeoutSeconds: 3, failureThreshold: 24}
+          readinessProbe: {httpGet: {path: /-/ready, port: router}, periodSeconds: 5, timeoutSeconds: 3}
+          livenessProbe: {httpGet: {path: /-/healthy, port: router}, periodSeconds: 10, timeoutSeconds: 3}
+          volumeMounts:
+            - {name: configuration, mountPath: /etc/alertmanager, readOnly: true}
+            - {name: router-data, mountPath: /alertmanager}
+      volumes:
+        - {name: configuration, secret: {secretName: fleet-alertmanager, defaultMode: 288}}
+        - {name: router-data, emptyDir: {sizeLimit: 128Mi}}
+`
+	prefix, _, _ := strings.Cut(edgeWorkload, "          ports:")
+	raw := strings.NewReplacer("edge", "alertmanager", "registry.invalid/fleetiq-edge@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "prom/alertmanager:v0.34.2@sha256:39d8bb3966c694a124428a3a88fbcffd40bd069129ecd47c059f8a3f17c55f3b").Replace(prefix)
+	raw += "          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 250m, memory: 128Mi}}\n" + settings
+	for _, tc := range []struct{ from, to string }{
+		{"", ""}, {"fleet-alertmanager", "other"}, {"39d8bb", "99d8bb"}, {"9093", "9999"}, {"healthy", "ready"}, {"sizeLimit: 128Mi", "sizeLimit: 1Gi"},
+	} {
+		docs, err := manifests.Documents([]byte(strings.Replace(raw, tc.from, tc.to, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := manifests.AnalyticsWorkloadPolicy(docs[0], backend[0], manifests.PreviewState{Analytics: true}); (err == nil) != (tc.from == "") {
+			t.Errorf("%+v: %v", tc, err)
+		}
 	}
 }
