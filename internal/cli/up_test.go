@@ -84,6 +84,7 @@ func installedUp(t *testing.T, root, bin string) {
 		t.Fatal("secret in recipe")
 	}
 	run(1, "up", "--execute", plan)
+	run(1, "trust")
 	if !strings.Contains(run(1, "restart"), "up unresolved") {
 		t.Fatal("restart not fenced")
 	}
@@ -100,19 +101,22 @@ func installedUp(t *testing.T, root, bin string) {
 	if read("started") != "up" || read(".local/instances/.init-123456/canary") != "retained" {
 		t.Fatal("replay or changed staging")
 	}
+	write(dir+"database-password", strings.Repeat("a", 64))
+	run(1, "up", "--recover", plan)
 	// Preserve the interrupted fixture and exercise a separate clean start.
 	must(os.Rename(root+"/"+dir, root+"/previous"))
 	must(os.Rename(root+"/started", root+"/previous/started"))
 	must(os.Remove(root + "/lost"))
 	run(0, "init", "--execute", token(run(0, "init")))
-	write(dir+"config.json", config)
 	write(dir+"oidc-client-secret", "synthetic-private")
+	edge := newEdge(t)
+	config = strings.Replace(config, "58443", edge.port, 1)
+	write(dir+"config.json", config)
 	fresh := token(run(0, "up"))
 	run(1, "up", "--execute", plan)
 	run(0, "up", "--execute", fresh)
 	run(0, "up", "--recover", fresh)
-	write(dir+"database-password", strings.Repeat("a", 64))
-	run(1, "up", "--recover", fresh)
+	installedTrust(t, edge, root, bin, run)
 	if read("started") != "up" {
 		t.Fatal("unexpected clean dispatch count")
 	}

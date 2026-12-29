@@ -116,3 +116,18 @@ the exact healthy inventory under that assumption. It cannot establish
 causation. A completed receipt also binds resource identities and starts.
 Keep restart blocked during uncertainty. No pull, rebuild, recreation,
 CA export, trust change, live qualification or retirement follows.
+
+## Addendum · offline public CA export under #123
+
+[Installed trust](../operations/local-installation.md#installed-public-ca-export-candidate)
+shares first up's locks and completed selection. The startup snapshot
+already binds the edge ID. Pass that exact ID to Docker without changing
+the serialized snapshot. Accept one bounded public certificate from the
+fixed Caddy path. Require canonical PEM and a self-signed CA for export
+and restart. Use the certificate DER fingerprint for operator comparison.
+
+The private create-once file is the only persistent effect. Recovery reads
+it under the instance lock and repeats authenticated readiness against the
+same startup. This assumes exclusive custody and covers lost replies.
+It grants no host trust, browser or login evidence. Preserve both callers
+and the existing live acceptance gate.

@@ -262,13 +262,21 @@ func validIssuerPort(u *url.URL) bool {
 	return e == nil && port > 0
 }
 
-func healthy(ctx context.Context, port string, ca []byte) bool {
-	block, rest := pem.Decode(ca)
-	if block == nil || block.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) != 0 {
-		return false
+func publicCA(ca []byte) (*x509.Certificate, error) {
+	block, _ := pem.Decode(ca)
+	if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) != 0 || !bytes.Equal(ca, pem.EncodeToMemory(block)) {
+		return nil, refused
 	}
 	cert, e := x509.ParseCertificate(block.Bytes)
-	if e != nil || !cert.IsCA || cert.CheckSignatureFrom(cert) != nil {
+	if e != nil || !cert.IsCA || !bytes.Equal(cert.RawIssuer, cert.RawSubject) || cert.CheckSignatureFrom(cert) != nil {
+		return nil, refused
+	}
+	return cert, nil
+}
+
+func healthy(ctx context.Context, port string, ca []byte) bool {
+	cert, e := publicCA(ca)
+	if e != nil {
 		return false
 	}
 	pool := x509.NewCertPool()

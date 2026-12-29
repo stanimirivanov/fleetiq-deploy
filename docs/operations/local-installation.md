@@ -198,6 +198,38 @@ execution, clear intent or switch callers. Preview adds one step to the
 dispatcher path, with an additional observation on interruption. FleetIQ
 #123 and #125 retain both callers pending live parity and operator trials.
 
+### Installed public CA export candidate
+
+Use the same synthetic check and live authorization boundary as first up.
+After a completed or recovered first up, before any restart, keep the same
+inputs and exclusive control of the checkout,
+engine and instance. Leave the export destination absent.
+
+```bash
+fleetiq-deploy local trust development
+fleetiq-deploy local trust development --execute DIGEST
+```
+
+Preview reads the owned edge's public certificate and verifies a 204 from
+`/health/ready` over loopback HTTPS for `localhost` with that root alone.
+Check the project, owner, context, socket, daemon, container ID, port,
+destination and SHA-256 certificate fingerprint against independent
+expectations. Only then substitute the final preview field for DIGEST.
+Execution repeats verification and creates
+`.local/instances/development/root-ca.crt` once. Expect the same fingerprint
+and `Host trust unchanged`. Review the exported certificate independently.
+Any OS or browser import requires a separate explicit decision.
+
+If the reply is lost, use `fleetiq-deploy local trust development --recover DIGEST`
+before restart. It verifies the original startup, HTTPS and existing bytes
+without writing. It cannot prove who created the file. On missing or
+changed evidence stop and preserve state for FleetIQ maintainers. Never
+overwrite the destination or fall back to the dispatcher. After success
+the [installed restart](#base-restart-and-interruption) can use this CA.
+Preview adds one step and recovery adds one observation if interrupted.
+FleetIQ #123 and #125 retain the dispatcher and qualification callers until
+authorized live parity and second-operator trials.
+
 ## Start, trust and bootstrap
 
 ```bash

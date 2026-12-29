@@ -15,6 +15,13 @@ func main() {
 		compose(a)
 		return
 	}
+	if slices.Equal(a, []string{"--host", "unix:///fixture.sock", "cp", ids[2] + ":/data/caddy/pki/authorities/local/root.crt", "-"}) {
+		b, e := os.ReadFile("public.tar")
+		must(e)
+		_, e = os.Stdout.Write(b)
+		must(e)
+		return
+	}
 	if len(a) > 3 && lifecycle(a[2:]) {
 		return
 	}
@@ -199,7 +206,11 @@ func lifecycle(a []string) bool {
 		if exists("unhealthy") {
 			health = "starting"
 		}
-		o["State"] = map[string]any{"Running": true, "StartedAt": "2026-01-02T03:04:05Z", "Health": map[string]string{"Status": health}}
+		start := "2026-01-02T03:04:05Z"
+		if exists("restarted") {
+			start = "2026-01-03T03:04:05Z"
+		}
+		o["State"] = map[string]any{"Running": true, "StartedAt": start, "Health": map[string]string{"Status": health}}
 		ref := vars["FLEETIQ_"+strings.ToUpper(name)+"_IMAGE"]
 		o["Image"] = ref
 		nets := map[string]any{}
@@ -246,7 +257,7 @@ func lifecycle(a []string) bool {
 			if exists("exposed") {
 				ip = "0.0.0.0"
 			}
-			ports["8443/tcp"] = []map[string]string{{"HostIp": ip, "HostPort": "58443"}}
+			ports["8443/tcp"] = []map[string]string{{"HostIp": ip, "HostPort": vars["FLEETIQ_HTTPS_PORT"]}}
 		}
 		o["Mounts"] = mounts
 		o["Config"] = map[string]any{"Labels": l, "Image": ref, "Env": env}
@@ -263,6 +274,8 @@ func compose(a []string) {
 		os.Exit(1)
 	}
 	switch strings.Join(a[6:], " ") {
+	case "restart --no-deps postgres backend edge":
+		must(os.WriteFile("restarted", nil, 0600))
 	case "config --format json":
 		fmt.Println(`{"name":"fleetiq-dev-fresh"}`)
 	case "config --hash *":
