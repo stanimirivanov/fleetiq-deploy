@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -21,6 +22,21 @@ func TestInstalledInputs(t *testing.T) {
 	evidence, err := manifests.CheckCandidate(ctx, os.Getenv("FLEETIQ_MANIFEST_TOOLS"), manifests.AcquireNative, manifests.ExecuteNative)
 	if !errors.Is(err, manifests.ErrIncomplete) || len(evidence.States) != 9 {
 		t.Fatalf("native previews incomplete: %v", err)
+	}
+	if evidence.NetworkSchemas != 27 || evidence.ArgoSchemas != 2 {
+		t.Fatal("missing network and Argo schemas")
+	}
+	if !slices.Equal(evidence.ScopedSchemas, []int{27, 27, 27, 27, 38}) {
+		t.Fatalf("missing scoped grants %v", evidence.ScopedSchemas)
+	}
+	if evidence.WorkflowSchemas != 18 {
+		t.Fatal("missing upgrade, demo or owner workflows")
+	}
+	if evidence.OperationSchemas != 13 {
+		t.Fatalf("missing operation schemas %d", evidence.OperationSchemas)
+	}
+	if len(evidence.DemoData) != 7 || len(evidence.Workers) != 4 {
+		t.Fatal("missing demo phase evidence")
 	}
 	b, err := json.Marshal(evidence)
 	if err != nil {

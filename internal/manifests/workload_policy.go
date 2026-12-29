@@ -30,10 +30,10 @@ func falseOrAbsent(v any) bool { return v == nil || v == false }
 // Scoped database and projection workloads have separate role and token
 // contracts and are excluded from this particular preview-state policy.
 func BaseWorkloadPolicy(resource Document, state PreviewState, qualifiedEdge string) error {
-	return workloadPolicy(resource, state, qualifiedEdge, nil)
+	return workloadPolicy(resource, state, qualifiedEdge, nil, false)
 }
 
-func workloadPolicy(resource Document, state PreviewState, qualifiedEdge string, backend Document) error {
+func workloadPolicy(resource Document, state PreviewState, qualifiedEdge string, backend Document, scoped bool) error {
 	meta := object(resource["metadata"])
 	spec := object(resource["spec"])
 	replicas := 1
@@ -70,7 +70,7 @@ func workloadPolicy(resource Document, state PreviewState, qualifiedEdge string,
 		return err
 	}
 	if backend != nil {
-		return analyticsContainer(pod, container, backend)
+		return analyticsContainer(pod, container, backend, scoped)
 	}
 	if !reflect.DeepEqual(container["ports"], []any{Document{"name": "http", "containerPort": 8080, "protocol": "TCP"}}) {
 		return errors.New("unreviewed application container ports")
@@ -189,10 +189,10 @@ func AnalyticsWorkloadPolicy(resource, backend Document, state PreviewState) err
 	if !state.Analytics || object(backend["metadata"])["name"] != "fleetiq-backend" {
 		return errors.New("analytics requires the selected backend")
 	}
-	return workloadPolicy(resource, state, "", backend)
+	return workloadPolicy(resource, state, "", backend, false)
 }
 
-func analyticsContainer(pod, container, backend Document) error {
+func analyticsContainer(pod, container, backend Document, scoped bool) error {
 	base := object(object(object(backend["spec"])["template"])["spec"])
 	if !reflect.DeepEqual(pod["imagePullSecrets"], base["imagePullSecrets"]) {
 		return errors.New("analytics pull references differ from backend")
@@ -210,6 +210,9 @@ func analyticsContainer(pod, container, backend Document) error {
 	trust := named(list(base["volumes"]), "database-trust")
 	if !secretReference(db) || trust == nil {
 		return errors.New("missing backend database references")
+	}
+	if scoped {
+		db = dbEnv(role)
 	}
 	env := []any{db}
 	if role == "notification-worker" {

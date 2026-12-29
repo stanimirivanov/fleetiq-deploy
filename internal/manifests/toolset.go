@@ -192,6 +192,9 @@ func (s *Toolset) run(ctx context.Context, name string, args []string, dir strin
 		},
 	}
 	bytes, err := s.execute(ctx, call)
+	if err == errRejected {
+		return nil, fmt.Errorf("%s: %w", name, errRejected)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("manifest tool failed: %s", name)
 	}

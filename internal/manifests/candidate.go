@@ -32,10 +32,17 @@ type PreviewMeasurement struct {
 // CandidateEvidence records only the ported offline sensors. It cannot be used
 // as the complete manifest-gate receipt while product checks remain pending.
 type CandidateEvidence struct {
-	Kubernetes string               `json:"kubernetes"`
-	Bootstrap  BootstrapReceipt     `json:"bootstrap"`
-	States     []PreviewMeasurement `json:"states"`
-	Activation string               `json:"activation"`
+	NetworkSchemas   int                  `json:"networkSchemas"`
+	ArgoSchemas      int                  `json:"argoSchemas"`
+	ScopedSchemas    []int                `json:"scopedSchemas"`
+	WorkflowSchemas  int                  `json:"workflowSchemas"`
+	OperationSchemas int                  `json:"operationSchemas"`
+	DemoData         map[string]int       `json:"demoData"`
+	Workers          map[string]int       `json:"minimalDemoWorkers"`
+	Kubernetes       string               `json:"kubernetes"`
+	Bootstrap        BootstrapReceipt     `json:"bootstrap"`
+	States           []PreviewMeasurement `json:"states"`
+	Activation       string               `json:"activation"`
 }
 
 // CheckCandidate runs the available Go qualification path. Missing shared
@@ -99,6 +106,9 @@ func CheckCandidate(ctx context.Context, cache string, acquire AcquireInputs, ex
 			return evidence, err
 		}
 		result.States = append(result.States, PreviewMeasurement{PreviewState: state, Resources: len(resources), Schemas: count})
+	}
+	if err := renderer.checkSpecialists(ctx, &result); err != nil {
+		return evidence, err
 	}
 	return result, ErrIncomplete
 }

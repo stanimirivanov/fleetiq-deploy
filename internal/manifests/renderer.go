@@ -173,6 +173,10 @@ func checkOrdinaryRuntimeInputs(data fs.FS, providerLocal bool) error {
 // reviewed preview states. Its output still requires schema and product policy
 // checks before it can qualify an installation.
 func (r *Renderer) RenderPreview(ctx context.Context, state PreviewState) (resources []Document, err error) {
+	return r.renderPreview(ctx, state, nil)
+}
+
+func (r *Renderer) renderPreview(ctx context.Context, state PreviewState, scoped Document) (resources []Document, err error) {
 	if !slices.Contains(PreviewStates(), state) {
 		return nil, errors.New("unregistered preview state")
 	}
@@ -233,7 +237,13 @@ func (r *Renderer) RenderPreview(ctx context.Context, state PreviewState) (resou
 	if state.Analytics {
 		runtimeValues["analytics"] = map[string]any{"enabled": true, "alertmanager": map[string]any{"configurationSecret": "fleet-alertmanager", "receiverCidrs": []string{"192.0.2.10/32"}}}
 	}
+	if scoped != nil {
+		runtimeValues["workloadDatabase"] = Document{"workloads": scoped["workloads"]}
+	}
 	dataValues := map[string]any{"network": map[string]any{"runtimeNamespace": "fleetiq-local", "analyticsEnabled": state.Analytics}}
+	if scoped != nil {
+		dataValues["workloadDatabase"] = scoped
+	}
 	for _, chart := range []struct {
 		name, namespace, nonlocal string
 		values                    map[string]any

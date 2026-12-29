@@ -10,6 +10,9 @@ import (
 // resource policy. Analytics resources also require their separate exact
 // worker, receiver and database route checks.
 func BasePreviewPolicy(resources []Document, state PreviewState, qualifiedEdge string) error {
+	return previewPolicy(resources, state, qualifiedEdge, false)
+}
+func previewPolicy(resources []Document, state PreviewState, qualifiedEdge string, scoped bool) error {
 	if err := PreviewInventory(resources, state); err != nil {
 		return err
 	}
@@ -43,10 +46,13 @@ func BasePreviewPolicy(resources []Document, state PreviewState, qualifiedEdge s
 				if err := BaseWorkloadPolicy(resource, state, qualifiedEdge); err != nil {
 					return err
 				}
-			} else if err := AnalyticsWorkloadPolicy(resource, backend, state); err != nil {
+			} else if err := workloadPolicy(resource, state, "", backend, scoped); err != nil {
 				return err
 			}
 		case "Cluster":
+			if scoped {
+				continue
+			}
 			if err := BaseDataPolicy(resource, state); err != nil {
 				return err
 			}
