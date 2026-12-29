@@ -23,6 +23,9 @@ func TestInstalledInputs(t *testing.T) {
 	if !errors.Is(err, manifests.ErrIncomplete) || len(evidence.States) != 9 {
 		t.Fatalf("native previews incomplete: %v", err)
 	}
+	if evidence.ProjectionSchemas["authorization"] != 38 || evidence.ProjectionSchemas["reader"] != 8 {
+		t.Fatalf("missing reader checks %v", evidence.ProjectionSchemas)
+	}
 	if evidence.NetworkSchemas != 27 || evidence.ArgoSchemas != 2 {
 		t.Fatal("missing network and Argo schemas")
 	}

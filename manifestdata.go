@@ -35,3 +35,11 @@ func AlertmanagerImage() string {
 	}
 	return lock.Images.Alertmanager
 }
+
+// Projection declarations are staged only for the isolated reader contract.
+// No recovery interpreter or program is bundled with the Go command.
+//
+//go:embed charts/fleetiq-runtime/templates/projection-reader.yaml charts/fleetiq-runtime/projection-reader-publication.json
+var projection embed.FS
+
+func Projection() embed.FS { return projection }

@@ -32,17 +32,18 @@ type PreviewMeasurement struct {
 // CandidateEvidence records only the ported offline sensors. It cannot be used
 // as the complete manifest-gate receipt while product checks remain pending.
 type CandidateEvidence struct {
-	NetworkSchemas   int                  `json:"networkSchemas"`
-	ArgoSchemas      int                  `json:"argoSchemas"`
-	ScopedSchemas    []int                `json:"scopedSchemas"`
-	WorkflowSchemas  int                  `json:"workflowSchemas"`
-	OperationSchemas int                  `json:"operationSchemas"`
-	DemoData         map[string]int       `json:"demoData"`
-	Workers          map[string]int       `json:"minimalDemoWorkers"`
-	Kubernetes       string               `json:"kubernetes"`
-	Bootstrap        BootstrapReceipt     `json:"bootstrap"`
-	States           []PreviewMeasurement `json:"states"`
-	Activation       string               `json:"activation"`
+	ProjectionSchemas map[string]int       `json:"projectionSchemas"`
+	NetworkSchemas    int                  `json:"networkSchemas"`
+	ArgoSchemas       int                  `json:"argoSchemas"`
+	ScopedSchemas     []int                `json:"scopedSchemas"`
+	WorkflowSchemas   int                  `json:"workflowSchemas"`
+	OperationSchemas  int                  `json:"operationSchemas"`
+	DemoData          map[string]int       `json:"demoData"`
+	Workers           map[string]int       `json:"minimalDemoWorkers"`
+	Kubernetes        string               `json:"kubernetes"`
+	Bootstrap         BootstrapReceipt     `json:"bootstrap"`
+	States            []PreviewMeasurement `json:"states"`
+	Activation        string               `json:"activation"`
 }
 
 // CheckCandidate runs the available Go qualification path. Missing shared

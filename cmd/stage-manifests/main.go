@@ -1,4 +1,4 @@
-// Command stage-manifests stages already downloaded public archives and schema
+// Command stage-manifests stages locked public archives and schema
 // sources in a new private directory. The installed verifier never downloads.
 package main
 
@@ -22,7 +22,7 @@ import (
 
 func main() {
 	if len(os.Args) != 3 {
-		fmt.Fprintln(os.Stderr, "usage: stage-manifests SOURCES NEW_CACHE")
+		fmt.Fprintln(os.Stderr, "usage: stage-manifests (SOURCES|--download) NEW_CACHE")
 		os.Exit(2)
 	}
 	if err := stage(os.Args[1], os.Args[2]); err != nil {
@@ -32,6 +32,7 @@ func main() {
 }
 
 type platform struct {
+	URL        string `json:"url"`
 	Executable string `json:"executable"`
 	SHA        string `json:"sha256"`
 	Binary     string `json:"binarySha256"`
@@ -41,6 +42,7 @@ type declaration struct {
 		Platforms map[string]platform `json:"platforms"`
 	} `json:"tools"`
 	Schemas []struct {
+		URL  string `json:"url"`
 		File string `json:"file"`
 		API  string `json:"apiVersion"`
 		SHA  string `json:"sha256"`
@@ -55,7 +57,10 @@ func verified(r io.Reader, limit int64, digest string) ([]byte, error) {
 	}
 	return b, nil
 }
-func source(root *os.Root, name, digest string) ([]byte, error) {
+func source(root *os.Root, name, rawURL, digest string) ([]byte, error) {
+	if root == nil {
+		return fetch(rawURL, digest)
+	}
 	f, err := root.Open(name)
 	if err != nil {
 		return nil, err
@@ -86,11 +91,14 @@ func stage(src, dest string) (err error) {
 	if err = json.Unmarshal([]byte(manifestlock.Reviewed()), &lock); err != nil {
 		return err
 	}
-	root, err := os.OpenRoot(src)
-	if err != nil {
-		return err
+	var root *os.Root
+	if src != "--download" {
+		root, err = os.OpenRoot(src)
+		if err != nil {
+			return err
+		}
+		defer root.Close()
 	}
-	defer root.Close()
 	if err = os.Mkdir(dest, 0700); err != nil {
 		return err
 	}
@@ -107,7 +115,7 @@ func stage(src, dest string) (err error) {
 		if filepath.Base(name) != name || p.Executable == "" {
 			return errors.New("invalid tool")
 		}
-		b, err := source(root, name, p.SHA)
+		b, err := source(root, name, p.URL, p.SHA)
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
@@ -123,7 +131,7 @@ func stage(src, dest string) (err error) {
 		if filepath.Base(s.File) != s.File {
 			return errors.New("invalid schema")
 		}
-		b, err := source(root, s.File, cmp.Or(s.CRD, s.SHA))
+		b, err := source(root, s.File, s.URL, cmp.Or(s.CRD, s.SHA))
 		if err != nil {
 			return fmt.Errorf("%s: %w", s.File, err)
 		}

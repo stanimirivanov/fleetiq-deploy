@@ -66,6 +66,9 @@ func (r *Renderer) checkSpecialists(ctx context.Context, result *CandidateEviden
 	if err = f.workflows(ctx, result); err != nil {
 		return err
 	}
+	if err = f.projection(ctx, result); err != nil {
+		return err
+	}
 	return f.workerPhases(ctx, result)
 }
 
