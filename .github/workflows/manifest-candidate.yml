@@ -1,0 +1,46 @@
+name: Offline Go manifest verification
+on:
+  pull_request:
+  push:
+    branches: [feature/issue-217]
+permissions:
+  contents: read
+jobs:
+  offline:
+    name: Offline manifest regression tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GOWORK: 'off'
+      GOTOOLCHAIN: local
+      GOFLAGS: -mod=readonly
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - name: Acquire reviewed module and native inputs
+        run: |
+          go mod download
+          go mod verify
+          go run ./cmd/stage-manifests --download "$RUNNER_TEMP/manifest-tools"
+      - name: Verify ten recorded groups, workflow integrity and offline Go tests
+        env:
+          GOPROXY: 'off'
+        run: |
+          go mod tidy -diff
+          go test -count=1 -v ./...
+          go vet ./...
+          go build ./...
+          go test -race -count=1 ./...
+      - name: Verify installed CLI, complete receipt, refusals and restoration
+        env:
+          GOPROXY: 'off'
+          FLEETIQ_MANIFEST_TOOLS: ${{ runner.temp }}/manifest-tools
+        run: |
+          go test -tags=native -count=1 -v ./internal/manifests
+          git diff --exit-code -- go.mod go.sum

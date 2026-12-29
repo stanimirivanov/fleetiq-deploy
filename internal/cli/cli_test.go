@@ -1,0 +1,38 @@
+package cli_test
+
+import (
+	"bytes"
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/stanimirivanov/fleetiq-deploy/internal/cli"
+)
+
+func TestUnqualifiedManifestCandidateCannotClaimSuccess(t *testing.T) {
+	var out, diagnostics bytes.Buffer
+	code := cli.Run(context.Background(), []string{"verify", "manifests"}, &out, &diagnostics)
+	if code != 1 || out.Len() != 0 || !strings.Contains(diagnostics.String(), "manifest verification incomplete") {
+		t.Fatalf("unexpected CLI result %d %q %q", code, out.String(), diagnostics.String())
+	}
+}
+
+func TestCLIRefusesUnregisteredOrAmbiguousOperations(t *testing.T) {
+	for _, args := range [][]string{{"verify"}, {"verify", "manifest"}, {"release", "apply"}, {"verify", "manifests", "--execute"}, {"verify", "manifests", "--tools-dir", "relative"}, {"verify", "manifests", "--tools-dir", "/first", "--tools-dir", "/second"}} {
+		var out, diagnostics bytes.Buffer
+		code := cli.Run(context.Background(), args, &out, &diagnostics)
+		if code != 2 || out.Len() != 0 || diagnostics.Len() == 0 {
+			t.Fatalf("accepted unexpected grammar %q: %d", args, code)
+		}
+	}
+}
+
+func TestInstalledHelpAdvertisesOnlyVerifiedScope(t *testing.T) {
+	for _, args := range [][]string{{}, {"--help"}, {"verify", "manifests", "--help"}} {
+		var out, diagnostics bytes.Buffer
+		code := cli.Run(context.Background(), args, &out, &diagnostics)
+		if code != 0 || !strings.Contains(out.String(), "verify manifests") || diagnostics.Len() != 0 {
+			t.Fatalf("unexpected help result %d %q %q", code, out.String(), diagnostics.String())
+		}
+	}
+}

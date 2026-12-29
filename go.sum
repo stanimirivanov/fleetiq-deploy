@@ -1,0 +1,4 @@
+github.com/stanimirivanov/deployment-primitives v0.0.0-20261229082149-10c86200e4ca h1:VdGNFP6UFrkDXPhKGH6RzeZniMZfB6dl3exV1gYnff0=
+github.com/stanimirivanov/deployment-primitives v0.0.0-20261229082149-10c86200e4ca/go.mod h1:WtKn1xDpvHGEbBtqPrn8kstUjwUCGX9f3WbE3F8Bi5Y=
+go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
+go.yaml.in/yaml/v3 v3.0.6/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=
