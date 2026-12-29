@@ -3,9 +3,10 @@ package main
 
 import (
 	"context"
-	"github.com/stanimirivanov/fleetiq-deploy/internal/qualification"
 	"io"
 	"os"
+
+	"github.com/stanimirivanov/fleetiq-deploy/internal/qualification"
 )
 
 func main() {

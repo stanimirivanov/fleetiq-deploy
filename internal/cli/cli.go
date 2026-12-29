@@ -16,6 +16,8 @@ import (
 
 const help = `Usage: fleetiq-deploy verify manifests [--tools-dir ABSOLUTE_PATH]
        fleetiq-deploy verify candidate ABSOLUTE_DIRECTORY REVIEW_SHA256
+       fleetiq-deploy verify oci-bundle REVISION ABSOLUTE_MANIFEST_RECEIPT
+       fleetiq-deploy verify oci-result ABSOLUTE_DIRECTORY REVIEW_SHA256
 
 Verify reviewed manifests or retained candidate evidence offline. No activation is performed.
 `
@@ -26,6 +28,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case len(args) == 0 || len(args) == 1 && args[0] == "--help":
 		fmt.Fprint(stdout, help)
 		return 0
+	case len(args) >= 2 && args[0] == "verify" && (args[1] == "oci-bundle" || args[1] == "oci-result"):
+		return pilot(args, stdout, stderr)
 	case len(args) >= 2 && args[0] == "verify" && args[1] == "candidate":
 		if len(args) == 3 && args[2] == "--help" {
 			fmt.Fprint(stdout, help)

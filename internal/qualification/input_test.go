@@ -2,10 +2,11 @@ package qualification_test
 
 import (
 	"encoding/json/v2"
-	"github.com/stanimirivanov/fleetiq-deploy/internal/qualification"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/stanimirivanov/fleetiq-deploy/internal/qualification"
 )
 
 func TestReviewedBundle(t *testing.T) {

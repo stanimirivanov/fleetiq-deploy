@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -18,6 +19,9 @@ type fixture struct {
 	host, dir, helm string
 	input           Input
 }
+
+var occupied = errors.New("already present")
+var missing = errors.New("manifest missing")
 
 func (f fixture) request(method, path string, body []byte, status int) ([]byte, error) {
 	req, err := http.NewRequestWithContext(f.ctx, method, "http://"+f.host+"/v2/"+path, bytes.NewReader(body))
@@ -35,6 +39,12 @@ func (f fixture) request(method, path string, body []byte, status int) ([]byte, 
 	defer res.Body.Close()
 	if method == "GET" && status == 200 && strings.Contains(path, "/manifests/") && res.Header.Get("Content-Type") != oci.Manifest {
 		return nil, incomplete
+	}
+	if method == "HEAD" && status == 404 && res.StatusCode == 200 {
+		return nil, occupied
+	}
+	if method == "GET" && status == 200 && res.StatusCode == 404 {
+		return nil, missing
 	}
 	if res.StatusCode != status || res.Header.Get("Link") != "" {
 		return nil, incomplete
@@ -72,7 +82,10 @@ func manifestPath(role string) string { return repo(role) + "/manifests/" }
 
 func (f fixture) graph(role string, a artifact) error {
 	raw, err := f.request("GET", manifestPath(role)+a.OCI, nil, 200)
-	if err != nil || digest(raw) != a.OCI {
+	if err != nil {
+		return err
+	}
+	if digest(raw) != a.OCI {
 		return incomplete
 	}
 	// Helm 4.3.1 omits the optional manifest mediaType in the JSON body.

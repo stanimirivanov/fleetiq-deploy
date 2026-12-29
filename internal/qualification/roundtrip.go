@@ -3,6 +3,7 @@ package qualification
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -168,7 +169,7 @@ func (f fixture) publish(run string) (publication, error) {
 
 func (f fixture) controls(x publication) error {
 	runtime := manifestPath("runtime")
-	if f.absent("runtime", x.version) == nil {
+	if f.absent("runtime", x.version) != occupied {
 		return incomplete
 	}
 	if _, err := f.request("HEAD", runtime+x.version, nil, 200); err != nil {
@@ -215,8 +216,8 @@ func (f fixture) controls(x publication) error {
 	if _, err = f.request("DELETE", selected, nil, 202); err != nil {
 		return err
 	}
-	if _, err = f.request("GET", selected, nil, 404); err != nil {
-		return err
+	if f.pull("runtime", x.artifacts["runtime"], nil) != missing {
+		return incomplete
 	}
 	if err = stage(f.dir, map[string]string{marker: "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: qualification-y\n"}); err != nil {
 		return err
@@ -260,13 +261,18 @@ func verify(ctx context.Context, b []byte, id, helm, host string) (out []byte, e
 	if err != nil {
 		return nil, err
 	}
-	binary, err := os.ReadFile(helm)
+	binary, err := os.Open(helm)
 	if err != nil {
 		return nil, err
 	}
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(binary, 256<<20+1))
+	if binary.Close() != nil || err != nil || n > 256<<20 {
+		return nil, incomplete
+	}
 	pinned := false
 	for _, tool := range tools {
-		if tool.Name == "helm" && digest(binary) == "sha256:"+tool.SHA256 {
+		if tool.Name == "helm" && fmt.Sprintf("%x", h.Sum(nil)) == tool.SHA256 {
 			pinned = true
 		}
 	}
@@ -302,7 +308,11 @@ func verify(ctx context.Context, b []byte, id, helm, host string) (out []byte, e
 	if ctx.Err() != nil {
 		return nil, incomplete
 	}
-	return json.Marshal(result{in.Revision, id, x.artifacts, maps.Clone(requiredChecks)}, json.Deterministic(true))
+	raw, err := json.Marshal(result{in.Revision, id, x.artifacts, requiredChecks}, json.Deterministic(true))
+	if err != nil || !MatchesResult(string(raw), in.Revision, id) {
+		return nil, incomplete
+	}
+	return raw, nil
 }
 
 var requiredChecks = map[string]bool{"emptyCatalog": true, "archives": true, "renders": true, "missing": true, "overwrite": true, "retag": true}
@@ -311,4 +321,23 @@ var requiredChecks = map[string]bool{"emptyCatalog": true, "archives": true, "re
 // executable are fixed, independent of the ConfigMap and environment.
 func VerifyPod(ctx context.Context, b []byte, id string) ([]byte, error) {
 	return verify(ctx, b, id, "/helm", "127.0.0.1:5000")
+}
+
+// MatchesResult requires the complete termination message and exact inventory.
+func MatchesResult(message, head, id string) bool {
+	var r result
+	if len(message) > 4096 || json.Unmarshal([]byte(message), &r, json.RejectUnknownMembers(true)) != nil || r.Revision != head || r.InputDigest != id || !maps.Equal(r.Checks, requiredChecks) || len(r.Artifacts) != 3 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, role := range []string{"runtime", "data", "envelope"} {
+		a := r.Artifacts[role]
+		for _, value := range []string{a.OCI, a.Archive} {
+			if !hash.MatchString(value) || seen[value] {
+				return false
+			}
+			seen[value] = true
+		}
+	}
+	return true
 }
