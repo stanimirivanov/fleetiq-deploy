@@ -148,7 +148,7 @@ func (b bundle) publication(role string, s selection, r review, migrations []any
 	}
 	if role == "package" {
 		return verification.PackageReceipt(q, v.Revision, r.Observed) &&
-			b.checkPackage(s, rec, reports["package-bom.json"], q)
+			b.checkPackage(s, rec, reports["package-bom.json"], q, r)
 	}
 	var result struct {
 		Outcome string `json:"outcome"`
@@ -156,7 +156,7 @@ func (b bundle) publication(role string, s selection, r review, migrations []any
 	if json.Unmarshal(q, &result) != nil || result.Outcome != "passed" {
 		return false
 	}
-	if rec.Format != "fleetiq-image-publication.v1" || !b.graph(s.Reference, v.Repository, "", s.Source) {
+	if rec.Format != "fleetiq-image-publication.v1" || !b.imageGraph(s.Reference, v.Repository, s.Source) {
 		return false
 	}
 	if role == "ux" {
@@ -200,7 +200,7 @@ type bom struct {
 	Charts        map[string]chart `json:"charts"`
 }
 
-func (b bundle) checkPackage(s selection, rec publication, raw, q []byte) bool {
+func (b bundle) checkPackage(s selection, rec publication, raw, q []byte, r review) bool {
 	var inv bom
 	var compact bytes.Buffer
 	lock, e := data.Release().ReadFile("tools/manifests/tools.lock.json")
@@ -216,11 +216,15 @@ func (b bundle) checkPackage(s selection, rec publication, raw, q []byte) bool {
 		inv.Qualification != digest(compact.Bytes()) {
 		return false
 	}
-	if !b.graph(s.Reference, s.Source.Repository+"/fleetiq-release", rec.Archive, s.Source) {
+	var types map[string]string
+	if len(r.HelmTypes) != 0 && (json.Unmarshal(r.HelmTypes, &types) != nil || len(types) != 1+len(inv.Charts)) {
+		return false
+	}
+	if !b.helmGraph(s.Reference, s.Source.Repository+"/fleetiq-release", rec.Archive, types) {
 		return false
 	}
 	for role, c := range inv.Charts {
-		if !b.graph(c.Reference, s.Source.Repository+"/fleetiq-"+role, c.Archive, s.Source) {
+		if !b.helmGraph(c.Reference, s.Source.Repository+"/fleetiq-"+role, c.Archive, types) {
 			return false
 		}
 	}

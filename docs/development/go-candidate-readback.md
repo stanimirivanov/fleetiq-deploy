@@ -59,6 +59,25 @@ Verify one nonexpired matching artifact, merged same-repository main review,
 workflow, run and attempt, actor, triggering actor and merger permissions.
 Retain upstream evidence separately. Missing or stale evidence blocks use.
 
+## Retain Helm representation evidence
+
+Helm 4.3.1 can omit the top-level `mediaType`. In that case the reviewer
+must include `HelmTypes` in the independently authenticated review.json.
+Map each full digest-qualified GHCR reference (release, runtime and data)
+to the single observed response Content-Type
+`application/vnd.oci.image.manifest.v1+json`. Verify each response against
+its selected digest and retain the original bytes and transport evidence.
+Never infer the observation from a filename, request header or chart type.
+
+Existing selections with three explicit valid inline types need no new
+field. If present, the map must cover exactly those three references.
+Older readers reject the new field. Upgrade the receiver before issuing
+such reviews. Missing, invalid or conflicting evidence blocks adoption.
+Restore the original reviewed directory and pin and compare the entire
+receipt, or withdraw the selection and obtain a fresh independent review.
+Never edit a manifest, switch stores or resolve a tag to recover.
+Live Job parity remains separate under FleetIQ #149.
+
 ## Verify the package receipt
 
 The package ZIP must retain the schema 1 `packages` verifier record for the

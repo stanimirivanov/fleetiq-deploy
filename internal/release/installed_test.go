@@ -33,6 +33,8 @@ type fixture struct {
 	review, release, candidate obj
 	layer                      string
 	excess                     bool
+	helmManifest               []byte
+	helmTypes                  obj
 }
 
 func (f *fixture) write(name string, b []byte) string {
@@ -89,8 +91,20 @@ func (f *fixture) producer(role, repo, prefix string, now time.Time, q []byte) o
 		charts := obj{}
 		for _, name := range []string{"runtime", "data"} {
 			c := f.helm(pack(map[string][]byte{"fleetiq-" + name + "/Chart.yaml": []byte("name: fleetiq-" + name)}))
+			if name == "runtime" && f.helmManifest != nil {
+				cfg := helmFile("config.json")
+				layer := helmFile("layer.tgz")
+				f.write(sum(cfg)[7:], cfg)
+				f.write(sum(layer)[7:], layer)
+				other := bytes.Repeat([]byte("x"), len(layer))
+				f.write(sum(other)[7:], other)
+				c = obj{"reference": f.write(sum(f.helmManifest)[7:], f.helmManifest), "archive": sum(layer)}
+			}
 			c["reference"] = ref + "/fleetiq-" + name + "@" + c["reference"].(string)
 			charts[name] = c
+			if f.helmTypes != nil {
+				f.helmTypes[c["reference"].(string)] = manifestType
+			}
 		}
 		lock, e := data.Release().ReadFile("tools/manifests/tools.lock.json")
 		must(e)
@@ -102,6 +116,9 @@ func (f *fixture) producer(role, repo, prefix string, now time.Time, q []byte) o
 		record["archive"] = envelope["archive"]
 		record["format"] = "fleetiq-package-publication.v1"
 		ref += "/fleetiq-release@" + envelope["reference"].(string)
+		if f.helmTypes != nil {
+			f.helmTypes[ref] = manifestType
+		}
 	} else {
 		cfg := f.store("application/vnd.oci.image.config.v1+json", encode(obj{"config": obj{"Labels": obj{"org.opencontainers.image.source": "https://github.com/" + repo, "org.opencontainers.image.revision": revision}}}))
 		layer := f.store("application/vnd.oci.image.layer.v1.tar+gzip", pack(map[string][]byte{"bin/app": []byte(role)}))
@@ -145,8 +162,23 @@ func (f *fixture) producer(role, repo, prefix string, now time.Time, q []byte) o
 }
 
 func create(dir, profile string, qualification []byte) *fixture {
+	return createWithHelm(dir, profile, qualification, nil)
+}
+
+const manifestType = "application/vnd.oci.image.manifest.v1+json"
+
+func helmFile(name string) []byte {
+	raw, e := os.ReadFile(filepath.Join("testdata/helm", name))
+	must(e)
+	return raw
+}
+func createWithHelm(dir, profile string, qualification, manifest []byte) *fixture {
 	now := time.Now().UTC().Truncate(time.Second)
 	f := &fixture{dir: dir, review: obj{"Runs": obj{}}, release: obj{"format": "fleetiq-release.v1", "id": "release-1", "migrations": []obj{{"version": "1", "description": "init", "checksum": strings.Repeat("a", 96)}}}}
+	if manifest != nil {
+		f.helmManifest = manifest
+		f.helmTypes = obj{}
+	}
 	f.release["images"] = obj{"backend": f.producer("backend", "stanimirivanov/fleetiq-platform", "backend-publication", now, nil), "ux": f.producer("ux", "stanimirivanov/fleetiq-ui", "ux-image-reports", now, nil)}
 	f.release["package"] = f.producer("package", "stanimirivanov/fleetiq-deploy", "release-package-reports", now, qualification)
 	inputs := obj{"workflowTemplate": nil}
@@ -195,6 +227,9 @@ func create(dir, profile string, qualification []byte) *fixture {
 		return obj{"Ref": "refs/heads/environments/local/active", "Revision": rev, "Tree": strings.Repeat("e", 40), "Complete": true, "PolicyDigest": sum([]byte("protection")), "Protected": true, "EnforceAdmins": true, "Locked": true, "ForcePush": false, "Deletion": false, "ForkSync": false}
 	}
 	f.review = obj{"Product": "fleetiq", "Profile": profile, "Commit": strings.Repeat("f", 40), "Cluster": "cluster-1", "TargetState": "empty", "Current": nil, "Clean": true, "Reviewed": true, "MaxLifetimeSeconds": 7200, "Observed": now, "ValidUntil": now.Add(30 * time.Minute), "Phases": phases, "Before": protection(), "After": protection(), "Files": files, "Runs": f.review["Runs"]}
+	if manifest != nil {
+		f.review["HelmTypes"] = f.helmTypes
+	}
 	return f
 }
 func (f *fixture) seal() string {
@@ -226,6 +261,50 @@ func TestInstalledCandidate(t *testing.T) {
 			}
 			invoke := func(pin string, accept bool) string { return runInstalled(t, f.dir, pin, accept) }
 			baseline := invoke(pin, true)
+			t.Run("Helm431", func(t *testing.T) {
+				raw := helmFile("manifest.json")
+				if sum(raw) != "sha256:5a81a92ba7742ebc4a467e18992e8192b9b46f3d5f4245cc23d3d5b039f327f3" {
+					t.Fatal("Helm capture changed")
+				}
+				makeBundle := func(raw []byte) *fixture { return createWithHelm(t.TempDir(), profile, encode(packageReceipt()), raw) }
+				h := makeBundle(raw)
+				pin := h.seal()
+				before := runInstalled(t, h.dir, pin, true)
+				restore := func() {
+					if h.seal() != pin || runInstalled(t, h.dir, pin, true) != before {
+						t.Fatal("Helm restoration drift")
+					}
+				}
+				for _, file := range []string{"manifest.json", "layer.tgz", "config.json"} {
+					b := helmFile(file)
+					h.write(sum(b)[7:], append(b, ' '))
+					runInstalled(t, h.dir, pin, false)
+					h.write(sum(b)[7:], b)
+					restore()
+				}
+				ref := "ghcr.io/stanimirivanov/fleetiq-deploy/fleetiq-runtime@" + sum(raw)
+				delete(h.review, "HelmTypes")
+				runInstalled(t, h.dir, h.seal(), false)
+				h.review["HelmTypes"] = h.helmTypes
+				delete(h.helmTypes, ref)
+				runInstalled(t, h.dir, h.seal(), false)
+				h.helmTypes[ref] = "application/json"
+				runInstalled(t, h.dir, h.seal(), false)
+				h.helmTypes[ref] = manifestType
+				restore()
+				for name, invalid := range map[string][]byte{
+					"empty":      bytes.Replace(raw, []byte("{"), []byte(`{"mediaType":"",`), 1),
+					"null":       bytes.Replace(raw, []byte("{"), []byte(`{"mediaType":null,`), 1),
+					"conflict":   bytes.Replace(raw, []byte("{"), []byte(`{"mediaType":"application/json",`), 1),
+					"layer":      bytes.Replace(raw, []byte(sum(helmFile("layer.tgz"))), []byte(sum(bytes.Repeat([]byte("x"), len(helmFile("layer.tgz"))))), 1),
+					"size":       bytes.Replace(raw, []byte(`"size":62`), []byte(`"size":61`), 1),
+					"layer type": bytes.Replace(raw, []byte("chart.content"), []byte("chart.other"), 1),
+					"duplicate":  bytes.Replace(raw, []byte("{"), []byte(`{"schemaVersion":2,`), 1),
+				} {
+					t.Run(name, func(t *testing.T) { bad := makeBundle(invalid); runInstalled(t, bad.dir, bad.seal(), false) })
+				}
+				restore()
+			})
 			var receipt obj
 			must(json.Unmarshal([]byte(baseline), &receipt))
 			if receipt["profile"] != profile || receipt["review"] != pin || receipt["release"] != f.candidate["release"] || receipt["activation"] != "not-performed" || receipt["publication"] != "not-performed" || receipt["liveAdmission"] != "not-performed" {

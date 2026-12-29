@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/stanimirivanov/deployment-primitives/oci"
+	"github.com/stanimirivanov/fleetiq-deploy/internal/helmoci"
 )
 
 type fixture struct {
@@ -37,7 +38,7 @@ func (f fixture) request(method, path string, body []byte, status int) ([]byte, 
 		return nil, incomplete
 	}
 	defer res.Body.Close()
-	if method == "GET" && res.StatusCode == 200 && strings.Contains(path, "/manifests/") && res.Header.Get("Content-Type") != oci.Manifest {
+	if method == "GET" && res.StatusCode == 200 && strings.Contains(path, "/manifests/") && (len(res.Header.Values("Content-Type")) != 1 || res.Header.Get("Content-Type") != oci.Manifest) {
 		return nil, incomplete
 	}
 	if method == "HEAD" && status == 404 && res.StatusCode == 200 {
@@ -90,30 +91,18 @@ func (f fixture) graph(role string, a artifact) error {
 	}
 	// Helm 4.3.1 omits the optional manifest mediaType in the JSON body.
 	// request checks the HTTP type. Never rewrite a manifest to fit a digest.
-	var m struct {
-		Version     int               `json:"schemaVersion"`
-		Media       string            `json:"mediaType"`
-		Config      descriptor        `json:"config"`
-		Layers      []descriptor      `json:"layers"`
-		Annotations map[string]string `json:"annotations"`
-	}
-	if json.Unmarshal(raw, &m, json.RejectUnknownMembers(true)) != nil || m.Version != 2 || (m.Media != "" && m.Media != oci.Manifest) || len(m.Layers) != 1 || m.Layers[0].Digest != a.Archive || m.Config.Media != "application/vnd.cncf.helm.config.v1+json" || m.Layers[0].Media != "application/vnd.cncf.helm.chart.content.v1.tar+gzip" {
+	members, ok := helmoci.Members(raw, oci.Manifest, a.Archive)
+	if !ok {
 		return incomplete
 	}
-	for _, d := range []descriptor{m.Config, m.Layers[0]} {
-		if !hash.MatchString(d.Digest) || d.Size <= 0 || d.Size > 4<<20 {
+	for _, d := range members {
+		if d.Size > 4<<20 {
 			return incomplete
 		}
 		b, err := f.request("GET", repo(role)+"/blobs/"+d.Digest, nil, 200)
-		if err != nil || len(b) != d.Size || digest(b) != d.Digest {
+		if err != nil || int64(len(b)) != d.Size || digest(b) != d.Digest {
 			return incomplete
 		}
 	}
 	return nil
-}
-
-type descriptor struct {
-	Media  string `json:"mediaType"`
-	Digest string `json:"digest"`
-	Size   int    `json:"size"`
 }
