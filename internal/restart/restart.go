@@ -59,6 +59,9 @@ type target interface {
 }
 
 func Run(ctx context.Context, action string, args []string, out io.Writer) error {
+	if action == "sources" {
+		return sources(ctx, args, out)
+	}
 	if (len(args) != 1 && len(args) != 3) || !instance.MatchString(args[0]) {
 		return ErrUsage
 	}
