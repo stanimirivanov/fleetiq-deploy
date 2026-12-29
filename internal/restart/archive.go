@@ -89,6 +89,11 @@ type archiveRecord struct {
 
 func (u startup) inspectArchive(ctx context.Context, applied bool) (archivePlan, string, error) {
 	var p archivePlan
+	// SDK locks exclude other writers. Archive keys also require private traversal.
+	info, err := os.Lstat(u.dir)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
+		return p, "", overlayRefused
+	}
 	u.overlayScope = &overlayInspection{group: archiveGroup}
 	a, e := u.appliedBase(ctx, forDown)
 	if e != nil || a.Original.Resources[1] == "" || !u.initialized(a.Plan.Target) ||

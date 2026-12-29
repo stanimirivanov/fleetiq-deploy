@@ -38,6 +38,9 @@ func installedArchive(t *testing.T, root string, run func(int, string, ...string
 	preview := run(0, action)
 	fields := strings.Fields(preview)
 	token := fields[len(fields)-1]
+	must(os.Chmod(dir, 0755))
+	run(1, action, "--execute", token)
+	must(os.Chmod(dir, 0700))
 	put(dir+"archive.json", strings.Replace(settings, "archive", "another", 1))
 	run(1, action, "--execute", token)
 	put(dir+"archive.json", settings)
@@ -65,6 +68,9 @@ func installedArchive(t *testing.T, root string, run func(int, string, ...string
 	for _, other := range []string{"restart", "down", "up", "bootstrap", "analytics-up", "pipeline-up"} {
 		run(1, other)
 	}
+	must(os.Chmod(dir, 0755))
+	run(1, action, "--recover", token)
+	must(os.Chmod(dir, 0700))
 	for _, fault := range []string{"archive-mount", "archive-env", "archive-hash", "archive-start", "archive-peer", "replaced", "oidc", "unhealthy", "endpoint", "foreign", "consumer", "partial"} {
 		put(root+"/"+fault, "")
 		run(1, action, "--recover", token)

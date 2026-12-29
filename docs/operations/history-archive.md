@@ -59,7 +59,8 @@ publication against PostgreSQL and S3. The [installed lifecycle runbook](history
 Offline scope under #123 story 19. Use synthetic fixtures only. Require
 exclusive custody of the checkout, engine and private instance, a healthy
 Go base with exported CA and normal OIDC, and no applied overlay. Keep
-archive.json private and supply both key files as above. The CLI checks
+the instance directory at `0700` and `archive.json` private. Supply both
+key files as above. The CLI checks
 file metadata and readability for UID and GID 10001. The reviewed entrypoint
 checks the single line inside each mount.
 
