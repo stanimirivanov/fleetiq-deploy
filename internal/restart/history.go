@@ -15,7 +15,9 @@ import (
 const (
 	downResult = "down-result"
 	maxCycles  = 16
-	maxEntries = 9 + 7*maxCycles
+	// Five initialization files, CA, operator input and pair, optional router.
+	// An applied analytics journal excludes both down records for that cycle.
+	maxEntries = 10 + 7*maxCycles
 )
 
 func limitedEntries(dir string, limit int) ([]os.DirEntry, error) {
