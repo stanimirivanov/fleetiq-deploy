@@ -144,6 +144,7 @@ type review struct {
 	Before, After                                             protection
 	Files                                                     map[string]string
 	Runs                                                      map[string]run
+	HelmTypes                                                 jsontext.Value
 }
 
 var sha = regexp.MustCompile("^[0-9a-f]{40}$")
