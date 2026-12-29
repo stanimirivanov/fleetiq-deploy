@@ -49,6 +49,12 @@ func main() {
 					labels[k] = val
 				}
 			}
+			if _, e := os.Stat("dev"); e == nil {
+				labels["com.fleetiq.development"] = ""
+			}
+			if _, e := os.Stat("switch"); e == nil {
+				must(os.WriteFile("changed", nil, 0600))
+			}
 			data, e := json.Marshal(labels)
 			must(e)
 			must(os.WriteFile(id, data, 0600))

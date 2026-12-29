@@ -83,6 +83,9 @@ func TestInstalledSources(t *testing.T) {
 	must(e)
 	site, e := filepath.Abs("../restart/site.go")
 	must(e)
+	if bytes.Count(read(site), []byte("/usr/bin/docker")) != 1 {
+		t.Fatal("missing Docker fixture seam")
+	}
 	write(base+"/site.go", bytes.ReplaceAll(read(site), []byte("/usr/bin/docker"), []byte(base+"/docker")))
 	if b, e := exec.Command("go", "build", "-o", base+"/docker", "testdata/docker.go").CombinedOutput(); e != nil {
 		t.Fatal(string(b))

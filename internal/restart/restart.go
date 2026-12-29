@@ -1,4 +1,4 @@
-// Package restart guards local base initialization and restart.
+// Package restart guards the installed local Compose lifecycle.
 package restart
 
 import (

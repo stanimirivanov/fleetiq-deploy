@@ -52,6 +52,7 @@ func openDocker(root, dir, name string) (*site, error) {
 	}
 	return s, nil
 }
+
 func openSite(root, dir, name string) (*site, error) {
 	s, e := openDocker(root, dir, name)
 	if e != nil {

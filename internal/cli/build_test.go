@@ -1,6 +1,9 @@
 package cli_test
 
 import (
+	"crypto/sha256"
+	"encoding/json/v2"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -67,7 +70,90 @@ func installedBuild(t *testing.T, root, bin string) {
 	}
 	absent("calls")
 	absent(".local/build-intent")
-	run(0, "--execute", token)
+	// Reset only this synthetic fixture between independent interruption cases.
+	for _, fault := range []string{"dev", "switch"} {
+		write(fault, "")
+		run(1, "--execute", token)
+		must(os.Remove(root + "/" + fault))
+		if fault == "switch" {
+			must(os.Remove(root + "/changed"))
+		}
+		run(1, "--recover", token)
+		run(1, "--execute", token)
+		absent(".local/images.json")
+		if strings.Count(read(root+"/calls"), "\n") != 1 {
+			t.Fatal("expected only backend submission")
+		}
+		must(os.Remove(root + "/calls"))
+		must(os.Remove(root + "/.local/build-intent"))
+	}
+	// Lose stdout after publication, then recover without another submission.
+	r, w, e := os.Pipe()
+	must(e)
+	must(r.Close())
+	cmd := exec.Command(bin, "local", "build", "--execute", token)
+	cmd.Dir = root
+	cmd.Env = []string{"HOME=" + filepath.Dir(root), "PATH=/missing", "BUILDX_BUILDER=foreign"}
+	cmd.Stdout = w
+	if cmd.Run() == nil {
+		t.Fatal("expected lost reply")
+	}
+	must(w.Close())
 	run(1, "--execute", token)
-	run(0, "--recover", token)
+	observed := run(0, "--recover", token)
+	backend, edge := "sha256:"+strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
+	packaging := []string{read(root + "/local/artifacts.lock.json")}
+	for _, name := range []string{"backend", "edge"} {
+		path := root + "/local/images/" + name + ".Dockerfile"
+		packaging = append(packaging, read(path), read(path+".dockerignore"))
+	}
+	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(packaging, "\n"))))
+	var inventory map[string]string
+	original := read(root + "/.local/images.json")
+	must(json.Unmarshal([]byte(original), &inventory))
+	if inventory["packaging"] != hash || inventory["backend"] != backend || inventory["edge"] != edge || len(inventory) != 3 || !strings.Contains(observed, backend+" "+edge) {
+		t.Fatal(original)
+	}
+	for _, marker := range []string{"wrong-id", "changed"} {
+		write(marker, "")
+		run(1, "--recover", token)
+		must(os.Remove(root + "/" + marker))
+	}
+	for _, key := range []string{"com.fleetiq.development", "org.opencontainers.image.revision", "org.opencontainers.image.source", "com.fleetiq.deploy.packaging"} {
+		valid := read(root + "/" + edge)
+		var labels map[string]string
+		must(json.Unmarshal([]byte(valid), &labels))
+		labels[key] = ""
+		altered, e := json.Marshal(labels)
+		must(e)
+		write(edge, string(altered))
+		run(1, "--recover", token)
+		write(edge, valid)
+	}
+	write(".local/images.json", strings.Replace(original, backend, edge, 1))
+	run(1, "--recover", token)
+	write(".local/images.json", original)
+	if run(0, "--recover", token) != observed {
+		t.Fatal("changed receipt")
+	}
+	calls := strings.Split(strings.TrimSpace(read(root+"/calls")), "\n")
+	if len(calls) != 2 {
+		t.Fatal("replayed build")
+	}
+	var lock struct {
+		Images map[string]string `json:"images"`
+	}
+	must(json.Unmarshal([]byte(packaging[0]), &lock))
+	for i, name := range []string{"backend", "edge"} {
+		role := []string{"platform", "ui"}[i]
+		pin := strings.TrimSpace(read(root + "/.local/sources/" + role + "/.git/HEAD"))
+		args := "--build-arg RUST_IMAGE=" + lock.Images["rust"] + " --build-arg RUNTIME_IMAGE=" + lock.Images["runtime"]
+		if i == 1 {
+			args = "--build-arg NODE_IMAGE=" + lock.Images["node"] + " --build-arg EDGE_IMAGE=" + lock.Images["edge"] + " --build-arg PNPM_VERSION=12.5.1"
+		}
+		suffix := " --file local/images/" + name + ".Dockerfile " + args + " --label org.opencontainers.image.revision=" + pin + " --label org.opencontainers.image.source=https://github.com/stanimirivanov/fleetiq-" + role + ".git --label com.fleetiq.deploy.packaging=" + hash + " .local/sources/" + role
+		if !strings.HasPrefix(calls[i], "--host unix:///fixture.sock buildx build --builder default --load --quiet --metadata-file ") || !strings.HasSuffix(calls[i], suffix) {
+			t.Fatal(calls[i])
+		}
+	}
 }

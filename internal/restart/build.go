@@ -174,12 +174,14 @@ func (b builder) execute(ctx context.Context, h *lock.Handle, p buildPlan, out i
 		*dst = ref
 	}
 	data, e := json.Marshal(im)
-	if e != nil || !b.observePair(ctx, p, im) || durable.CreateOnce(h, resultFile, []byte(sum(data))) != nil || durable.CreateOnce(h, inventoryFile, data) != nil {
+	if e != nil || !b.observePair(ctx, p, im) || durable.CreateOnce(h, resultFile, []byte(buildResult(p, data))) != nil || durable.CreateOnce(h, inventoryFile, data) != nil {
 		return buildInterrupted
 	}
 	_, e = fmt.Fprintln(out, "built reviewed images", im.Backend, im.Edge, p.token())
 	return e
 }
+
+func buildResult(p buildPlan, data []byte) string { return sum(append([]byte(p.token()), data...)) }
 
 func (b builder) recoverBuild(ctx context.Context, h *lock.Handle, p buildPlan, out io.Writer) error {
 	intent, e := durable.Read(h, intentFile, 64)
@@ -192,7 +194,7 @@ func (b builder) recoverBuild(ctx context.Context, h *lock.Handle, p buildPlan, 
 	}
 	data, e := durable.Read(h, inventoryFile, 1024)
 	var im inventory
-	if e != nil || string(result) != sum(data) || json.Unmarshal(data, &im, json.RejectUnknownMembers(true)) != nil || !b.observePair(ctx, p, im) {
+	if e != nil || string(result) != buildResult(p, data) || json.Unmarshal(data, &im, json.RejectUnknownMembers(true)) != nil || !b.observePair(ctx, p, im) {
 		return buildInterrupted
 	}
 	_, e = fmt.Fprintln(out, "recovered reviewed images", im.Backend, im.Edge, p.token())
