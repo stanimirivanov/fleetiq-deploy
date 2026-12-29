@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"crypto/sha256"
+	"encoding/json/v2"
 	"fmt"
 	"os"
 	"os/exec"
@@ -37,7 +38,7 @@ func demoInputs(t *testing.T, root, bin string) {
 		cmd.Env = []string{"HOME=" + filepath.Dir(root)}
 		cmd.Dir = root
 		b, _ := cmd.CombinedOutput()
-		if cmd.ProcessState.ExitCode() != code || strings.Contains(string(b), "private-") {
+		if cmd.ProcessState.ExitCode() != code || strings.Contains(string(b), "private-") || strings.Contains(string(b), "100000000000009") || strings.Contains(string(b), "1700000000000") {
 			t.Fatalf("expected %d, got %d %s", code, cmd.ProcessState.ExitCode(), b)
 		}
 		return string(b)
@@ -64,11 +65,31 @@ func demoInputs(t *testing.T, root, bin string) {
 	must(err)
 	write("demo-model", string(model))
 	first := run(0, private)
+	wantInputs := fmt.Sprintf("simulator-config %x simulator-identities %x --check ", sha256.Sum256(simulatorFixture(t, "config")), sha256.Sum256(simulatorFixture(t, "identities")))
 	_, token, ok := strings.Cut(strings.TrimSpace(first), "--check ")
 	if !ok || len(token) != 64 {
 		t.Fatal(first)
 	}
 	check := func(code int) { t.Helper(); run(code, private, "--check", token) }
+	originalBin := bin
+	for _, name := range []string{"config", "identities"} {
+		bin = simulatorVariant(t, originalBin, name, false)
+		run(1, private)
+		check(1)
+		bin = simulatorVariant(t, originalBin, name, true)
+		other := run(0, private)
+		check(1)
+		_, otherToken, ok := strings.Cut(strings.TrimSpace(other), "--check ")
+		if !ok {
+			t.Fatal("missing variant token")
+		}
+		run(0, private, "--check", otherToken)
+		bin = originalBin
+		run(1, private, "--check", otherToken)
+		if run(0, private, "--check", token) != first {
+			t.Fatal("simulator restoration changed preview")
+		}
+	}
 	for _, edit := range [][2]string{
 		{`"simulator"`, `"extra"`}, {simulatorRef, "foreign"}, {"demo-send", "default"},
 		{"createDemoIssuer", "private-canary"}, {"https://issuer.fleetiq.test:59443", "https://foreign.test"},
@@ -125,8 +146,8 @@ func demoInputs(t *testing.T, root, bin string) {
 		"identity b3a85794b29266e1014eb596e02971c1d1bd5c5fd89a1000b581831c0bb62d12 caddy 01b640c7c4fd1717e756f5f72650ac1cdbb81485afd96aeeb98a967ee28639fe " +
 		"compose-base 444ca7ab715f5126854637181462ddf36180b7cb098357932bab1a4ee7179fbc " +
 		"compose-pipeline 8eb123885bc5b1a4fa7316f31bccb76b6d37f901ccf399621ccf15a09d0df20a " +
-		"compose-demo 91a318879e99b4f19d332380ee53f69a06931594b446a444125039ba67745c69 model aac4d591272f810f7a8875a50160550da1ab8719eaf6f8432575d3c864c061f5 --check "
-	if !strings.Contains(first, public+token) {
+		"compose-demo 91a318879e99b4f19d332380ee53f69a06931594b446a444125039ba67745c69 model aac4d591272f810f7a8875a50160550da1ab8719eaf6f8432575d3c864c061f5 "
+	if !strings.Contains(first, public+wantInputs+token) {
 		t.Fatal(first)
 	}
 	result := root + "/.local/build-result"
@@ -241,4 +262,63 @@ func demoInputs(t *testing.T, root, bin string) {
 		}
 	}
 	must(os.Remove(root + "/simulator"))
+}
+
+func simulatorFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile("testdata/simulator-" + name + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// Rebuild the fixture installation with one changed selection. An unreviewed
+// change must fail even without a token. A separately reviewed build must
+// reject the original token even when every other input is unchanged.
+func simulatorVariant(t *testing.T, bin, name string, reviewed bool) string {
+	t.Helper()
+	read := func(path string) []byte {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	dir := t.TempDir()
+	write := func(name string, data []byte) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	var overlay struct{ Replace map[string]string }
+	if err := json.Unmarshal(read(filepath.Join(filepath.Dir(bin), "overlay.json")), &overlay); err != nil {
+		t.Fatal(err)
+	}
+	path, err := filepath.Abs("../restart/demo_simulator.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	from, to := "1700000000000", "1700000000001"
+	if name == "identities" {
+		from, to = "100000000000009", "200000000000008"
+	}
+	source := strings.Replace(string(read(path)), from, to, 1)
+	if reviewed {
+		fixture := string(simulatorFixture(t, name))
+		hash := func(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
+		source = strings.Replace(source, hash(fixture), hash(strings.Replace(fixture, from, to, 1)), 1)
+	}
+	overlay.Replace[path] = write("variant.go", []byte(source))
+	data, err := json.Marshal(overlay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "fleetiq-deploy")
+	if b, err := exec.Command("go", "build", "-overlay", write("variant.json", data), "-o", out, "../../cmd/fleetiq-deploy").CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, b)
+	}
+	return out
 }
