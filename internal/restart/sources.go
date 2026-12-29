@@ -219,6 +219,33 @@ type sourceReceipt struct {
 	Tree    string
 }
 
+func (g sourceGit) observeSources(ctx context.Context, p sourcePlan) (sourceReceipt, error) {
+	cache := p.Root + "/.local/sources"
+	stage := cache + "/.prepare"
+	var r sourceReceipt
+	l, e := lock.Acquire(ctx, lock.Scope{Directory: stage})
+	if e != nil {
+		return r, sourceInterrupted
+	}
+	defer l.Close()
+	if entries, e := os.ReadDir(stage); e != nil || len(entries) != 1 {
+		return r, sourceInterrupted
+	}
+	b, e := durable.Read(l, "receipt", 8192)
+	if e != nil || json.Unmarshal(b, &r, json.RejectUnknownMembers(true)) != nil || r.Parents != p.Parents {
+		return r, sourceInterrupted
+	}
+	p.Parents = r.Plan.Parents
+	if p != r.Plan {
+		return r, sourceInterrupted
+	}
+	tree, e := fingerprint(ctx, cache)
+	if e != nil || tree != r.Tree {
+		return r, sourceInterrupted
+	}
+	return r, nil
+}
+
 func sources(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) != 0 && (len(args) != 2 || (args[0] != "--execute" && args[0] != "--recover") || !digest.MatchString(args[1])) {
 		return ErrUsage
@@ -252,25 +279,8 @@ func sources(ctx context.Context, args []string, out io.Writer) error {
 		return sourceRefused
 	}
 	if len(args) > 0 && args[0] == "--recover" {
-		l, e := lock.Acquire(ctx, lock.Scope{Directory: stage})
-		if e != nil {
-			return sourceInterrupted
-		}
-		defer l.Close()
-		if entries, e := os.ReadDir(stage); e != nil || len(entries) != 1 {
-			return sourceInterrupted
-		}
-		b, e := durable.Read(l, "receipt", 8192)
-		var r sourceReceipt
-		if e != nil || json.Unmarshal(b, &r) != nil || r.Plan.token() != args[1] || r.Parents != p.Parents {
-			return sourceInterrupted
-		}
-		p.Parents = r.Plan.Parents
-		if p != r.Plan {
-			return sourceInterrupted
-		}
-		tree, e := fingerprint(ctx, cache)
-		if e != nil || tree != r.Tree {
+		r, e := g.observeSources(ctx, p)
+		if e != nil || r.Plan.token() != args[1] {
 			return sourceInterrupted
 		}
 		_, e = fmt.Fprintln(out, "recovered reviewed sources", args[1])

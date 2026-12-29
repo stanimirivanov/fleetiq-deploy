@@ -82,3 +82,20 @@ process interruption, without a power-loss durability claim for Git files.
 FleetIQ #123 owns the sources dispatcher and #125 owns qualification until
 authorized private-source parity, interruption and second-operator trials
 permit migration. Retain both. No build, image or release authority follows.
+
+## Addendum · offline first build under #123
+
+[Installed build](../operations/local-installation.md#installed-build-candidate)
+shares the sources observation, packaging digest, Docker selection and
+restart image checks. Hold the checkout, local directory and instance
+locks in that order. A restart journal blocks a first build. Treat local
+receipts as crash evidence under the same exclusive custody as sources.
+Recheck the full trees including ignored entries, bundles, packaging
+and target before each load and before publishing the verified pair.
+
+Use the default builder on the selected Unix endpoint with a fresh Docker
+configuration per load. Avoid replacing tags. Require the Buildx config
+digest and independent Docker inspection by ID. Keep intent, result hash
+and create-once inventory separate so a lost reply can be observed without
+loading again. No atomic Docker transaction, power-loss guarantee, private
+acquisition, live builder parity or caller retirement is claimed.

@@ -1,4 +1,4 @@
-// Package restart guards local base initialization and restart.
+// Package restart guards the installed local Compose lifecycle.
 package restart
 
 import (
@@ -59,6 +59,9 @@ type target interface {
 }
 
 func Run(ctx context.Context, action string, args []string, out io.Writer) error {
+	if action == "build" {
+		return build(ctx, args, out)
+	}
 	if action == "sources" {
 		return sources(ctx, args, out)
 	}

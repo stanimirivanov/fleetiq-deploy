@@ -64,6 +64,42 @@ This adds a preview and possible observation to the single legacy invocation.
 Keep the existing installation and qualification callers until live parity
 and second-operator acceptance under #123 and #125.
 
+### Installed build candidate
+
+Use the installed sources candidate first. Retain the bundles, receipts,
+detached checkouts and matching packaging unchanged. This first build needs
+a vacant `.local/images.json`, no previous build intent or result and no
+restart journal in any instance. It never replaces existing builds.
+Use trusted Linux amd64 Git, `/usr/bin/docker`, system Buildx with metadata
+support and a local Linux Unix socket. Keep exclusive control of the
+checkout, account, Docker configuration, builder, cache and daemon.
+
+For offline testing use only the synthetic Docker executable compiled into
+the fixture setup by `go test ./internal/cli -run TestInstalledSources`.
+Real execution requires separate authorization. It can fetch public bases
+and dependencies, run build steps and populate the daemon and caches.
+
+```bash
+fleetiq-deploy local build
+fleetiq-deploy local build --execute DIGEST
+```
+
+Compare both commits, four pinned base manifests, pnpm version, packaging
+digest, destination, Docker context, socket and daemon before substituting
+the preview digest. Expect two untagged loads, backend then edge, with
+isolated Docker configuration. Success prints `built reviewed images`, both
+verified config IDs and the digest. No startup or trust decision follows.
+
+For a lost reply run `fleetiq-deploy local build --recover DIGEST` with
+the original digest. Expect `recovered reviewed images` and the same IDs.
+On refusal preserve the checkout, build-intent, build-result, images.json,
+any remaining staging directories and daemon state for investigation.
+Partial effects require manual review. Never delete records, prune caches
+or rerun the legacy build to clear uncertainty. Preview and possible
+observation add steps to the existing single invocation. FleetIQ #123 and
+#125 retain installation and qualification callers until live parity,
+interruption, second-operator evidence and migration are verified.
+
 ### Installed init candidate
 
 For a separately authorized disposable rehearsal under [#123](https://github.com/stanimirivanov/fleetiq-deploy/issues/123),

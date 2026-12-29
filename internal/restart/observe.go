@@ -143,13 +143,7 @@ func (s *site) observe(ctx context.Context) (snapshot, error) {
 		}
 		if i > 0 {
 			source := []source{p.Lock.Sources.Platform, p.Lock.Sources.UX}[i-1]
-			lab := image.Config.Labels
-			_, dev := lab["com.fleetiq.development"]
-			if dev ||
-				image.ID != ref ||
-				lab["org.opencontainers.image.revision"] != source.Commit ||
-				lab["org.opencontainers.image.source"] != source.Repository ||
-				lab["com.fleetiq.deploy.packaging"] != p.Images.Packaging {
+			if !image.reviewedImage(ref, source, p.Images.Packaging) {
 				return snap, refused
 			}
 		}
@@ -287,4 +281,13 @@ func (s *site) dockerTarget(ctx context.Context, expected string) (dockerIdentit
 		return target, refused
 	}
 	return dockerIdentity{name, host, daemon}, nil
+}
+
+func (image object) reviewedImage(ref string, pin source, packaging string) bool {
+	lab := image.Config.Labels
+	_, dev := lab["com.fleetiq.development"]
+	return !dev && imageID.MatchString(ref) && image.ID == ref &&
+		lab["org.opencontainers.image.revision"] == pin.Commit &&
+		lab["org.opencontainers.image.source"] == pin.Repository &&
+		lab["com.fleetiq.deploy.packaging"] == packaging
 }

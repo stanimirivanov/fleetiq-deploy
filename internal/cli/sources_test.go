@@ -55,8 +55,9 @@ func TestInstalledSources(t *testing.T) {
 	for _, name := range []string{"platform", "ui"} {
 		sibling := base + "/fleetiq-" + name
 		write(sibling+"/file", []byte(name))
+		write(sibling+"/.gitignore", []byte("*.tmp\n"))
 		git(sibling, "init", "-q")
-		git(sibling, "add", "file")
+		git(sibling, "add", "file", ".gitignore")
 		commit := func() {
 			git(sibling, "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-aqm", "fixture")
 		}
@@ -80,7 +81,16 @@ func TestInstalledSources(t *testing.T) {
 	// binaries have no runtime override for the embedded source selection.
 	original, e := filepath.Abs("../../local/artifacts.lock.json")
 	must(e)
-	overlay, e := json.Marshal(map[string]any{"Replace": map[string]string{original: root + "/local/artifacts.lock.json"}})
+	site, e := filepath.Abs("../restart/site.go")
+	must(e)
+	if bytes.Count(read(site), []byte("/usr/bin/docker")) != 1 {
+		t.Fatal("missing Docker fixture seam")
+	}
+	write(base+"/site.go", bytes.ReplaceAll(read(site), []byte("/usr/bin/docker"), []byte(base+"/docker")))
+	if b, e := exec.Command("go", "build", "-o", base+"/docker", "testdata/docker.go").CombinedOutput(); e != nil {
+		t.Fatal(string(b))
+	}
+	overlay, e := json.Marshal(map[string]any{"Replace": map[string]string{original: root + "/local/artifacts.lock.json", site: base + "/site.go"}})
 	must(e)
 	write(base+"/overlay.json", overlay)
 	bin := base + "/fleetiq-deploy"
@@ -155,6 +165,7 @@ func TestInstalledSources(t *testing.T) {
 	if string(read(cache+"/ux/edit")) != "legacy" {
 		t.Fatal("changed legacy ux")
 	}
+	t.Run("build", func(t *testing.T) { installedBuild(t, root, bin) })
 	// Start again in a vacant cache. Approval for the original parent must
 	// not authorize a new pair after the parent has moved.
 	must(os.Rename(root+"/.local", base+"/retained"))

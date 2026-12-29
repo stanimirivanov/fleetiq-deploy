@@ -34,7 +34,7 @@ type site struct {
 	env                   []string
 }
 
-func openSite(root, dir, name string) (*site, error) {
+func openDocker(root, dir, name string) (*site, error) {
 	for _, key := range []string{"DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_TLS_VERIFY", "COMPOSE_FILE", "COMPOSE_PROJECT_NAME", "COMPOSE_PROFILES", "COMPOSE_ENV_FILES"} {
 		if os.Getenv(key) != "" {
 			return nil, refused
@@ -50,7 +50,15 @@ func openSite(root, dir, name string) (*site, error) {
 	if e != nil {
 		return nil, refused
 	}
-	s.compose, e = os.Open(filepath.Join(home, ".docker/cli-plugins/docker-compose"))
+	return s, nil
+}
+
+func openSite(root, dir, name string) (*site, error) {
+	s, e := openDocker(root, dir, name)
+	if e != nil {
+		return nil, e
+	}
+	s.compose, e = os.Open(filepath.Join(s.home, ".docker/cli-plugins/docker-compose"))
 	if e != nil {
 		s.docker.Close()
 		return nil, refused
@@ -149,31 +157,40 @@ func read(path string) ([]byte, string) {
 	return b, fmt.Sprintf("%d/%d/%v;", st.Dev, st.Ino, st.Ctim)
 }
 
+func (s *site) reviewed(path string) ([]byte, error) {
+	expected, e := local.LocalBase().ReadFile(path)
+	actual, _ := read(filepath.Join(s.root, "local", path))
+	if e != nil || !bytes.Equal(expected, actual) {
+		return nil, refused
+	}
+	return expected, nil
+}
+
+func (s *site) packaging(dst any) (string, error) {
+	var files [][]byte
+	for _, path := range []string{"artifacts.lock.json", "images/backend.Dockerfile", "images/backend.Dockerfile.dockerignore", "images/edge.Dockerfile", "images/edge.Dockerfile.dockerignore"} {
+		b, e := s.reviewed(path)
+		if e != nil {
+			return "", e
+		}
+		files = append(files, b)
+	}
+	if !decode(files[0], dst) {
+		return "", refused
+	}
+	return sum(bytes.Join(files, []byte("\n"))), nil
+}
+
 func (s *site) load() (selection, error) {
 	var p selection
-	var packaging [][]byte
-	for i, path := range []string{
-		"local/artifacts.lock.json",
-		"local/images/backend.Dockerfile",
-		"local/images/backend.Dockerfile.dockerignore",
-		"local/images/edge.Dockerfile",
-		"local/images/edge.Dockerfile.dockerignore",
-		"local/compose.yaml",
-		"local/backend-entrypoint.sh",
-		"local/healthcheck.sh",
-		"local/Caddyfile",
-	} {
-		expected, e := local.LocalBase().ReadFile(strings.TrimPrefix(path, "local/"))
-		actual, _ := read(filepath.Join(s.root, path))
-		if e != nil || !bytes.Equal(expected, actual) {
-			return p, refused
-		}
-		if i < 5 {
-			packaging = append(packaging, expected)
-		}
+	packaging, e := s.packaging(&p.Lock)
+	if e != nil {
+		return p, e
 	}
-	if json.Unmarshal(packaging[0], &p.Lock, json.MatchCaseInsensitiveNames(true)) != nil {
-		return p, refused
+	for _, path := range []string{"compose.yaml", "backend-entrypoint.sh", "healthcheck.sh", "Caddyfile"} {
+		if _, e := s.reviewed(path); e != nil {
+			return p, e
+		}
 	}
 	for path, dst := range map[string]any{"owner.json": &p.Owner, "config.json": &p.Config, "applied-compose.json": &p.Applied, "../../images.json": &p.Images} {
 		raw, _ := read(filepath.Join(s.dir, path))
@@ -188,7 +205,7 @@ func (s *site) load() (selection, error) {
 		!id.MatchString(o.Context) ||
 		strings.HasPrefix(o.Context, "-") ||
 		o.Daemon == "" ||
-		im.Packaging != sum(bytes.Join(packaging, []byte("\n"))) ||
+		im.Packaging != packaging ||
 		!imageID.MatchString(im.Backend) ||
 		!imageID.MatchString(im.Edge) {
 		return p, refused
