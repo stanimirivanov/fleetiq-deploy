@@ -1,0 +1,132 @@
+{
+  "id": "H6",
+  "predecessor": "H4",
+  "repository": "stanimirivanov/fleetiq-deploy",
+  "owner": "FleetIQ deployment owner",
+  "revision": "085c97af4cdb43fe1ed15e89d12241d30296a93c",
+  "base": "c4607915b69c0fd5164452fd0cc931cbe8fad045",
+  "edition": "1.0.0",
+  "source": "6f930cf68d46601fdd0c345a1f58964f0e37b03b",
+  "rules": [
+    "Q33",
+    "Q34",
+    "Q36",
+    "Q37",
+    "Q38",
+    "Q39"
+  ],
+  "date": "2026-12-30",
+  "profile": "Development",
+  "level": "offline reporting",
+  "claim": "Manifest refusal and restoration",
+  "expected": "Canceled evidence must withhold all states and the receipt. A full rerun must restore nine states and a receipt.",
+  "observer": "The H4 observer intercepts the first native refusal, repeats it canceled and inspects the decision and receipt independently.",
+  "environment": {
+    "go": "go1.27.3 linux/amd64",
+    "go_sha256": "5f5eb6d0b2fb6aa0bb5d5f8c5f1c944e0de955c925f0111af92a9d8f79680b5b",
+    "CGO_ENABLED": 1,
+    "GOWORK": "off",
+    "GOTOOLCHAIN": "local",
+    "GOPROXY": "off",
+    "GONOPROXY": "none",
+    "GOENV": "off",
+    "GOFLAGS": "-buildvcs=false",
+    "tags": [],
+    "root_module_verified": true
+  },
+  "sha256": {
+    "go.mod": "16eb03364681c0dd91e11e808ba3a734435b31fc7d8ea206721d797be6a44585",
+    "go.sum": "7efdc3b008036bdfd2a6514edbac9d79afccd5a676aaf3bbe4f58a09767b6393",
+    "docs/engineering-local/reporting/record.json": "4b1309b63e09058db2aef5805f17b00b8c6411b49ce78b7f01c518844b8a1f8a",
+    "tools/manifests/tools.lock.json": "b8ae84e9bc1ccd8ee526c3406a43f1996eb2e69fee0f242aa25d1d12d58807c1",
+    "docs/engineering-local/reporting/testdata/refusal_test.go": "6fb38c692971e18860b4ac40766fc580e33b526e1e64145d63d1909add5671a8"
+  },
+  "package": "github.com/stanimirivanov/fleetiq-deploy/docs/engineering-local/reporting/testdata",
+  "command": "go test -count=1 -json ./docs/engineering-local/reporting/testdata",
+  "required": [
+    "package",
+    "TestH4",
+    "TestH4/canceled",
+    "TestH4/restored"
+  ],
+  "controls": {
+    "fault": "A premature in-memory receipt triggered the canceled child. The restored child still passed.",
+    "unavailable": "Filtering out the canceled child left a passing parent and restored child."
+  },
+  "runs": [
+    {
+      "scenario": "complete",
+      "exit": 0,
+      "outcomes": {
+        "package": "pass",
+        "TestH4": "pass",
+        "TestH4/canceled": "pass",
+        "TestH4/restored": "pass"
+      },
+      "gaps": [],
+      "verdict": "pass",
+      "messages": [
+        "TestH4/canceled · expected refusals observed=1",
+        "TestH4/canceled · withheld refusal from helm",
+        "TestH4/restored · expected refusals observed=28"
+      ]
+    },
+    {
+      "scenario": "fault",
+      "exit": 1,
+      "outcomes": {
+        "package": "fail",
+        "TestH4": "fail",
+        "TestH4/canceled": "fail",
+        "TestH4/restored": "pass"
+      },
+      "gaps": [],
+      "verdict": "fail",
+      "messages": [
+        "TestH4/canceled · expected refusals observed=1",
+        "TestH4/canceled · incomplete decision or premature receipt",
+        "TestH4/canceled · withheld refusal from helm",
+        "TestH4/restored · expected refusals observed=28"
+      ]
+    },
+    {
+      "scenario": "unavailable",
+      "exit": 0,
+      "outcomes": {
+        "package": "pass",
+        "TestH4": "pass",
+        "TestH4/canceled": "absent",
+        "TestH4/restored": "pass"
+      },
+      "gaps": [
+        "TestH4/canceled"
+      ],
+      "verdict": "blocked",
+      "messages": [
+        "TestH4/restored · expected refusals observed=28"
+      ]
+    },
+    {
+      "scenario": "restored",
+      "exit": 0,
+      "outcomes": {
+        "package": "pass",
+        "TestH4": "pass",
+        "TestH4/canceled": "pass",
+        "TestH4/restored": "pass"
+      },
+      "gaps": [],
+      "verdict": "pass",
+      "messages": [
+        "TestH4/canceled · expected refusals observed=1",
+        "TestH4/canceled · withheld refusal from helm",
+        "TestH4/restored · expected refusals observed=28"
+      ]
+    }
+  ],
+  "retry": "Remove the injection and filter. Repeat both children using the original locked files.",
+  "limits": "The ten-group catalogue check passed. Installed native checks, full-scope routing and qualification remain separate. Keep simulator #123 isolated.",
+  "exclusions": "No PR, CI parity, qualification or approval claim. Separate obligations and preparation in README.md.",
+  "next_owner": "FleetIQ deployment owner",
+  "replay": "README.md#replay"
+}
