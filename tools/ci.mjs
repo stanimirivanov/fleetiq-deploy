@@ -3,10 +3,9 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { root } from './process.mjs';
-export const expectedWorkflow = `name: Deployment verification
-run-name: \${{ github.event_name == 'workflow_dispatch' && format('FleetIQ full qualification at {0}', github.sha) || format('FleetIQ PR {0} from {1} to {2} at {3}', github.event.pull_request.number, github.event.pull_request.head.sha, github.base_ref, github.sha) }}
+export const expectedWorkflow = `name: Manual deployment qualification
+run-name: FleetIQ full qualification at \${{ github.sha }}
 on:
-  pull_request:
   workflow_dispatch:
     inputs:
       source_revision:
@@ -16,10 +15,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: deploy-\${{ github.event_name }}-\${{ github.event.pull_request.number || github.run_id }}
+  group: deploy-manual-\${{ github.run_id }}
   cancel-in-progress: true
 jobs:
   route:
+    if: github.ref == 'refs/heads/main' && inputs.source_revision == github.sha
     name: Select deployment qualification
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -42,6 +42,7 @@ jobs:
           FLEETIQ_HEAD_SHA: \${{ github.event.pull_request.head.sha }}
           FLEETIQ_SOURCE_REVISION: \${{ inputs.source_revision }}
   structural:
+    needs: route
     name: Harness (\${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -233,6 +234,7 @@ jobs:
             *) exit 1 ;;
           esac
   packages:
+    needs: route
     name: Immutable OCI package round trip
     runs-on: ubuntu-24.04
     timeout-minutes: 15
