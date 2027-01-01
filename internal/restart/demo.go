@@ -19,7 +19,7 @@ import (
 	"github.com/stanimirivanov/fleetiq-deploy/local"
 )
 
-var demoRefused = errors.New("demo-init preflight refused; check private component, recovered local build, reviewed local simulator, demo identity, Caddyfile, Compose files and effective model, vacant names, Docker target and preview")
+var demoRefused = errors.New("demo-init preflight refused; check private component, recovered local build, reviewed local simulator and input files, demo identity, Caddyfile, Compose files and effective model, vacant names, Docker target and preview")
 
 // This digest authorizes no writes.
 func demoPreflight(ctx context.Context, args []string, out io.Writer) error {
@@ -89,14 +89,18 @@ func demoPreflight(ctx context.Context, args []string, out io.Writer) error {
 	if s.verifyDemoModel(ctx, inputs, ref) != nil {
 		return demoRefused
 	}
+	configHash, identitiesHash, e := inputs.simulator.reviewedHashes()
+	if e != nil {
+		return demoRefused
+	}
 	identityHash, edgeHash := sum(inputs.identity), sum(inputs.edge)
 	compose := [3]string{sum(inputs.base), sum(inputs.pipeline), sum(inputs.demo)}
-	b, e := json.Marshal([]any{"demo-inputs-v5", base, parents, component, lockHash, id, result, identityHash, edgeHash, compose, demoModelSHA})
+	b, e := json.Marshal([]any{"demo-inputs-v6", base, parents, component, lockHash, id, result, identityHash, edgeHash, compose, demoModelSHA, configHash, identitiesHash})
 	token := sum(b)
 	if e != nil || len(args) == 4 && args[3] != token {
 		return demoRefused
 	}
-	_, e = fmt.Fprintf(out, "read-only demo-init preflight project fleetiq-dev-%s context %s host %q daemon %s simulator %s id %s backend %s edge %s packaging %s issuer %s browser %s callback %s identity %s caddy %s compose-base %s compose-pipeline %s compose-demo %s model %s --check %s\n", s.name, d.Context, d.Host, sum([]byte(d.Daemon)), ref, id, im.Backend, im.Edge, im.Packaging, demoIssuer, demoBrowser, demoCallback, identityHash, edgeHash, compose[0], compose[1], compose[2], demoModelSHA, token)
+	_, e = fmt.Fprintf(out, "read-only demo-init preflight project fleetiq-dev-%s context %s host %q daemon %s simulator %s id %s backend %s edge %s packaging %s issuer %s browser %s callback %s identity %s caddy %s compose-base %s compose-pipeline %s compose-demo %s model %s simulator-config %s simulator-identities %s --check %s\n", s.name, d.Context, d.Host, sum([]byte(d.Daemon)), ref, id, im.Backend, im.Edge, im.Packaging, demoIssuer, demoBrowser, demoCallback, identityHash, edgeHash, compose[0], compose[1], compose[2], demoModelSHA, configHash, identitiesHash, token)
 	return e
 }
 
@@ -227,6 +231,7 @@ func (s *site) demoTopology() (identity, edge []byte, err error) {
 type demoFiles struct {
 	identity, edge       []byte
 	base, pipeline, demo []byte
+	simulator            simulatorFiles
 }
 
 func (s *site) demoFiles() (demoFiles, error) {
@@ -248,5 +253,6 @@ func (s *site) demoFiles() (demoFiles, error) {
 	if err != nil {
 		return demoFiles{}, err
 	}
+	files.simulator = offlineSimulatorFiles()
 	return files, nil
 }
