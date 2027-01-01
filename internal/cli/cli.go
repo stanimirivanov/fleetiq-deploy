@@ -21,6 +21,7 @@ const help = `Usage: fleetiq-deploy verify manifests [--tools-dir ABSOLUTE_PATH]
        fleetiq-deploy local sources|build [--execute SHA256 | --recover SHA256]
        fleetiq-deploy local init|up|trust|bootstrap|archive-prepare|archive-up|archive-stop|archive-restart|pipeline-analytics-up|pipeline-up|pipeline-stop|analytics-up|analytics-stop|restart|down INSTANCE [--execute SHA256 | --recover SHA256]
        fleetiq-deploy verify candidate ABSOLUTE_DIRECTORY REVIEW_SHA256
+       fleetiq-deploy verify migration attended|unattended ABSOLUTE_DIRECTORY REVIEW_SHA256 INTENT_SHA256 OBSERVATIONS_SHA256
        fleetiq-deploy verify oci-bundle REVISION ABSOLUTE_MANIFEST_RECEIPT
        fleetiq-deploy verify oci-result ABSOLUTE_DIRECTORY REVIEW_SHA256
 
@@ -46,6 +47,30 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 0
 	case len(args) >= 2 && args[0] == "verify" && (args[1] == "oci-bundle" || args[1] == "oci-result"):
 		return pilot(args, stdout, stderr)
+	case len(args) >= 2 && args[0] == "verify" && args[1] == "migration":
+		if len(args) == 3 && args[2] == "--help" {
+			fmt.Fprint(stdout, help)
+			return 0
+		}
+		if len(args) != 7 || (args[2] != "attended" && args[2] != "unattended") ||
+			!filepath.IsAbs(args[3]) || filepath.Clean(args[3]) != args[3] {
+			fmt.Fprint(stderr, help)
+			return 2
+		}
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		defer cancel()
+		raw, proposed, err := release.Migration(ctx, args[2], args[3], args[4], args[5], args[6])
+		if err != nil {
+			fmt.Fprintln(stderr, "migration evidence incomplete")
+			return 1
+		}
+		if n, err := stdout.Write(append(raw, '\n')); err != nil || n != len(raw)+1 {
+			return 1
+		}
+		if !proposed {
+			return 3
+		}
+		return 0
 	case len(args) >= 2 && args[0] == "verify" && args[1] == "candidate":
 		if len(args) == 3 && args[2] == "--help" {
 			fmt.Fprint(stdout, help)

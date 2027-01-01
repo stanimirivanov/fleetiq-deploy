@@ -27,3 +27,33 @@ session and roster checks, FleetIQ registration and a separate delegated
 history credential. Do not send this token to Grafana or the history reader.
 This synthetic exercise provides no production realm, MFA, customer access
 or changes to native FleetIQ sign-in.
+
+## Foreground panel contract
+
+Run `node --test tools/tests/panel.test.mjs` to exercise the isolated
+[panel adapter](../../tools/specialist/panel.mjs). No Grafana installation,
+signed connector, browser route or production authority is included.
+
+Construct one adapter per fixed panel and login on the trusted server.
+Supply the opaque broker login, exact Viewer mapping, reviewed query and
+a synchronous renderer. The renderer must erase values on `null`. Only
+a complete authorized traversal can emit an array. An empty array means
+no hot observations. Preserve event basis, quality and lossless values.
+Do not cache results or send the login, continuation or token to the browser.
+
+Only the trusted connector can translate a verified interactive request
+to `refresh('foreground')`. That argument cannot authenticate a browser.
+Invoke `close()` on disconnect, revocation, navigation or logout. Create a
+new adapter after login. A replacement refresh aborts the previous signal.
+The adapter passes it as the third argument to the broker read and ignores
+late replies. The [broker](https://github.com/stanimirivanov/fleetiq-deploy/issues/271)
+must propagate cancellation to its transport before installed qualification.
+
+The synthetic limit is four pages of at most 100 observations and 1 MiB
+per page. A continuation beyond that bound clears the panel. Narrow the
+time range instead of presenting a partial result. The
+[private reader](https://github.com/stanimirivanov/fleetiq-platform/issues/813)
+authorizes each page and its release. [Connector qualification](https://github.com/stanimirivanov/fleetiq-deploy/issues/241)
+must still prove the signed foreground binding, wire compatibility, actual
+upstream cancellation and visible panel clearing through Grafana. Discard
+the adapter to roll back. Native FleetIQ is unchanged.
