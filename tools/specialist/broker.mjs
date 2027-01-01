@@ -13,12 +13,13 @@ function requireAccess(ok) {
 
 function transport({ port, key, cert, ca }) {
   requireAccess(Number.isInteger(port) && port > 0 && key && cert && ca);
-  return (path, payload, token) =>
+  return (path, payload, token, signal) =>
     new Promise((resolve, reject) => {
       const body = JSON.stringify(payload);
       requireAccess(Buffer.byteLength(body) <= 16384);
       const headers = { 'Content-Type': 'application/json' };
       if (token) headers.Authorization = `Bearer ${token}`;
+      const timeout = AbortSignal.timeout(5000);
       const req = request(
         {
           host: '127.0.0.1',
@@ -31,7 +32,7 @@ function transport({ port, key, cert, ca }) {
           method: 'POST',
           path,
           headers,
-          signal: AbortSignal.timeout(5000),
+          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         },
         (res) => {
           let size = 0;
@@ -194,15 +195,18 @@ export function broker({ roster, tenants = [], keys, tls, now = Date.now }) {
       requireAccess(sessions.get(id) === s);
       return { 'X-WEBAUTH-USER': s.member.viewer };
     },
-    async read(id, input) {
+    async read(id, input, signal) {
+      requireAccess(
+        signal === undefined || (signal instanceof AbortSignal && !signal.aborted),
+      );
       const query = structuredClone(input);
       requireAccess(enrolled.has(query.tenant_id));
       const s = sessions.get(id);
       await check(id, s, query.tenant_id);
-      requireAccess(sessions.get(id) === s);
-      const page = await post('/private/v1/history', query, s.token);
+      requireAccess(!signal?.aborted && sessions.get(id) === s);
+      const page = await post('/private/v1/history', query, s.token, signal);
       await check(id, s, query.tenant_id);
-      requireAccess(sessions.get(id) === s && page !== null);
+      requireAccess(!signal?.aborted && sessions.get(id) === s && page !== null);
       return page;
     },
     async logout(id) {

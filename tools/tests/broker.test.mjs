@@ -97,9 +97,16 @@ async function fixture(t) {
         )
           return send(null);
         state.pages++;
+        if (state.holdPage) {
+          res.on('close', () => state.closedPage.resolve(!res.writableEnded));
+          res.write('{"rows":[');
+          state.holdPage.resolve();
+          return;
+        }
         state.during?.();
         return send({ rows: [42] });
       }
+      if (req.url === '/status') state.onStatus?.();
       const { issuance } = b;
       if (req.url === '/register' && !state.reject) state.registered.add(issuance);
       if (req.url === '/close' && !state.failClose) state.closed.add(issuance);
@@ -258,4 +265,62 @@ test('fixed ingress strips identity headers and blocks independent Grafana acces
   );
   assert.equal(logout.status, 303);
   assert.equal((await get('/dashboard', cookie)).status, 403);
+});
+
+test('a cancelled foreground read closes the partial TLS response without closing the login', async (t) => {
+  const { app, login, state } = await fixture(t);
+  const id = await login();
+  await assert.rejects(
+    app.read(id, query, AbortSignal.abort()),
+    /^Error: Specialist access denied$/,
+  );
+  assert.equal(state.pages, 0);
+  state.holdPage = Promise.withResolvers();
+  state.closedPage = Promise.withResolvers();
+  const controller = new AbortController();
+  const pending = app.read(id, query, controller.signal);
+  await state.holdPage.promise;
+  const deadline = AbortSignal.timeout(2500);
+  controller.abort(new Error('synthetic private diagnostic'));
+  await assert.rejects(pending, /^Error: Specialist access denied$/);
+  assert.equal(await state.closedPage.promise, true);
+  assert.equal(
+    deadline.aborted,
+    false,
+    'peer must close before the ordinary five-second transport timeout',
+  );
+  state.holdPage = null;
+  assert.deepEqual(await app.read(id, query), { rows: [42] });
+  assert.equal(state.pages, 2);
+});
+
+test('cancellation during status checks blocks dispatch and release without skipping denial', async (t) => {
+  const { app, login, state } = await fixture(t);
+  const id = await login();
+  for (const stopAt of [1, 2]) {
+    const controller = new AbortController();
+    let calls = 0;
+    state.onStatus = () => {
+      if (++calls === stopAt) controller.abort();
+    };
+    await assert.rejects(
+      app.read(id, query, controller.signal),
+      /^Error: Specialist access denied$/,
+    );
+    assert.equal(state.pages, stopAt - 1);
+    state.onStatus = null;
+    assert.deepEqual(await app.proxy(id), { 'X-WEBAUTH-USER': 'viewer-a' });
+  }
+  const controller = new AbortController();
+  state.onStatus = () => {
+    state.allowed = false;
+    controller.abort();
+  };
+  await assert.rejects(
+    app.read(id, query, controller.signal),
+    /^Error: Specialist access denied$/,
+  );
+  state.onStatus = null;
+  state.allowed = true;
+  await assert.rejects(app.proxy(id));
 });

@@ -46,3 +46,18 @@ close affected bindings at the authority and rotate credentials before a
 fresh sign-in. Keep the witness outside the restore set. No test establishes
 production recovery, signed plugin compatibility or installed Grafana behavior.
 Discard the isolated fixture to roll back. Native FleetIQ is unchanged.
+
+## Foreground cancellation
+
+Pass the panel's optional third argument unchanged to
+`read(login, query, signal)`. A pre-cancelled read never dispatches a page.
+Cancelling during history transfer closes that request's TLS connection.
+The existing five-second limit still applies. Cancellation never authorizes
+release of a buffered reply. Status checks already in flight finish under
+their own deadline so a concurrent denial still invalidates the login.
+A cancelled page by itself does not end a healthy session.
+
+The loopback fixture observes the server socket close during an incomplete
+response. This does not establish that the database stopped processing, or
+that an installed Grafana disconnect reaches the adapter. Verify both
+boundaries before enabling the [connector](https://github.com/stanimirivanov/fleetiq-deploy/issues/241).
