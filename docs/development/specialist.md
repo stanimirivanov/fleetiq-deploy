@@ -57,3 +57,9 @@ authorizes each page and its release. [Connector qualification](https://github.c
 must still prove the signed foreground binding, wire compatibility, actual
 upstream cancellation and visible panel clearing through Grafana. Discard
 the adapter to roll back. Native FleetIQ is unchanged.
+
+## Signed connector admission
+
+Before any query test, run the [isolated Grafana check](specialist-connector.md).
+The unsigned control must produce an explicit signature refusal. Keep the
+connector disabled until the separate signed build and interaction checks pass.
