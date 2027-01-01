@@ -155,7 +155,7 @@ operations remain tracked under [#123](https://github.com/stanimirivanov/fleetiq
 ## CI prerequisites and evidence recovery
 
 pnpm 12 installs a native executable. Its exact pinned global installation must
-run its own setup scripts. Bootstrap explicitly allows only `pnpm@12.5.1`
+run its own setup scripts. Bootstrap explicitly allows only `pnpm@12.10.0`
 with npm's strict script policy; do not add `--ignore-scripts` to that bootstrap
 command. This does not enable lifecycle scripts for application dependencies. The shared adapter discovers native PATH/adjacent npm executables
 and JavaScript/Corepack entries without a shell; only an exact successful version

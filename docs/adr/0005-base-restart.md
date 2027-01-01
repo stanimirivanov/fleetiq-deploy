@@ -1,5 +1,9 @@
 # ADR 0005 · Guard an existing local base restart
 
+## TL;DR
+
+Restart only the existing three-service base when the reviewed Compose model and running service hashes still match. Apply configuration changes separately.
+
 Accepted for offline implementation under [#123](https://github.com/stanimirivanov/fleetiq-deploy/issues/123).
 Live parity and retirement remain open in [#147](https://github.com/stanimirivanov/fleetiq-deploy/issues/147).
 
