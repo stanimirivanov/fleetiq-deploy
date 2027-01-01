@@ -187,7 +187,7 @@ func installedBuild(t *testing.T, root, bin string) {
 		pin := strings.TrimSpace(read(root + "/.local/sources/" + role + "/.git/HEAD"))
 		args := "--build-arg RUST_IMAGE=" + lock.Images["rust"] + " --build-arg RUNTIME_IMAGE=" + lock.Images["runtime"]
 		if i == 1 {
-			args = "--build-arg NODE_IMAGE=" + lock.Images["node"] + " --build-arg EDGE_IMAGE=" + lock.Images["edge"] + " --build-arg PNPM_VERSION=12.5.1"
+			args = "--build-arg NODE_IMAGE=" + lock.Images["node"] + " --build-arg EDGE_IMAGE=" + lock.Images["edge"] + " --build-arg PNPM_VERSION=12.10.0"
 		}
 		suffix := " --file local/images/" + name + ".Dockerfile " + args + " --label org.opencontainers.image.revision=" + pin + " --label org.opencontainers.image.source=https://github.com/stanimirivanov/fleetiq-" + role + ".git --label com.fleetiq.deploy.packaging=" + hash + " .local/sources/" + role
 		if !strings.HasPrefix(calls[i], "--host unix:///fixture.sock buildx build --builder default --load --quiet --metadata-file ") || !strings.HasSuffix(calls[i], suffix) {

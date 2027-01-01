@@ -29,5 +29,21 @@
         "organizeImports": "on"
       }
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": [
+        "internal/cli/testdata/demo.json",
+        "internal/cli/testdata/simulator-config.json",
+        "internal/cli/testdata/simulator-identities.json",
+        "internal/release/testdata/helm/config.json",
+        "internal/release/testdata/helm/manifest.json",
+        "internal/verification/testdata/manifest.json",
+        "internal/verification/testdata/qualification.json"
+      ],
+      "formatter": {
+        "enabled": false
+      }
+    }
+  ]
 }
