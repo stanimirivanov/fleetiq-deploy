@@ -38,8 +38,9 @@ type migrationReport struct {
 // Missing progress or authority blocks continuation without erasing a
 // verified commit. Any foreign identity still takes precedence.
 type findings struct {
-	reasons  map[string]bool
-	conflict bool
+	reasons        map[string]bool
+	conflict       bool
+	attributionGap bool
 }
 
 func (d *findings) check(name, want, got string) {
@@ -76,9 +77,17 @@ func (d *findings) original(scope string, want, got effectID) {
 
 func (p migrationPlan) ledger(d *findings, o migrationObservations) {
 	l := o.Ledger
-	d.check("ledger.schema", p.Schema, l.Schema)
 	seen := map[string]bool{}
 	for _, row := range l.Rows {
+		// A failed row is a contradiction even without its version.
+		if row.Success == nil {
+			d.reasons["missing.ledger.success"] = true
+		} else if !*row.Success {
+			d.changed("ledger.success")
+		}
+		if row.Checksum == "" {
+			d.reasons["missing.ledger.checksum"] = true
+		}
 		if row.Version == "" {
 			d.reasons["missing.ledger.version"] = true
 			continue
@@ -92,11 +101,6 @@ func (p migrationPlan) ledger(d *findings, o migrationObservations) {
 			d.changed("ledger.version")
 		} else {
 			d.check("ledger.checksum", checksum, row.Checksum)
-		}
-		if row.Success == nil {
-			d.reasons["missing.ledger.success"] = true
-		} else if !*row.Success {
-			d.changed("ledger.success")
 		}
 	}
 	for key := range p.inventory {
@@ -119,7 +123,6 @@ func (p migrationPlan) compare(d *findings, o migrationObservations) (recovery.C
 	}
 	id := p.Original
 	d.target("storage", id.storage, o.Storage)
-	d.check("ledger.database", id.Database, o.Ledger.Database)
 	if o.Acknowledgement != nil {
 		d.original("ack", id, *o.Acknowledgement)
 		add(recovery.Acknowledgement, "ack", o.Acknowledgement.binding())
@@ -139,9 +142,18 @@ func (p migrationPlan) compare(d *findings, o migrationObservations) (recovery.C
 			d.changed("transaction.outcome")
 		}
 	}
+	// A gap in a supplied identity must be resolved before retrying an
+	// interrupted read. An unavailable ledger alone is a read interruption.
+	d.attributionGap = len(d.reasons) > 0
+	d.check("ledger.database", id.Database, o.Ledger.Database)
+	if o.Ledger.Status == "observed" || o.Ledger.Schema != "" {
+		d.check("ledger.schema", p.Schema, o.Ledger.Schema)
+	}
+	if o.Ledger.Status == "observed" || len(o.Ledger.Rows) > 0 {
+		p.ledger(d, o)
+	}
 	switch o.Ledger.Status {
 	case "observed":
-		p.ledger(d, o)
 		if tx == nil {
 			d.reasons["missing.transaction"] = true
 			// A ledger observation is a real row, but it does not identify
@@ -158,9 +170,6 @@ func (p migrationPlan) compare(d *findings, o migrationObservations) (recovery.C
 		}
 	case "", "interrupted":
 		add(recovery.InterruptedRead, "ledger", recovery.Binding{})
-		if len(o.Ledger.Rows) > 0 {
-			p.ledger(d, o)
-		}
 	default:
 		return recovery.Comparison{}, refused
 	}
@@ -229,7 +238,7 @@ func (p migrationPlan) authority(d *findings, o migrationObservations, now time.
 	for name, ok := range map[string]bool{
 		"request-current": !now.Before(p.request.Created) && now.Before(p.request.Expires),
 		"approval":        a.Approved && now.Before(a.ValidUntil),
-		"replacement":     identifier.MatchString(a.Replacement) && a.Replacement != p.Original.Attempt,
+		"replacement":     identifier.MatchString(a.Replacement) && a.Replacement != p.Original.Attempt && a.Replacement != p.Original.Send,
 		"exclusive":       a.Exclusive, "fence": a.Fenced,
 		"workflows": a.Workflows, "jobs": a.Jobs, "pods": a.Pods, "sessions": a.Sessions, "prepared": a.Prepared,
 		"database-closed": a.DatabaseClosed, "launch-closed": a.LaunchClosed, "activation-closed": a.ActivationClosed,
@@ -275,7 +284,7 @@ func (p migrationPlan) assess(o migrationObservations, now time.Time) (migration
 		}
 	case comparison.State == recovery.Inconclusive:
 		r.Next = "read-transaction-attribution"
-		if d.reasons["interrupted"] || comparison.Next == recovery.ReadObservation {
+		if !d.attributionGap && (d.reasons["interrupted"] || comparison.Next == recovery.ReadObservation) {
 			r.Next = "repeat-ledger-read"
 		}
 	case comparison.State == recovery.Missing:

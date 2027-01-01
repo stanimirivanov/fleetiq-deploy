@@ -111,9 +111,23 @@ func TestInstalledMigration(t *testing.T) {
 			m := migrationFixture(t.TempDir(), profile, upgrade)
 			for _, mode := range []string{"attended", "unattended"} {
 				got := m.read(t, bin, mode, 0)
-				if got["state"] != "matching" || got["authority"] != "current" || got["mode"] != mode || got["profile"] != profile || got["recommendation"] != "propose-completion" || string(encode(got["proposal"])) != `{"attempt":"attempt-a","intent":"intent-a","phase":"migration","request":"request-a","version":"rv-7"}` {
+				if got["state"] != "matching" || got["authority"] != "current" || got["mode"] != mode || got["profile"] != profile ||
+					got["recommendation"] != "propose-completion" || got["nextRead"] != "recheck-request-phase-ledger-fence" ||
+					got["review"] != m.reviewPin || got["intentDigest"] != m.intentPin || got["observationsDigest"] != m.observationPin ||
+					string(encode(got["reasons"])) != "[]" || !bytes.Equal(encode(got["original"]), encode(m.intent["original"])) ||
+					string(encode(got["references"])) != `["intent","ledger","progress","request","review","storage","takeover","transaction"]` ||
+					string(encode(got["prohibited"])) != `["job","transaction","migration","progress","phase","ref","activation","publication"]` ||
+					string(encode(got["proposal"])) != `{"attempt":"attempt-a","intent":"intent-a","phase":"migration","request":"request-a","version":"rv-7"}` {
 					t.Fatalf("unqualified outcome: %s", encode(got))
 				}
+				m.observations["acknowledgement"] = m.observations["transaction"].(obj)["original"]
+				m.sealEvidence()
+				withAck := m.read(t, bin, mode, 0)
+				if !slices.Contains(withAck["references"].([]any), any("ack")) || !bytes.Equal(encode(withAck["proposal"]), encode(got["proposal"])) {
+					t.Fatal("acknowledgement changed proposal", withAck)
+				}
+				delete(m.observations, "acknowledgement")
+				m.sealEvidence()
 			}
 		}
 	}
@@ -137,6 +151,27 @@ func TestInstalledMigrationHolds(t *testing.T) {
 			{"cluster", "conflicting", "compare-ledger", "changed.storage.cluster", func(o obj) { o["storage"].(obj)["cluster"] = "cluster-b" }},
 			{"schema-only", "inconclusive", "read-transaction-attribution", "missing.ledger.row", func(o obj) { delete(o, "transaction"); delete(o["ledger"].(obj), "rows") }},
 			{"hidden-ledger", "inconclusive", "repeat-ledger-read", "interrupted", func(o obj) { delete(o, "ledger") }},
+			{"send-as-replacement", "matching", "verify-takeover", "missing.replacement", func(o obj) {
+				o["takeover"].(obj)["replacement"] = "send-a"
+			}},
+			{"interrupted-no-attempt", "inconclusive", "read-transaction-attribution", "missing.transaction.attempt", func(o obj) {
+				o["ledger"].(obj)["status"] = "interrupted"
+				delete(o["transaction"].(obj)["original"].(obj), "attempt")
+			}},
+			{"interrupted-no-intent", "inconclusive", "read-transaction-attribution", "missing.transaction.intent", func(o obj) {
+				o["ledger"].(obj)["status"] = "interrupted"
+				delete(o["transaction"].(obj)["original"].(obj), "intent")
+			}},
+			{"interrupted-foreign-schema", "conflicting", "compare-ledger", "changed.ledger.schema", func(o obj) {
+				o["ledger"] = obj{"status": "interrupted", "schema": "other", "database": "db-a"}
+			}},
+			{"absent-foreign-schema", "conflicting", "compare-ledger", "changed.ledger.schema", func(o obj) {
+				delete(o, "transaction")
+				o["ledger"] = obj{"status": "absent", "schema": "other", "database": "db-a"}
+			}},
+			{"failed-unversioned", "conflicting", "compare-ledger", "changed.ledger.success", func(o obj) {
+				o["ledger"].(obj)["rows"] = []obj{{"success": false}}
+			}},
 			{"interrupted", "inconclusive", "repeat-ledger-read", "interrupted", func(o obj) { o["ledger"].(obj)["status"] = "interrupted" }},
 			{"absent", "missing", "read-commit-history", "absent", func(o obj) { delete(o, "transaction"); o["ledger"] = obj{"status": "absent", "database": "db-a"} }},
 			{"disappeared", "conflicting", "compare-ledger", "changed.existence", func(o obj) {
