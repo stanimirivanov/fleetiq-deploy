@@ -51,6 +51,16 @@ The render uses the reviewed simulator digest and fixed synthetic project,
 paths, user, application images and identity selections. It cannot establish
 that an actual installation works. No Compose project is started.
 
+Compare `simulator-config` and `simulator-identities` with the SHA-256 of
+[config.json](../../internal/cli/testdata/simulator-config.json) and
+[identities.json](../../internal/cli/testdata/simulator-identities.json),
+including each final newline. Both invocations prepare the pair in memory
+and check the exact bytes. The single synthetic device and record time are
+fixed for repeatable offline checks against `tcp-ingestion:55027`. No seed
+journal is read or written. A mismatch requires restoring the reviewed CLI
+and checking both digests again. These inputs establish no live identity,
+record freshness or delivery.
+
 Use the value after `--check` for SHA256. Refresh older previews.
 Both calls only inspect. Neither creates identity, pulls images nor grants
 execution. A mismatch exits 1. Restore the original selection and repeat the

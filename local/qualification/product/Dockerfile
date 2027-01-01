@@ -4,7 +4,7 @@ USER root
 RUN apt-get update && apt-get install --no-install-recommends -y openssl libnss3-tools && rm -rf /var/lib/apt/lists/*
 WORKDIR /fixture
 COPY package.json pnpm-lock.yaml ./
-RUN npm install --global pnpm@12.5.1 --allow-scripts=pnpm@12.5.1 --strict-allow-scripts && pnpm install --frozen-lockfile
+RUN npm install --global pnpm@12.10.0 --allow-scripts=pnpm@12.10.0 --strict-allow-scripts && pnpm install --frozen-lockfile
 COPY local/qualification/product ./local/qualification/product
 COPY local/demo/seed.mjs local/demo/identity.yaml ./local/demo/
 COPY tools/demo-seed.mjs ./tools/demo-seed.mjs

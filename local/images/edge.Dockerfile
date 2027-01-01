@@ -1,7 +1,7 @@
 ARG NODE_IMAGE
 ARG EDGE_IMAGE
 FROM ${NODE_IMAGE} AS build
-ARG PNPM_VERSION=12.5.1
+ARG PNPM_VERSION=12.10.0
 WORKDIR /workspace
 RUN npm install --global pnpm@${PNPM_VERSION} --ignore-scripts
 COPY . .

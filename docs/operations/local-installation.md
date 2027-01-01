@@ -9,7 +9,7 @@ this development composition as a production installation.
 
 ## Prerequisites and first build
 
-Use Node 24.18.0, pnpm 12.5.1 and Docker Linux containers with Compose 5.5.1.
+Use Node 24.18.0, pnpm 12.10.0 and Docker Linux containers with Compose 5.5.1.
 Start a local Linux Docker engine. In CI the checksum-verified Compose
 installer is available as `node tools/install-compose.mjs`.
 

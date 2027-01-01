@@ -88,7 +88,13 @@ export function structure() {
   const workflow = parse(
     readFileSync(resolve(root, '.github/workflows/ci.yml'), 'utf8'),
   );
-  assert.deepEqual(Object.keys(workflow.on), ['pull_request', 'workflow_dispatch']);
+  assert.deepEqual(Object.keys(workflow.on), ['workflow_dispatch']);
+  assert.equal(
+    workflow.jobs.route.if,
+    "github.ref == 'refs/heads/main' && inputs.source_revision == github.sha",
+  );
+  assert.equal(workflow.jobs.structural.needs, 'route');
+  assert.equal(workflow.jobs.packages.needs, 'route');
   assert.deepEqual(workflow.permissions, { contents: 'read' });
   const requiredCommands = {
     build: [

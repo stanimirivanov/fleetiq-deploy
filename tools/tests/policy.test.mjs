@@ -190,11 +190,15 @@ test('CI parity covers omitted checks, conditional skips, weakened permissions a
     ['include-hidden-files: true', 'include-hidden-files: false'],
     ['node tools/ci-evidence.mjs structural', 'echo evidence-skipped'],
     [
-      'npm install --global pnpm@12.5.1',
-      'npm install --global pnpm@12.5.1 --ignore-scripts',
+      'npm install --global pnpm@12.10.0',
+      'npm install --global pnpm@12.10.0 --ignore-scripts',
     ],
     ['contents: read', 'contents: write'],
-    ['on:\n  pull_request:', 'on:\n  push:'],
+    ['on:\n  workflow_dispatch:', 'on:\n  pull_request:\n  workflow_dispatch:'],
+    ["github.ref == 'refs/heads/main'", "github.ref != ''"],
+    ['inputs.source_revision == github.sha', 'true'],
+    ['structural:\n    needs: route', 'structural:'],
+    ['packages:\n    needs: route', 'packages:'],
     ['pnpm "$FLEETIQ_QUALIFIER"', 'pnpm test'],
     ['timeout-minutes: 15', 'continue-on-error: true\n    timeout-minutes: 15'],
   ])
