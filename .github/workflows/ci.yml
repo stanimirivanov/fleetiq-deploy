@@ -53,7 +53,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24.18.0
-      - run: npm install --global pnpm@12.5.1 --allow-scripts=pnpm@12.5.1 --strict-allow-scripts
+      - run: npm install --global pnpm@12.10.0 --allow-scripts=pnpm@12.10.0 --strict-allow-scripts
       - run: pnpm install --frozen-lockfile
       - run: pnpm secrets:install
       - name: Install checksum-verified offline manifest tools and schemas
@@ -91,7 +91,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24.18.0
-      - run: npm install --global pnpm@12.5.1 --allow-scripts=pnpm@12.5.1 --strict-allow-scripts
+      - run: npm install --global pnpm@12.10.0 --allow-scripts=pnpm@12.10.0 --strict-allow-scripts
       - run: pnpm install --frozen-lockfile
       - name: Install checksum-verified Compose
         run: node tools/install-compose.mjs
@@ -138,7 +138,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24.18.0
-      - run: npm install --global pnpm@12.5.1 --allow-scripts=pnpm@12.5.1 --strict-allow-scripts
+      - run: npm install --global pnpm@12.10.0 --allow-scripts=pnpm@12.10.0 --strict-allow-scripts
       - run: pnpm install --frozen-lockfile
       - run: pnpm secrets:install
       - name: Install checksum-verified Compose
@@ -241,7 +241,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24.18.0
-      - run: npm install --global pnpm@12.5.1 --allow-scripts=pnpm@12.5.1 --strict-allow-scripts
+      - run: npm install --global pnpm@12.10.0 --allow-scripts=pnpm@12.10.0 --strict-allow-scripts
       - run: pnpm install --frozen-lockfile
       - run: pnpm secrets:install
       - run: pnpm manifests:install

@@ -16,9 +16,9 @@ import (
 // The old renderer remains inert migration evidence.
 func TestProtectedWorkflow(t *testing.T) {
 	for path, want := range map[string]string{
-		".github/workflows/ci.yml":                 "a03eba3fb262502a54ec242258317680cc9a5525676a8df0cf7e2530287e056a",
-		".github/workflows/publish-release.yml":    "01c132f5f99d187f00adccbae4f281d104cce1a1725959d50482cdf9449fdc50",
-		"tools/ci.mjs":                             "1d212579e26854f0370260d3e699403f407e2b75fa3de16a8f761aefa0d43457",
+		".github/workflows/ci.yml":                 "27679faf787b9311d40355858dcd43a99bf4cb26238f17bc39280d0b8b7c9de5",
+		".github/workflows/publish-release.yml":    "59dfe6772fd4d2edeb0e890497bfa3386eb059f7da34b741ff8e1bf1c60dbd36",
+		"tools/ci.mjs":                             "539ab07a0cf57cd2e80a30bdd6a7d9d64a845e08a1c0d97de34531c480729f3b",
 		".github/workflows/manifest-candidate.yml": "e299c63906905a6029a1b971644ff98b406447660ac50f1c5367467a7e566666",
 	} {
 		raw, err := os.ReadFile("../../" + path)

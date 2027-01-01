@@ -76,7 +76,7 @@ function environment(directory) {
   delete value.npm_execpath;
   return value;
 }
-function cli(file, version = '12.5.1', exit = 0) {
+function cli(file, version = '12.10.0', exit = 0) {
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(
     file,
@@ -116,7 +116,7 @@ test('JavaScript/Corepack launchers require an exact successful version and igno
   for (const [version, exit] of [
     ['12.5.2', 0],
     ['', 0],
-    ['12.5.1', 2],
+    ['12.10.0', 2],
   ]) {
     cli(entry, version, exit);
     assert.throws(() => pinnedPnpm({ environment: env }), /pinned pnpm executable/u);

@@ -27,7 +27,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24.18.0
-      - run: npm install --global pnpm@12.5.1 --allow-scripts=pnpm@12.5.1 --strict-allow-scripts
+      - run: npm install --global pnpm@12.10.0 --allow-scripts=pnpm@12.10.0 --strict-allow-scripts
       - run: pnpm install --frozen-lockfile
       - run: node tools/releases/cli.mjs authorize
         env:
@@ -51,7 +51,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24.18.0
-      - run: npm install --global pnpm@12.5.1 --allow-scripts=pnpm@12.5.1 --strict-allow-scripts
+      - run: npm install --global pnpm@12.10.0 --allow-scripts=pnpm@12.10.0 --strict-allow-scripts
       - run: pnpm install --frozen-lockfile
       - run: pnpm secrets:install
       - run: pnpm manifests:install

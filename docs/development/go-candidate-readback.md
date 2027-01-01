@@ -1,5 +1,9 @@
 # Verify a retained FleetIQ candidate
 
+## TL;DR
+
+Use an independently authenticated review digest to check the retained candidate offline. A successful check establishes consistency with that digest. It does not establish current deployment or publication state.
+
 Build with Go 1.27.3 on Linux amd64. From a release-preparation session
 with a **separately authenticated** review digest, run
 

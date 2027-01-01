@@ -99,7 +99,7 @@ export function validateLock(value = lock) {
     assert.match(image, /^[a-z0-9/.-]+:[a-zA-Z0-9.-]+@sha256:[a-f0-9]{64}$/u);
   exactKeys(value.tools, ['node', 'pnpm', 'compose']);
   assert.equal(value.tools.node, '24.18.0');
-  assert.equal(value.tools.pnpm, '12.5.1');
+  assert.equal(value.tools.pnpm, '12.10.0');
   assert.equal(value.tools.compose, '5.5.1');
 }
 export function ownedPath(parent, candidate, exists = true) {

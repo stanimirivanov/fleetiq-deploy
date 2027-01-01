@@ -190,8 +190,8 @@ test('CI parity covers omitted checks, conditional skips, weakened permissions a
     ['include-hidden-files: true', 'include-hidden-files: false'],
     ['node tools/ci-evidence.mjs structural', 'echo evidence-skipped'],
     [
-      'npm install --global pnpm@12.5.1',
-      'npm install --global pnpm@12.5.1 --ignore-scripts',
+      'npm install --global pnpm@12.10.0',
+      'npm install --global pnpm@12.10.0 --ignore-scripts',
     ],
     ['contents: read', 'contents: write'],
     ['on:\n  workflow_dispatch:', 'on:\n  pull_request:\n  workflow_dispatch:'],
