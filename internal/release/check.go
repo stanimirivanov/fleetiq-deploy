@@ -213,6 +213,19 @@ func (r review) accepts(c candidate, rel release, now time.Time) bool {
 }
 
 func Verify(ctx context.Context, dir, pin string) ([]byte, error) {
+	return verify(ctx, dir, pin, candidateReport)
+}
+
+type verifiedCandidate struct {
+	review     review
+	candidate  candidate
+	release    release
+	graph, pin string
+}
+
+// Keep the verified selection and its directory together until readback.
+// In particular, never reopen the candidate by name for migration recovery.
+func verify(ctx context.Context, dir, pin string, read func(bundle, verifiedCandidate) ([]byte, error)) ([]byte, error) {
 	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil || resolved != dir {
 		return nil, refused
@@ -273,6 +286,11 @@ func Verify(ctx context.Context, dir, pin string) ([]byte, error) {
 	if ctx.Err() != nil || !r.accepts(c, rel, time.Now()) {
 		return nil, refused
 	}
+	return read(b, verifiedCandidate{r, c, rel, graph, pin})
+}
+
+func candidateReport(_ bundle, selection verifiedCandidate) ([]byte, error) {
+	r, c, rel, graph, pin := selection.review, selection.candidate, selection.release, selection.graph, selection.pin
 	return json.Marshal(map[string]any{"format": "fleetiq-candidate-readback.v1",
 		"profile":       r.Profile,
 		"review":        pin,
