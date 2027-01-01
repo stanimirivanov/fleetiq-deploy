@@ -58,7 +58,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24.18.0
-      - run: npm install --global pnpm@12.5.1 --allow-scripts=pnpm@12.5.1 --strict-allow-scripts
+      - run: npm install --global pnpm@12.10.0 --allow-scripts=pnpm@12.10.0 --strict-allow-scripts
       - run: pnpm install --frozen-lockfile
       - run: pnpm secrets:install
       - name: Install checksum-verified offline manifest tools and schemas
@@ -96,7 +96,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24.18.0
-      - run: npm install --global pnpm@12.5.1 --allow-scripts=pnpm@12.5.1 --strict-allow-scripts
+      - run: npm install --global pnpm@12.10.0 --allow-scripts=pnpm@12.10.0 --strict-allow-scripts
       - run: pnpm install --frozen-lockfile
       - name: Install checksum-verified Compose
         run: node tools/install-compose.mjs
@@ -143,7 +143,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24.18.0
-      - run: npm install --global pnpm@12.5.1 --allow-scripts=pnpm@12.5.1 --strict-allow-scripts
+      - run: npm install --global pnpm@12.10.0 --allow-scripts=pnpm@12.10.0 --strict-allow-scripts
       - run: pnpm install --frozen-lockfile
       - run: pnpm secrets:install
       - name: Install checksum-verified Compose
@@ -246,7 +246,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24.18.0
-      - run: npm install --global pnpm@12.5.1 --allow-scripts=pnpm@12.5.1 --strict-allow-scripts
+      - run: npm install --global pnpm@12.10.0 --allow-scripts=pnpm@12.10.0 --strict-allow-scripts
       - run: pnpm install --frozen-lockfile
       - run: pnpm secrets:install
       - run: pnpm manifests:install
@@ -277,7 +277,7 @@ export function verifyWorkflow(
 }
 export const expectedPublicationWorkflow =
   // biome-ignore lint/suspicious/noTemplateCurlyInString: GitHub expressions are literal workflow content.
-  'name: Publish immutable release packages\non:\n  workflow_dispatch:\n    inputs:\n      source_revision:\n        description: Exact reviewed current main commit\n        required: true\n        type: string\npermissions:\n  contents: read\nconcurrency:\n  group: release-package-publication\n  cancel-in-progress: false\njobs:\n  authorize:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    permissions:\n      contents: read\n      actions: read\n      pull-requests: read\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          ref: ${{ github.sha }}\n          persist-credentials: false\n      - uses: actions/setup-node@v7\n        with:\n          node-version: 24.18.0\n      - run: npm install --global pnpm@12.5.1 --allow-scripts=pnpm@12.5.1 --strict-allow-scripts\n      - run: pnpm install --frozen-lockfile\n      - run: node tools/releases/cli.mjs authorize\n        env:\n          GITHUB_TOKEN: ${{ github.token }}\n          FLEETIQ_SOURCE_REVISION: ${{ inputs.source_revision }}\n  publish:\n    needs: authorize\n    runs-on: ubuntu-24.04\n    timeout-minutes: 25\n    permissions:\n      contents: read\n      actions: read\n      pull-requests: read\n      packages: write\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          ref: ${{ github.sha }}\n          fetch-depth: 0\n          persist-credentials: false\n      - uses: actions/setup-node@v7\n        with:\n          node-version: 24.18.0\n      - run: npm install --global pnpm@12.5.1 --allow-scripts=pnpm@12.5.1 --strict-allow-scripts\n      - run: pnpm install --frozen-lockfile\n      - run: pnpm secrets:install\n      - run: pnpm manifests:install\n      - name: Install checksum-verified Compose\n        run: node tools/install-compose.mjs\n      - run: pnpm check\n      - run: pnpm packages:check\n      - name: Publish qualified bytes with isolated registry credentials\n        run: node tools/releases/cli.mjs publish\n        env:\n          GITHUB_TOKEN: ${{ github.token }}\n          FLEETIQ_SOURCE_REVISION: ${{ inputs.source_revision }}\n      - uses: actions/upload-artifact@v7\n        with:\n          name: release-package-reports-${{ github.run_id }}-${{ github.run_attempt }}\n          path: target/release-reports/*.json\n          if-no-files-found: error\n          retention-days: 90\n';
+  'name: Publish immutable release packages\non:\n  workflow_dispatch:\n    inputs:\n      source_revision:\n        description: Exact reviewed current main commit\n        required: true\n        type: string\npermissions:\n  contents: read\nconcurrency:\n  group: release-package-publication\n  cancel-in-progress: false\njobs:\n  authorize:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    permissions:\n      contents: read\n      actions: read\n      pull-requests: read\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          ref: ${{ github.sha }}\n          persist-credentials: false\n      - uses: actions/setup-node@v7\n        with:\n          node-version: 24.18.0\n      - run: npm install --global pnpm@12.10.0 --allow-scripts=pnpm@12.10.0 --strict-allow-scripts\n      - run: pnpm install --frozen-lockfile\n      - run: node tools/releases/cli.mjs authorize\n        env:\n          GITHUB_TOKEN: ${{ github.token }}\n          FLEETIQ_SOURCE_REVISION: ${{ inputs.source_revision }}\n  publish:\n    needs: authorize\n    runs-on: ubuntu-24.04\n    timeout-minutes: 25\n    permissions:\n      contents: read\n      actions: read\n      pull-requests: read\n      packages: write\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          ref: ${{ github.sha }}\n          fetch-depth: 0\n          persist-credentials: false\n      - uses: actions/setup-node@v7\n        with:\n          node-version: 24.18.0\n      - run: npm install --global pnpm@12.10.0 --allow-scripts=pnpm@12.10.0 --strict-allow-scripts\n      - run: pnpm install --frozen-lockfile\n      - run: pnpm secrets:install\n      - run: pnpm manifests:install\n      - name: Install checksum-verified Compose\n        run: node tools/install-compose.mjs\n      - run: pnpm check\n      - run: pnpm packages:check\n      - name: Publish qualified bytes with isolated registry credentials\n        run: node tools/releases/cli.mjs publish\n        env:\n          GITHUB_TOKEN: ${{ github.token }}\n          FLEETIQ_SOURCE_REVISION: ${{ inputs.source_revision }}\n      - uses: actions/upload-artifact@v7\n        with:\n          name: release-package-reports-${{ github.run_id }}-${{ github.run_attempt }}\n          path: target/release-reports/*.json\n          if-no-files-found: error\n          retention-days: 90\n';
 export function verifyPublicationWorkflow(
   actual = readFileSync(resolve(root, '.github/workflows/publish-release.yml'), 'utf8'),
 ) {
