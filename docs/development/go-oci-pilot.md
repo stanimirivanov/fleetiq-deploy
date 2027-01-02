@@ -21,6 +21,13 @@ go build -trimpath -o "$OUT/fleetiq-deploy" ./cmd/fleetiq-deploy
 sha256sum "$OUT/reviewed.json"
 ```
 
+If pack-verifier reports that the layout is complete but digest output
+failed, stop and discard any captured stdout. Preserve the directory.
+Compare index.json and every blob against independently reviewed bytes
+and verify the manifest digest against the chart. If you need a new
+capture, fix the output destination first and use a fresh directory.
+Never overwrite the layout, retry automatically or publish it.
+
 The layout contains only the static verifier and Helm. Never upload it
 from this procedure. Compare the rebuilt manifest before relying on the
 chart and CLI pins. Review both pins together on any rebuild. The bundle
