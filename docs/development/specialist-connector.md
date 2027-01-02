@@ -63,3 +63,10 @@ paging, background denial, visible clearing, disconnect and reauthentication.
 Do not enable a shared service on the strength of the control or inventory
 result. Stop the fixture and withdraw the candidate to roll back.
 Native investigation views remain available.
+
+## Candidate build
+
+Use the [FleetIQ History build and SDK probe](../../plugins/history/README.md)
+before requesting a private signature. The `--unsigned-build` control stages the
+four candidate files and requires Grafana to reject that exact plugin ID.
+Neither unsigned control qualifies an installed connector.

@@ -100,3 +100,25 @@ export function stageConnector(source, target, pin) {
     chmodSync(out, name === backend ? 0o555 : 0o444);
   }
 }
+
+export function stageUnsignedControl(source, target) {
+  const id = 'fleetiq-history-datasource';
+  const binary = 'gpx_history_linux_amd64';
+  const names = inventory(source).sort();
+  check(names.join('/') === [binary, 'logo.svg', 'module.js', 'plugin.json'].join('/'));
+  const dir = join(target, id);
+  mkdirSync(dir);
+  for (const name of names) {
+    const file = join(dir, name);
+    writeFileSync(file, readFileSync(join(source, name)), { flag: 'wx' });
+    chmodSync(file, name === binary ? 0o555 : 0o444);
+  }
+  const plugin = JSON.parse(readFileSync(join(dir, 'plugin.json')));
+  check(
+    plugin.id === id &&
+      plugin.backend === true &&
+      plugin.executable === 'gpx_history' &&
+      plugin.type === 'datasource',
+  );
+  return { id, control: true };
+}
