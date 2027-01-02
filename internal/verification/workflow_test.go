@@ -16,6 +16,7 @@ import (
 // The old renderer remains inert migration evidence.
 func TestProtectedWorkflow(t *testing.T) {
 	for path, want := range map[string]string{
+		".github/workflows/history-plugin.yml":     "315a0f1a47fe8289bd44f60142e1a46bf3d79554ec6394f90470f9d0bf2176e4",
 		".github/workflows/ci.yml":                 "27679faf787b9311d40355858dcd43a99bf4cb26238f17bc39280d0b8b7c9de5",
 		".github/workflows/publish-release.yml":    "59dfe6772fd4d2edeb0e890497bfa3386eb059f7da34b741ff8e1bf1c60dbd36",
 		"tools/ci.mjs":                             "539ab07a0cf57cd2e80a30bdd6a7d9d64a845e08a1c0d97de34531c480729f3b",
@@ -46,7 +47,7 @@ func TestWorkflowEvents(t *testing.T) {
 			workflows = append(workflows, entry.Name())
 		}
 	}
-	if !reflect.DeepEqual(workflows, []string{"ci.yml", "manifest-candidate.yml", "publish-release.yml"}) {
+	if !reflect.DeepEqual(workflows, []string{"ci.yml", "history-plugin.yml", "manifest-candidate.yml", "publish-release.yml"}) {
 		t.Fatalf("review workflow inventory %v", workflows)
 	}
 	for _, name := range workflows {
@@ -57,7 +58,19 @@ func TestWorkflowEvents(t *testing.T) {
 		if !safeEvents(name, string(raw)) {
 			t.Errorf("unsafe triggers or permissions for %s", name)
 		}
-		if name == "manifest-candidate.yml" {
+		if name == "history-plugin.yml" {
+			for _, change := range [][2]string{
+				{"pull_request:", "pull_request_target:"},
+				{"contents: read", "contents: write"},
+				{"verify:", "verify:\n    permissions: write-all"},
+				{"plugins/history/**", "docs/**"},
+				{"pull_request:", "push:\n  pull_request:"},
+			} {
+				if safeEvents(name, strings.Replace(string(raw), change[0], change[1], 1)) {
+					t.Fatalf("plugin event control failed for %q", change)
+				}
+			}
+		} else if name == "manifest-candidate.yml" {
 			for _, change := range [][2]string{
 				{"pull_request:", "pull_request_target:"},
 				{"contents: read", "contents: write"},
@@ -92,6 +105,13 @@ func safeEvents(name, raw string) bool {
 				return false
 			}
 		}
+	}
+	if name == "history-plugin.yml" {
+		paths := []any{"plugins/history/**", "tools/specialist/**", "tools/process.mjs", ".github/workflows/history-plugin.yml"}
+		want := map[string]any{"pull_request": map[string]any{"paths": paths}}
+		job, ok := workflow.Jobs["verify"]
+		_, override := job["permissions"]
+		return reflect.DeepEqual(workflow.Events, want) && len(workflow.Jobs) == 1 && ok && !override
 	}
 	if name != "manifest-candidate.yml" {
 		_, manual := workflow.Events["workflow_dispatch"]
