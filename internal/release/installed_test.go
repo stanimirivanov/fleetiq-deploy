@@ -16,6 +16,7 @@ import (
 	"time"
 
 	data "github.com/stanimirivanov/fleetiq-deploy"
+	"github.com/stanimirivanov/fleetiq-deploy/internal/verifytest"
 )
 
 type obj = map[string]any
@@ -261,6 +262,7 @@ func TestInstalledCandidate(t *testing.T) {
 			}
 			invoke := func(pin string, accept bool) string { return runInstalled(t, f.dir, pin, accept) }
 			baseline := invoke(pin, true)
+			verifytest.CheckDelivery(t, exe, 0, "verify", "candidate", f.dir, pin)
 			t.Run("Helm431", func(t *testing.T) {
 				raw := helmFile("manifest.json")
 				if sum(raw) != "sha256:5a81a92ba7742ebc4a467e18992e8192b9b46f3d5f4245cc23d3d5b039f327f3" {

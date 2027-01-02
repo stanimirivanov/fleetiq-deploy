@@ -19,8 +19,8 @@ const traceCalls = "%network,execve,execveat,write,writev,pwrite64,pwritev,pwrit
 
 var runtimeWakeup = regexp.MustCompile(`^write\([0-9]+<(anon_inode:\[eventfd\]>|\{eventfd-count=)`)
 
-func cleanTrace(raw string) bool {
-	launches, outputs := 0, 0
+func cleanTrace(raw string, failed bool) bool {
+	launches, outputs, diagnostics := 0, 0, 0
 	for line := range strings.Lines(raw) {
 		call := strings.TrimSpace(line)
 		switch {
@@ -33,12 +33,17 @@ func cleanTrace(raw string) bool {
 			}
 		case strings.HasPrefix(call, "write(1<pipe:"):
 			outputs++
+			if strings.Contains(call, "EPIPE") != failed {
+				return false
+			}
+		case failed && strings.HasPrefix(call, "write(2<pipe:"):
+			diagnostics++
 		case runtimeWakeup.MatchString(call):
 		default:
 			return false
 		}
 	}
-	return launches == 1 && outputs > 0
+	return launches == 1 && outputs == 1 && (diagnostics == 1) == failed
 }
 
 func snapshot(t *testing.T, dir string) []byte {
@@ -76,13 +81,25 @@ func TestMigrationEffects(t *testing.T) {
 				cmd.Env = []string{}
 				var diag bytes.Buffer
 				cmd.Stderr = &diag
-				report, err := cmd.Output()
-				if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != code || diag.Len() != 0 {
+				var output bytes.Buffer
+				cmd.Stdout = &output
+				wantDiagnostic := ""
+				if code == 1 {
+					r, w, err := os.Pipe()
+					must(err)
+					must(r.Close())
+					defer w.Close()
+					cmd.Stdout = w
+					wantDiagnostic = "verification output failed: discard output and recapture from original evidence only\n"
+				}
+				err := cmd.Run()
+				report := output.Bytes()
+				if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != code || diag.String() != wantDiagnostic {
 					t.Fatal(err, diag.String())
 				}
 				var got obj
-				if json.Unmarshal(report, &got) != nil || got["state"] != state || got["mode"] != mode || got["observationsDigest"] != m.observationPin ||
-					(got["proposal"] != nil) != (code == 0) {
+				if code != 1 && (json.Unmarshal(report, &got) != nil || got["state"] != state || got["mode"] != mode || got["observationsDigest"] != m.observationPin ||
+					(got["proposal"] != nil) != (code == 0)) {
 					t.Fatal("unexpected report", string(report))
 				}
 				logs, err := filepath.Glob(trace + ".*")
@@ -93,12 +110,12 @@ func TestMigrationEffects(t *testing.T) {
 					must(err)
 					raw = append(raw, part...)
 				}
-				if !cleanTrace(string(raw)) || !bytes.Equal(before, snapshot(t, m.dir)) {
+				if !cleanTrace(string(raw), code == 1) || !bytes.Equal(before, snapshot(t, m.dir)) {
 					t.Fatal("effect or incomplete trace", string(raw))
 				}
 				// The same final bytes with a concealed dispatch must fail the witness.
 				for _, call := range []string{"sendto(9, ..., 1, 0, NULL, 0) = 1", "write(5</private/ledger>, ..., 1) = 1"} {
-					if cleanTrace(string(raw) + call + "\n") {
+					if cleanTrace(string(raw)+call+"\n", code == 1) {
 						t.Fatal("missed effect", call)
 					}
 				}
@@ -106,13 +123,21 @@ func TestMigrationEffects(t *testing.T) {
 				return report
 			}
 			original := run(0, "matching")
+			run(1, "")
+			if !bytes.Equal(original, run(0, "matching")) {
+				t.Fatal("delivery restoration")
+			}
 			for _, key := range []string{"database", "dataPVC", "walPVC", "ledger"} {
 				var altered obj
 				must(json.Unmarshal(encode(m.observations), &altered))
 				if key == "ledger" {
 					delete(altered, "ledger")
 					m.observationPin = m.write("observations.json", encode(altered))
-					run(3, "inconclusive")
+					held := run(3, "inconclusive")
+					run(1, "")
+					if !bytes.Equal(held, run(3, "inconclusive")) {
+						t.Fatal("hold restoration")
+					}
 				} else {
 					altered["storage"].(obj)[key] = "changed"
 					m.observationPin = m.write("observations.json", encode(altered))

@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stanimirivanov/fleetiq-deploy/internal/cli"
+	"github.com/stanimirivanov/fleetiq-deploy/internal/verifytest"
 )
 
 func TestInstalledOCI(t *testing.T) {
@@ -60,6 +64,8 @@ func TestInstalledOCI(t *testing.T) {
 		return out
 	}
 	good := run(review, bundle, digest([]byte(review)), true)
+	verifytest.CheckDelivery(t, bin, 0, "verify", "oci-bundle", head, receipt)
+	verifytest.CheckDelivery(t, bin, 0, "verify", "oci-result", dir, digest([]byte(review)))
 	qualified := strings.Replace(review, strings.TrimSpace(string(pin)), "registry.invalid:5000/example/image@"+strings.TrimSpace(string(pin)), 1)
 	run(qualified, bundle, digest([]byte(qualified)), true)
 	run(review, bundle, id, false)
@@ -72,6 +78,35 @@ func TestInstalledOCI(t *testing.T) {
 		run(bad, bundle, digest([]byte(bad)), false)
 		if !bytes.Equal(good, run(review, bundle, digest([]byte(review)), true)) {
 			t.Fatal("restoration")
+		}
+	}
+}
+
+type failedOutput struct {
+	calls int
+	err   error
+}
+
+func (w *failedOutput) Write(p []byte) (int, error) {
+	w.calls++
+	if w.err != nil {
+		return len(p), w.err
+	}
+	return len(p) - 1, nil
+}
+
+func TestVerificationWriteFailure(t *testing.T) {
+	receipt, err := filepath.Abs("../verification/testdata/manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"verify", "oci-bundle", strings.Repeat("a", 40), receipt}
+	for _, failure := range []error{nil, errors.New("private output path")} {
+		out := &failedOutput{err: failure}
+		var diag bytes.Buffer
+		code := cli.Run(t.Context(), args, out, &diag)
+		if code != 1 || out.calls != 1 || diag.String() != "verification output failed: discard output and recapture from original evidence only\n" {
+			t.Fatalf("exit %d, writes %d, diagnostic %q", code, out.calls, diag.String())
 		}
 	}
 }

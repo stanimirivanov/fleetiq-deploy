@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stanimirivanov/fleetiq-deploy/internal/verifytest"
 )
 
 // Independent native records for one lost reply. Only the reviewed candidate
@@ -271,4 +273,18 @@ func TestMigrationBoundaries(t *testing.T) {
 	m.intent["reviewedVersion"] = "rv-7"
 	m.sealEvidence()
 	m.read(t, bin, "attended", 0)
+}
+
+func TestMigrationDelivery(t *testing.T) {
+	bin := installMigration(t)
+	m := migrationFixture(t.TempDir(), "normal", false)
+	check := func(code int) {
+		for _, mode := range []string{"attended", "unattended"} {
+			verifytest.CheckDelivery(t, bin, code, "verify", "migration", mode, m.dir, m.reviewPin, m.intentPin, m.observationPin)
+		}
+	}
+	check(0)
+	delete(m.observations, "ledger")
+	m.sealEvidence()
+	check(3)
 }

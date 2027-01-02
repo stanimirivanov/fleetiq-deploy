@@ -100,7 +100,7 @@ func pilot(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "offline OCI evidence incomplete")
 		return 1
 	}
-	if n, err := stdout.Write(b); err != nil || n != len(b) {
+	if !writeReport(stdout, stderr, b) {
 		return 1
 	}
 	return 0

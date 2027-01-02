@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+
+	"github.com/stanimirivanov/fleetiq-deploy/internal/verifytest"
 )
 
 // Use the public command grammar with a fresh installation and an empty cwd.
@@ -70,6 +72,7 @@ func TestInstalledManifestCommand(t *testing.T) {
 		}
 	}
 	check(true)
+	verifytest.CheckDelivery(t, binary, 0, "verify", "manifests")
 	for _, tc := range []struct{ name, input string }{
 		{"helm", "altered"}, {"schemas/namespace_v1.json", "{}"},
 		{"schemas/namespace_v1.json", `{"$ref":"https://invalid.invalid/schema"}`},
