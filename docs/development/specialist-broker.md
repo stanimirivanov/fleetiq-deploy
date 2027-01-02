@@ -61,3 +61,34 @@ The loopback fixture observes the server socket close during an incomplete
 response. This does not establish that the database stopped processing, or
 that an installed Grafana disconnect reaches the adapter. Verify both
 boundaries before enabling the [connector](https://github.com/stanimirivanov/fleetiq-deploy/issues/241).
+
+## Foreground plugin handoff
+
+For the isolated synthetic pilot, create one
+[bridge](../../tools/specialist/foreground.mjs) per fixed panel. Supply the
+same broker used for login, a reviewed query and an absolute Unix socket
+path in a fresh directory owned by the process with mode 0700. Only the
+broker and its trusted Grafana worker may share this directory. Never
+publish this interface on TCP.
+
+The trusted server invokes `foreground(login, signal, dispatch)` only for
+an authenticated interactive refresh. Bind the signal to the client lifetime.
+Send the generated headers and body to the private Grafana query API
+with the supplied abort signal. Do not forward browser headers, query
+models or arbitrary destinations. Do not log, cache, save or expose query
+bodies. The single-use request ID belongs only on the server. Pass back
+only reviewed frame fields after the final broker check. Clear values
+on cancellation, denial or logout.
+
+The plugin sends one empty POST to `/history` with `X-FleetIQ-Request`
+and `X-FleetIQ-Viewer`. First use consumes the ID, even on Viewer mismatch.
+The binding ends when dispatch finishes, on disconnect, after 30 seconds
+or when the bridge closes. The broker owns all paging and login checks.
+An authorized result is a JSON array, including an empty array for no
+observations. Denial carries no data. Discard in-flight responses on error.
+Call `close()` before removing the private directory.
+
+Run `node --test tools/tests/foreground.test.mjs` for the socket contract.
+This adds no installed ingress. The signed plugin and actual browser
+handoff remain under [#241](https://github.com/stanimirivanov/fleetiq-deploy/issues/241).
+Rollback closes the bridge and retains native investigations.
