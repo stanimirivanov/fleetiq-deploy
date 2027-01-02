@@ -9,8 +9,11 @@ import (
 	"crypto/sha256"
 	"encoding/json/v2"
 	"fmt"
+	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 
 	"github.com/stanimirivanov/deployment-primitives/oci"
 )
@@ -68,5 +71,16 @@ func main() {
 	manifest := blob(oci.Manifest, encode(map[string]any{"schemaVersion": 2, "mediaType": oci.Manifest, "config": config, "layers": []descriptor{content}}))
 	write("oci-layout", []byte(`{"imageLayoutVersion":"1.0.0"}`))
 	write("index.json", encode(map[string]any{"schemaVersion": 2, "mediaType": oci.Index, "manifests": []descriptor{manifest}}))
-	fmt.Println(manifest.Digest)
+	// Let a closed stdout report EPIPE so the operator learns the layout exists.
+	signal.Ignore(syscall.SIGPIPE)
+	if !writeDigest(os.Stdout, manifest.Digest) {
+		fmt.Fprintln(os.Stderr, "pack-verifier: layout complete, digest output failed")
+		os.Exit(1)
+	}
+}
+
+func writeDigest(out io.Writer, id string) bool {
+	line := []byte(id + "\n")
+	n, err := out.Write(line)
+	return err == nil && n == len(line)
 }
