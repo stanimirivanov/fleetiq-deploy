@@ -1,0 +1,23 @@
+{
+  "type": "datasource",
+  "name": "FleetIQ History",
+  "id": "fleetiq-history-datasource",
+  "backend": true,
+  "executable": "gpx_history",
+  "metrics": true,
+  "alerting": false,
+  "annotations": false,
+  "logs": false,
+  "tracing": false,
+  "info": {
+    "description": "Read-only synthetic specialist history through the FleetIQ broker.",
+    "author": { "name": "FleetIQ" },
+    "logos": { "small": "logo.svg", "large": "logo.svg" },
+    "links": [],
+    "screenshots": [],
+    "keywords": ["history", "fleetiq"],
+    "version": "0.1.0",
+    "updated": "2027-01-02"
+  },
+  "dependencies": { "grafanaDependency": "13.4.1", "plugins": [] }
+}

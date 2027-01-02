@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { lock } from '../policy.mjs';
 import { run } from '../process.mjs';
 import { grafanaVersion, rootUrl } from './connector.mjs';
-import { stageConnector } from './stage-connector.mjs';
+import { stageConnector, stageUnsignedControl } from './stage-connector.mjs';
 
 const grafana =
   'grafana/grafana@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7';
@@ -42,6 +42,14 @@ const common = [
 ];
 
 function prepare(args) {
+  if (args.length === 1 && args[0] === '--unsigned-build') {
+    return stageUnsignedControl(
+      fileURLToPath(
+        new URL('../../target/fleetiq-history-datasource', import.meta.url),
+      ),
+      plugins,
+    );
+  }
   if (args.length === 1 && args[0] === '--negative-control') {
     const id = 'example-test-datasource';
     mkdirSync(`${plugins}/${id}`);

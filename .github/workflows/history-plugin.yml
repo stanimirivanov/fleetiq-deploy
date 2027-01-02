@@ -1,0 +1,36 @@
+name: Synthetic specialist history plugin
+on:
+  pull_request:
+    paths:
+      - 'plugins/history/**'
+      - 'tools/specialist/**'
+      - 'tools/process.mjs'
+      - '.github/workflows/history-plugin.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: History plugin protocol and broker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GOWORK: 'off'
+      GOTOOLCHAIN: local
+      GOFLAGS: -mod=readonly
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.18.0'
+      - run: go -C plugins/history mod download
+      - run: go -C plugins/history mod verify
+      - run: go -C plugins/history test -race -count=1 ./...
+      - run: node --test tools/tests/foreground.test.mjs tools/tests/panel.test.mjs
+      - run: node tools/specialist/build-plugin.mjs
+      - run: node tools/specialist/plugin-probe.mjs

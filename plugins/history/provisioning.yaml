@@ -1,0 +1,11 @@
+apiVersion: 1
+datasources:
+  - name: FleetIQ History
+    type: fleetiq-history-datasource
+    uid: fleetiq-history
+    orgId: 1
+    access: proxy
+    editable: false
+    isDefault: false
+    jsonData:
+      disableMetricsLookup: true
