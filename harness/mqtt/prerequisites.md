@@ -2,7 +2,7 @@
 
 ## TL;DR
 
-Start with whichever device is available. The **Teltonika tracker** and
+Start with CANRover. Teltonika is deferred until a tracker is available. The **Teltonika tracker** and
 **CANRover**, a custom device, have independent records. Neither has an
 approved physical campaign yet. A software gateway is a separate reference
 publisher. Its capabilities tell us nothing about CANRover's firmware.
@@ -90,22 +90,23 @@ Git, CI and logs. Keep credentials out of evidence as well.
    records the first independently reviewed target. Repeat the same review
    for every additional target. One device never authorizes another.
 2. **[Deploy #212](https://github.com/stanimirivanov/fleetiq-deploy/issues/212)**
-   runs separate `characterization-1` plans. Use the actual publisher role.
-   If neither v1 role fits, obtain a reviewed contract extension before
-   reporting. See the run authorization below.
+   uses [the FMS laboratory profile](canrover.md) and `characterization-2`
+   for a confirmed direct CANRover publisher. Keep `characterization-1`
+   for compatible v1 roles. Resolve any mismatch before reporting.
 3. Observe CONNECT, credential and topic denials, framing, batching, QoS 1
    and event identity. Allow PUBACK and withhold receipts. Use fresh events
    for link loss, broker restart and physical reboot. Compare the retried
-   key and bytes with the original. Observe the queue directly or by
+   key and stable bytes with the original. Observe the queue directly or by
    independent trace. Silence cannot establish deletion.
 4. Send a matching controlled receipt in its own case. Record the deletion
    trigger, restore settings, revoke temporary access and verify cleanup.
    Deletion on PUBACK rules out direct recoverable delivery. Unknowns stay
    incomplete. A probe cannot demonstrate FleetIQ acceptance.
-5. Reconcile one reviewed result with the provisional contract before
+5. Reconcile one reviewed result with the selected protocol profile before
    selecting that path. [Deploy #214](https://github.com/stanimirivanov/fleetiq-deploy/issues/214)
-   needs a fresh `installed-1` run through durable storage, the actual
-   receipt and Inspect. Field support needs separate field evidence.
+   is deferred pending the new installation procedure and #213. Require a
+   fresh `installed-2` plan for direct CANRover or `installed-1` for compatible
+   v1 roles through durable storage, the actual receipt and Inspect. Field support needs separate field evidence.
 
 Recheck access, retrieval and current approvals for the selected target on
 every attempt and after any change. Never rely on expired or withdrawn
@@ -113,7 +114,8 @@ permission, [TCP results](https://github.com/stanimirivanov/fleetiq-deploy/issue
 or synthetic results as physical MQTT evidence.
 
 Campaign approval alone does not permit capture. Under #212, freeze a separate
-plan for each target and attempt under the
+plan for each target and attempt under the appropriate contract. Direct
+CANRover uses [v2](canrover.md) with the custody rules of the
 [platform MQTT v1 contract](https://github.com/stanimirivanov/fleetiq-platform/blob/9401220b9ec5cc10521d0914055eca9a7ffb6982/contracts/hardware/mqtt/v1/README.md).
 After freeze and before the run window, obtain independent private authorization
 binding the plan digest, isolated-device scope, custody, window and byte cap

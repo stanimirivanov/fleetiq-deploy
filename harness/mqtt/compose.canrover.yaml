@@ -1,0 +1,5 @@
+services:
+  broker:
+    volumes:
+      - ${LAB_DIR:?}/mosquitto.conf:/lab/mosquitto.conf:ro
+      - ${LAB_DIR:?}/acl:/lab/acl:ro
