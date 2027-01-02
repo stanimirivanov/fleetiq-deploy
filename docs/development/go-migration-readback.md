@@ -56,6 +56,8 @@ before any separately authorized continuation. Exit 3 returns a hold with
 reasons, evidence references, prohibited actions and the next read. Never
 infer permission from `matching` alone. Exit 1 signals invalid inputs or
 failure to deliver a report. Exit 2 signals bad usage. Discard partial output.
+On a write failure, restore stdout and repeat only the offline verification
+with the original evidence and digests. Never repeat the migration.
 
 On Linux amd64 with Go 1.27.3, preverified modules and strace, reproduce
 the installed controls from the source root with

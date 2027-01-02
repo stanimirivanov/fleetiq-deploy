@@ -64,7 +64,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "migration evidence incomplete")
 			return 1
 		}
-		if n, err := stdout.Write(append(raw, '\n')); err != nil || n != len(raw)+1 {
+		if !writeReport(stdout, stderr, append(raw, '\n')) {
 			return 1
 		}
 		if !proposed {
@@ -87,7 +87,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "candidate verification incomplete", e)
 			return 1
 		}
-		if n, e := stdout.Write(append(raw, 10)); e != nil || n != len(raw)+1 {
+		if !writeReport(stdout, stderr, append(raw, '\n')) {
 			return 1
 		}
 		return 0
@@ -130,9 +130,17 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "manifest receipt encoding failed")
 		return 1
 	}
-	if n, err := stdout.Write(append(raw, '\n')); err != nil || n != len(raw)+1 {
-		fmt.Fprintln(stderr, "manifest receipt write failed")
+	if !writeReport(stdout, stderr, append(raw, '\n')) {
 		return 1
 	}
 	return 0
+}
+
+// Deliver a single complete report. Retrying a prefix could corrupt the capture.
+func writeReport(stdout, stderr io.Writer, report []byte) bool {
+	if n, err := stdout.Write(report); err != nil || n != len(report) {
+		fmt.Fprintln(stderr, "verification output failed: discard output and recapture from original evidence only")
+		return false
+	}
+	return true
 }
